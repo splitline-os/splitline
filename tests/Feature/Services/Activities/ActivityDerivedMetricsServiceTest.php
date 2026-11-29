@@ -547,3 +547,42 @@ it('limits aerobicDrift EF figures to the primary metric so power and speed EF a
         ->and($drift['ef_delta_90d'])->toBe(0.09)
         ->and($drift['points'])->toHaveCount(4);
 });
+
+it('persists sensor_analytics when supplied and preserves existing sensor_analytics when recomputed with null', function () {
+    $activity = Activity::factory()->roadBiking()->create();
+
+    $stream = ActivityStream::factory()->create([
+        'activity_id' => $activity->id,
+        'series' => [],
+        'km_splits' => [],
+        'polyline' => [],
+    ]);
+
+    $service = app(ActivityDerivedMetricsService::class);
+    $initialAnalytics = [
+        'cycling' => [
+            'pedaling_pct' => 88.6,
+            'coasting_pct' => 11.4,
+        ],
+    ];
+
+    $stored = $service->computeAndStore($activity, $stream, $initialAnalytics);
+
+    expect($stored->sensor_analytics)->toEqual($initialAnalytics);
+
+    // Subsequent recompute without sensorAnalytics (e.g., metrics:compute backfill) must preserve existing data
+    $recomputed = $service->computeAndStore($activity, $stream);
+
+    expect($recomputed->fresh()?->sensor_analytics)->toEqual($initialAnalytics);
+
+    // Passing new non-empty sensorAnalytics updates the stored payload
+    $updatedAnalytics = [
+        'cycling' => [
+            'pedaling_pct' => 90.2,
+            'coasting_pct' => 9.8,
+        ],
+    ];
+    $updated = $service->computeAndStore($activity, $stream, $updatedAnalytics);
+
+    expect($updated->fresh()?->sensor_analytics)->toEqual($updatedAnalytics);
+});

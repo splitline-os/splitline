@@ -2,7 +2,9 @@
 
 use App\Http\Controllers\GearController;
 use App\Models\Activity;
+use App\Models\ActivityStream;
 use App\Models\GearItem;
+use App\Services\Gear\GearService;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
@@ -229,4 +231,183 @@ it('validates gear creation, update, and activity assignment payloads', function
         ])
         ->assertRedirect("/activities/{$activity->id}")
         ->assertSessionHasErrors(['gear_item_id']);
+});
+
+it('persists a trimmed sensor_serial on gear creation and exposes it on the gear index', function () {
+    $this->from('/gear')
+        ->post('/gear', [
+            'name' => 'Canyon Aeroad',
+            'brand' => 'Canyon',
+            'model' => 'Aeroad CF SLX',
+            'type' => 'road_bike',
+            'sensor_serial' => ' 9001234567 ',
+        ])
+        ->assertRedirect('/gear')
+        ->assertSessionHas('status', 'Gear item added.');
+
+    $gear = GearItem::query()->where('name', 'Canyon Aeroad')->firstOrFail();
+
+    expect($gear->sensor_serial)->toBe('9001234567');
+
+    $this->get('/gear')
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->component('Gear/Index')
+            ->where('active.0.sensor_serial', '9001234567'),
+        );
+});
+
+it('updates sensor_serial and rejects values exceeding 64 characters', function () {
+    $gear = GearItem::factory()->roadBike()->create([
+        'name' => 'Canyon Aeroad',
+        'sensor_serial' => '9001234567',
+    ]);
+
+    $this->from('/gear')
+        ->patch("/gear/{$gear->id}", [
+            'name' => 'Canyon Aeroad',
+            'type' => 'road_bike',
+            'sensor_serial' => '9001239999',
+        ])
+        ->assertRedirect('/gear')
+        ->assertSessionHas('status', 'Gear item updated.');
+
+    expect($gear->fresh()?->sensor_serial)->toBe('9001239999');
+
+    $this->from('/gear')
+        ->patch("/gear/{$gear->id}", [
+            'name' => 'Canyon Aeroad',
+            'type' => 'road_bike',
+            'sensor_serial' => str_repeat('9', 65),
+        ])
+        ->assertRedirect('/gear')
+        ->assertSessionHasErrors(['sensor_serial']);
+});
+
+it('enforces unique trimmed sensor_serial on store and update while allowing self-updates and blank values', function () {
+    $existing = GearItem::factory()->roadBike()->create([
+        'name' => 'Primary Road Bike',
+        'sensor_serial' => '9001234567',
+    ]);
+    $second = GearItem::factory()->roadBike()->create([
+        'name' => 'Spare Road Bike',
+        'sensor_serial' => null,
+    ]);
+
+    // Duplicate serial with whitespace padding is rejected on store
+    $this->from('/gear')
+        ->post('/gear', [
+            'name' => 'Conflicting Bike',
+            'type' => 'road_bike',
+            'sensor_serial' => ' 9001234567 ',
+        ])
+        ->assertRedirect('/gear')
+        ->assertSessionHasErrors(['sensor_serial']);
+
+    // Whitespace-only serial normalizes to null and does not conflict with other null serials
+    $this->from('/gear')
+        ->post('/gear', [
+            'name' => 'No Sensor Bike',
+            'type' => 'road_bike',
+            'sensor_serial' => '   ',
+        ])
+        ->assertRedirect('/gear')
+        ->assertSessionHas('status', 'Gear item added.');
+
+    expect(GearItem::query()->where('name', 'No Sensor Bike')->value('sensor_serial'))->toBeNull();
+
+    // Updating a different gear item to a taken trimmed serial is rejected
+    $this->from('/gear')
+        ->patch("/gear/{$second->id}", [
+            'name' => 'Spare Road Bike',
+            'type' => 'road_bike',
+            'sensor_serial' => ' 9001234567 ',
+        ])
+        ->assertRedirect('/gear')
+        ->assertSessionHasErrors(['sensor_serial']);
+
+    // Updating the owning gear item with its own serial succeeds without self-conflict
+    $this->from('/gear')
+        ->patch("/gear/{$existing->id}", [
+            'name' => 'Primary Road Bike Updated',
+            'type' => 'road_bike',
+            'sensor_serial' => ' 9001234567 ',
+        ])
+        ->assertRedirect('/gear')
+        ->assertSessionHas('status', 'Gear item updated.');
+
+    expect($existing->fresh()?->name)->toBe('Primary Road Bike Updated')
+        ->and($existing->fresh()?->sensor_serial)->toBe('9001234567');
+});
+
+it('backfills past matching activities when adding a sensor_serial to existing gear', function () {
+    $defaultBike = GearItem::factory()->roadBike()->defaultFor('road_biking')->create([
+        'name' => 'Default Bike',
+    ]);
+    $manualBike = GearItem::factory()->mtbBike()->create([
+        'name' => 'Manual Bike',
+    ]);
+    $targetBike = GearItem::factory()->roadBike()->create([
+        'name' => 'Aeroad Without Serial Yet',
+        'sensor_serial' => null,
+    ]);
+
+    $service = app(GearService::class);
+
+    $defaultActivity = Activity::factory()->roadBiking()->create();
+    $service->autoAssignDefaultGear($defaultActivity);
+    ActivityStream::factory()->create([
+        'activity_id' => $defaultActivity->id,
+        'devices' => [
+            ['device_role' => 'power_meter', 'serial_number' => '9001234567'],
+        ],
+    ]);
+
+    $manualActivity = Activity::factory()->roadBiking()->create();
+    $service->assignToActivity($manualActivity, $manualBike->id);
+    ActivityStream::factory()->create([
+        'activity_id' => $manualActivity->id,
+        'devices' => [
+            ['device_role' => 'power_meter', 'serial_number' => '9001234567'],
+        ],
+    ]);
+
+    $this->from('/gear')
+        ->patch("/gear/{$targetBike->id}", [
+            'name' => 'Aeroad With Serial',
+            'type' => 'road_bike',
+            'sensor_serial' => ' 9001234567 ',
+        ])
+        ->assertRedirect('/gear')
+        ->assertSessionHas('status', 'Gear item updated.');
+
+    expect(DB::table('activity_gear')->where('activity_id', $defaultActivity->id)->count())->toBe(1)
+        ->and(DB::table('activity_gear')->where('activity_id', $defaultActivity->id)->value('gear_item_id'))->toBe($targetBike->id)
+        ->and(DB::table('activity_gear')->where('activity_id', $defaultActivity->id)->value('assignment_source'))->toBe('sensor')
+        ->and(DB::table('activity_gear')->where('activity_id', $manualActivity->id)->value('gear_item_id'))->toBe($manualBike->id)
+        ->and(DB::table('activity_gear')->where('activity_id', $manualActivity->id)->value('assignment_source'))->toBe('manual')
+        ->and($defaultBike->id)->not->toBe($targetBike->id);
+
+    // Creating a new gear item with a sensor_serial also backfills matching unassigned activities
+    $unassignedActivity = Activity::factory()->roadBiking()->create();
+    ActivityStream::factory()->create([
+        'activity_id' => $unassignedActivity->id,
+        'devices' => [
+            ['device_role' => 'power_meter', 'serial_number' => '9007654321'],
+        ],
+    ]);
+
+    $this->from('/gear')
+        ->post('/gear', [
+            'name' => 'New Gravel Bike',
+            'type' => 'road_bike',
+            'sensor_serial' => '9007654321',
+        ])
+        ->assertRedirect('/gear')
+        ->assertSessionHas('status', 'Gear item added.');
+
+    $createdBike = GearItem::query()->where('name', 'New Gravel Bike')->firstOrFail();
+
+    expect(DB::table('activity_gear')->where('activity_id', $unassignedActivity->id)->value('gear_item_id'))->toBe($createdBike->id)
+        ->and(DB::table('activity_gear')->where('activity_id', $unassignedActivity->id)->value('assignment_source'))->toBe('sensor');
 });

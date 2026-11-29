@@ -9,6 +9,10 @@ export interface AvailableStreams {
     power: boolean;
     stamina: boolean;
     performanceCondition: boolean;
+    bodyBattery: boolean;
+    wPrimeBal: boolean;
+    torque: boolean;
+    flightTime: boolean;
     stride: boolean;
     verticalRatio: boolean;
     verticalOsc: boolean;
@@ -41,6 +45,25 @@ export function detectAvailableStreams(
             (p) =>
                 p.performance_condition !== null &&
                 p.performance_condition !== undefined,
+        ),
+        bodyBattery: series.some(
+            (p) => p.body_battery !== null && p.body_battery !== undefined,
+        ),
+        wPrimeBal: series.some(
+            (p) =>
+                p.w_prime_bal_pct !== null && p.w_prime_bal_pct !== undefined,
+        ),
+        torque: series.some(
+            (p) =>
+                p.torque_nm !== null &&
+                p.torque_nm !== undefined &&
+                p.torque_nm > 0,
+        ),
+        flightTime: series.some(
+            (p) =>
+                p.flight_time_ms !== null &&
+                p.flight_time_ms !== undefined &&
+                p.flight_time_ms > 0,
         ),
         stride: series.some(
             (p) =>
@@ -99,9 +122,12 @@ export type TelemetryPanelKey =
     | 'speed'
     | 'hr'
     | 'stamina'
+    | 'bodyBattery'
     | 'performanceCondition'
     | 'power'
+    | 'wPrimeBal'
     | 'leftBalance'
+    | 'torque'
     | 'torqueEff'
     | 'pedalSmoothness'
     | 'grit'
@@ -110,6 +136,7 @@ export type TelemetryPanelKey =
     | 'stride'
     | 'vertical'
     | 'gct'
+    | 'flightTime'
     | 'respiration'
     | 'temperature'
     | 'runWalk';
@@ -119,9 +146,12 @@ const DIRECT_TELEMETRY_PANEL_KEYS = [
     'speed',
     'hr',
     'stamina',
+    'bodyBattery',
     'performanceCondition',
     'power',
+    'wPrimeBal',
     'leftBalance',
+    'torque',
     'torqueEff',
     'pedalSmoothness',
     'grit',
@@ -129,6 +159,7 @@ const DIRECT_TELEMETRY_PANEL_KEYS = [
     'cadence',
     'stride',
     'gct',
+    'flightTime',
     'respiration',
     'temperature',
 ] as const satisfies ReadonlyArray<TelemetryPanelKey & keyof AvailableStreams>;
@@ -182,8 +213,10 @@ import ActivityStreamSelectionCard from '@/components/activities/ActivityStreamS
 import BaseChart, {
     type ChartPointClickPayload,
 } from '@/components/charts/BaseChart.vue';
+import InfoPopover from '@/components/InfoPopover.vue';
 import { useChartTheme } from '@/composables/useChartTheme';
 import { formatDurationClock, formatNumber } from '@/lib/format';
+import type { MetricGlossaryTopic } from '@/lib/metricGlossary';
 import {
     detectWorkIntervals,
     type DetectedInterval,
@@ -191,15 +224,20 @@ import {
 import {
     buildPaceTelemetrySeries,
     buildStartupGatedTelemetrySeries,
+    findNearestSeriesIndexByTime,
+    findSeriesIndexBoundsByTime,
     percentileOf,
     rollingAverage,
+    widenAxisBounds,
 } from '@/lib/telemetry';
 import { M_TO_FT, useUnits } from '@/lib/units';
 import type {
     ActivityDetail,
+    ActivityEventItem,
     ActivityWeatherPayload,
     HighlightRange,
     JumpEvent,
+    WorkoutExecutionPayload,
 } from '@/types/activity';
 
 const props = withDefaults(
@@ -208,6 +246,7 @@ const props = withDefaults(
         series: StreamPoint[];
         runWalkSegments: RunWalkSegment[];
         jumps: JumpEvent[];
+        events?: ActivityEventItem[];
         usesPace: boolean;
         isRunning: boolean;
         isSwimming?: boolean;
@@ -215,12 +254,17 @@ const props = withDefaults(
         hasAmbientWeather: boolean;
         weather?: ActivityWeatherPayload | null;
         highlightRange?: HighlightRange | null;
+        workoutExecution?: WorkoutExecutionPayload | null;
+        primaryIsChestStrap?: boolean;
     }>(),
     {
+        events: () => [],
         isSwimming: false,
         cadenceUnit: null,
         weather: null,
         highlightRange: null,
+        workoutExecution: null,
+        primaryIsChestStrap: false,
     },
 );
 
@@ -766,6 +810,132 @@ function averageOf(values: Array<number | null | undefined>): number | null {
     return count > 0 ? sum / count : null;
 }
 
+interface TargetZoneBand {
+    startIdx: number;
+    endIdx: number;
+    minY: number;
+    maxY: number;
+}
+
+type LineMarkAreaItem = NonNullable<
+    NonNullable<Extract<SeriesOption, { type?: 'line' }>['markArea']>['data']
+>[number];
+
+function buildTargetZoneBands(
+    targetType: 'speed' | 'heart_rate' | 'power',
+    mapValue: (raw: number) => number | null,
+): TargetZoneBand[] {
+    const steps = props.workoutExecution?.steps;
+
+    if (!steps || steps.length === 0 || props.series.length < 2) {
+        return [];
+    }
+
+    const bands: TargetZoneBand[] = [];
+
+    for (const step of steps) {
+        if (
+            step.target_type !== targetType ||
+            step.target_low === null ||
+            step.target_high === null ||
+            !Number.isFinite(step.target_low) ||
+            !Number.isFinite(step.target_high)
+        ) {
+            continue;
+        }
+
+        const bounds = findSeriesIndexBoundsByTime(
+            props.series,
+            step.start_time,
+            step.end_time,
+        );
+
+        if (!bounds) {
+            continue;
+        }
+
+        const v1 = mapValue(step.target_low);
+        const v2 = mapValue(step.target_high);
+
+        if (
+            v1 === null ||
+            v2 === null ||
+            !Number.isFinite(v1) ||
+            !Number.isFinite(v2)
+        ) {
+            continue;
+        }
+
+        bands.push({
+            startIdx: bounds.startIndex,
+            endIdx: bounds.endIndex,
+            minY: Math.min(v1, v2),
+            maxY: Math.max(v1, v2),
+        });
+    }
+
+    return bands;
+}
+
+function buildTargetZoneMarkAreaItems(
+    bands: TargetZoneBand[],
+): LineMarkAreaItem[] {
+    return bands.map((band) => [
+        {
+            xAxis: band.startIdx,
+            yAxis: band.minY,
+            itemStyle: {
+                color: theme.isDark.value
+                    ? 'rgba(16, 185, 129, 0.16)'
+                    : 'rgba(16, 185, 129, 0.14)',
+                borderColor: theme.isDark.value
+                    ? 'rgba(52, 211, 153, 0.55)'
+                    : 'rgba(16, 185, 129, 0.55)',
+                borderWidth: 1,
+                borderType: 'dashed',
+            },
+        },
+        {
+            xAxis: band.endIdx,
+            yAxis: band.maxY,
+        },
+    ]);
+}
+
+function findSeriesIndexRangeForDistance(
+    range: HighlightRange | null | undefined,
+): { start: number; end: number } | null {
+    if (!range || props.series.length < 2) {
+        return null;
+    }
+
+    let startIdx: number | null = null;
+    let endIdx: number | null = null;
+
+    for (let i = 0; i < props.series.length; i += 1) {
+        const dist = props.series[i].distance;
+
+        if (
+            dist !== null &&
+            Number.isFinite(dist) &&
+            dist >= range.startDistance &&
+            dist <= range.endDistance
+        ) {
+            if (startIdx === null) {
+                startIdx = i;
+            }
+
+            endIdx = i;
+        }
+    }
+
+    if (startIdx === null || endIdx === null || endIdx <= startIdx) {
+        return null;
+    }
+
+    return { start: startIdx, end: endIdx };
+}
+
 function buildRunWalkOption(showXAxisLabels: boolean): EChartsOption {
     const monoFont = theme.fontFamilyMono;
     const axisLabelStyle = {
@@ -936,15 +1106,33 @@ function buildTelemetryChartOption(config: {
     seriesName: string;
     data: Array<number | null>;
     dottedData?: Array<number | null>;
+    secondarySeries?: {
+        name: string;
+        data: Array<number | null>;
+        color: string;
+    } | null;
     tooltipValues?: Array<number | null>;
+    tooltipExtra?: (dataIndex: number) => string | null;
     color: string;
     areaColor?: string;
     areaOrigin?: 'auto' | 'start' | 'end';
     unit: string;
     inverse?: boolean;
-    min?: number | 'dataMin';
-    max?: number | 'dataMax';
+    min?: number | 'dataMin' | ((value: { min: number }) => number);
+    max?: number | 'dataMax' | ((value: { max: number }) => number);
     avgLine?: { value: number; label: string } | null;
+    extraMarkLines?: NonNullable<
+        NonNullable<
+            Extract<SeriesOption, { type?: 'line' }>['markLine']
+        >['data']
+    >;
+    markPoints?: NonNullable<
+        NonNullable<
+            Extract<SeriesOption, { type?: 'line' }>['markPoint']
+        >['data']
+    >;
+    warningBand?: { min: number; max: number; color: string } | null;
+    targetBands?: TargetZoneBand[];
     step?: 'start' | 'middle' | 'end' | false;
     visualMapPieces?: Array<{
         gt?: number;
@@ -964,35 +1152,88 @@ function buildTelemetryChartOption(config: {
         fontSize: 10,
     };
 
-    const markLine = config.avgLine
-        ? {
-              silent: true,
-              symbol: ['none', 'none'],
-              lineStyle: {
-                  color: theme.isDark.value
-                      ? 'rgba(228, 228, 231, 0.45)'
-                      : 'rgba(39, 39, 42, 0.45)',
-                  type: 'dashed' as const,
-                  width: 1,
-              },
-              label: {
-                  show: true,
-                  position: 'insideEndTop' as const,
-                  formatter: config.avgLine.label,
-                  color: theme.mutedColor.value,
-                  backgroundColor: theme.isDark.value
-                      ? 'rgba(20, 20, 23, 0.85)'
-                      : 'rgba(255, 255, 255, 0.85)',
-                  padding: [1, 4],
-                  borderRadius: 3,
-                  fontFamily: monoFont,
-                  fontSize: 10,
-              },
-              data: [{ yAxis: config.avgLine.value }],
-          }
-        : undefined;
+    type LineMarkLineItem = NonNullable<
+        NonNullable<
+            Extract<SeriesOption, { type?: 'line' }>['markLine']
+        >['data']
+    >[number];
 
-    const seriesList: NonNullable<EChartsOption['series']> = [
+    const markLineItems: LineMarkLineItem[] = [];
+
+    if (config.avgLine) {
+        markLineItems.push({
+            yAxis: config.avgLine.value,
+            lineStyle: {
+                color: theme.isDark.value
+                    ? 'rgba(228, 228, 231, 0.45)'
+                    : 'rgba(39, 39, 42, 0.45)',
+                type: 'dashed' as const,
+                width: 1,
+            },
+            label: {
+                show: true,
+                position: 'insideEndTop' as const,
+                formatter: config.avgLine.label,
+                color: theme.mutedColor.value,
+                backgroundColor: theme.isDark.value
+                    ? 'rgba(20, 20, 23, 0.85)'
+                    : 'rgba(255, 255, 255, 0.85)',
+                padding: [1, 4],
+                borderRadius: 3,
+                fontFamily: monoFont,
+                fontSize: 10,
+            },
+        });
+    }
+
+    if (config.extraMarkLines && config.extraMarkLines.length > 0) {
+        markLineItems.push(...config.extraMarkLines);
+    }
+
+    const markLine =
+        markLineItems.length > 0
+            ? {
+                  silent: true,
+                  symbol: ['none', 'none'],
+                  data: markLineItems,
+              }
+            : undefined;
+
+    const markPoint =
+        config.markPoints && config.markPoints.length > 0
+            ? {
+                  silent: true,
+                  data: config.markPoints,
+              }
+            : undefined;
+
+    const markAreaData: LineMarkAreaItem[] = [];
+
+    if (config.warningBand) {
+        markAreaData.push([
+            {
+                yAxis: config.warningBand.min,
+                itemStyle: {
+                    color: config.warningBand.color,
+                },
+            },
+            { yAxis: config.warningBand.max },
+        ]);
+    }
+
+    if (config.targetBands && config.targetBands.length > 0) {
+        markAreaData.push(...buildTargetZoneMarkAreaItems(config.targetBands));
+    }
+
+    const markArea: Extract<SeriesOption, { type?: 'line' }>['markArea'] =
+        markAreaData.length > 0
+            ? {
+                  silent: true,
+                  data: markAreaData,
+              }
+            : undefined;
+
+    const seriesList: SeriesOption[] = [
         {
             name: config.seriesName,
             type: 'line',
@@ -1019,6 +1260,8 @@ function buildTelemetryChartOption(config: {
                   }
                 : {}),
             ...(markLine ? { markLine } : {}),
+            ...(markArea ? { markArea } : {}),
+            ...(markPoint ? { markPoint } : {}),
         },
     ];
 
@@ -1044,12 +1287,49 @@ function buildTelemetryChartOption(config: {
         });
     }
 
+    const hasSecondary = Boolean(config.secondarySeries);
+
+    if (config.secondarySeries) {
+        seriesList.push({
+            name: config.secondarySeries.name,
+            type: 'line',
+            data: config.secondarySeries.data,
+            showSymbol: false,
+            smooth: 0.2,
+            connectNulls: true,
+            lineStyle: {
+                color: config.secondarySeries.color,
+                width: 1.4,
+                type: 'dashed',
+                opacity: 0.85,
+            },
+            itemStyle: {
+                color: config.secondarySeries.color,
+            },
+        });
+    }
+
     return {
         animation: false,
+        ...(hasSecondary
+            ? {
+                  legend: {
+                      top: 2,
+                      right: 8,
+                      itemWidth: 14,
+                      itemHeight: 8,
+                      textStyle: {
+                          color: theme.mutedColor.value,
+                          fontFamily: monoFont,
+                          fontSize: 10,
+                      },
+                  },
+              }
+            : {}),
         grid: {
             left: 12,
             right: 16,
-            top: 14,
+            top: hasSecondary ? 32 : 14,
             bottom: config.showXAxisLabels ? 26 : 12,
             containLabel: true,
         },
@@ -1116,8 +1396,12 @@ function buildTelemetryChartOption(config: {
                     resolvedValue !== null
                         ? config.valueFormatter(resolvedValue)
                         : '—';
+                const extraLine =
+                    config.tooltipExtra && first.dataIndex !== undefined
+                        ? config.tooltipExtra(first.dataIndex)
+                        : null;
 
-                return `<div><div style="opacity:0.65;margin-bottom:2px">${first.axisValueLabel ?? ''}</div><strong>${config.seriesName}:</strong> ${val}</div>`;
+                return `<div><div style="opacity:0.65;margin-bottom:2px">${first.axisValueLabel ?? ''}</div><strong>${config.seriesName}:</strong> ${val}${extraLine ? `<br/>${extraLine}` : ''}</div>`;
             },
         },
         xAxis: {
@@ -1282,6 +1566,164 @@ function buildStaminaOption(showXAxisLabels: boolean): EChartsOption {
     };
 }
 
+function buildHeartRateOption(
+    showXAxisLabels: boolean,
+    hasWristHr: boolean,
+    targetBands: TargetZoneBand[] = [],
+): EChartsOption {
+    const monoFont = theme.fontFamilyMono;
+
+    type LineMarkLineItem = NonNullable<
+        NonNullable<
+            Extract<SeriesOption, { type?: 'line' }>['markLine']
+        >['data']
+    >[number];
+    type LineMarkPointItem = NonNullable<
+        NonNullable<
+            Extract<SeriesOption, { type?: 'line' }>['markPoint']
+        >['data']
+    >[number];
+
+    const extraMarkLines: LineMarkLineItem[] = [];
+    const markPoints: LineMarkPointItem[] = [];
+
+    const recoveryEvents = (props.events ?? []).filter(
+        (e) =>
+            e.type === 'recovery_hr' &&
+            typeof e.time === 'number' &&
+            Number.isFinite(e.time),
+    );
+
+    for (const ev of recoveryEvents) {
+        const idx = findNearestSeriesIndexByTime(props.series, ev.time, 240);
+
+        if (idx === null) {
+            continue;
+        }
+
+        const recHr =
+            typeof ev.hr === 'number' && Number.isFinite(ev.hr)
+                ? Math.round(ev.hr)
+                : null;
+
+        extraMarkLines.push({
+            xAxis: idx,
+            lineStyle: {
+                color: theme.isDark.value
+                    ? 'rgba(52, 211, 153, 0.55)'
+                    : 'rgba(16, 185, 129, 0.55)',
+                type: 'dashed' as const,
+                width: 1,
+            },
+            label: {
+                show: true,
+                position: 'insideEndTop' as const,
+                formatter: recHr !== null ? `Rec HR ${recHr}` : 'Rec HR',
+                color: theme.isDark.value ? '#6ee7b7' : '#047857',
+                backgroundColor: theme.isDark.value
+                    ? 'rgba(20, 20, 23, 0.88)'
+                    : 'rgba(255, 255, 255, 0.9)',
+                padding: [1, 4],
+                borderRadius: 3,
+                fontFamily: monoFont,
+                fontSize: 10,
+            },
+        });
+
+        if (recHr !== null) {
+            markPoints.push({
+                name: 'Recovery HR',
+                coord: [idx, recHr],
+                symbol: 'circle',
+                symbolSize: 6,
+                itemStyle: {
+                    color: '#10b981',
+                    borderColor: theme.isDark.value ? '#141417' : '#ffffff',
+                    borderWidth: 1.5,
+                },
+                label: { show: false },
+            });
+        }
+    }
+
+    const hrTargets = targetBands.map((b) => ({ low: b.minY, high: b.maxY }));
+
+    return buildTelemetryChartOption({
+        seriesName: 'Heart Rate',
+        data: props.series.map((p) => p.hr),
+        tooltipValues: props.series.map((p) => p.hr),
+        secondarySeries: hasWristHr
+            ? {
+                  name: 'Watch OHR',
+                  data: props.series.map((p) => p.wrist_hr ?? null),
+                  color: theme.isDark.value ? '#a1a1aa' : '#71717a',
+              }
+            : null,
+        tooltipExtra: hasWristHr
+            ? (idx) => {
+                  const pt = props.series[idx];
+                  const hrVal =
+                      pt && typeof pt.hr === 'number' && Number.isFinite(pt.hr)
+                          ? Math.round(pt.hr)
+                          : null;
+                  const ohrVal =
+                      pt &&
+                      typeof pt.wrist_hr === 'number' &&
+                      Number.isFinite(pt.wrist_hr)
+                          ? Math.round(pt.wrist_hr)
+                          : null;
+                  const lines = [
+                      `<strong>Watch OHR:</strong> ${ohrVal !== null ? `${ohrVal} bpm` : '—'}`,
+                  ];
+
+                  if (hrVal !== null && ohrVal !== null) {
+                      const diff = hrVal - ohrVal;
+                      lines.push(
+                          `<span style="opacity:0.7">Δ ${diff > 0 ? '+' : ''}${diff} bpm</span>`,
+                      );
+                  }
+
+                  return lines.join('<br/>');
+              }
+            : undefined,
+        color: '#f43f5e',
+        areaColor: theme.isDark.value
+            ? 'rgba(244, 63, 94, 0.14)'
+            : 'rgba(244, 63, 94, 0.12)',
+        unit: 'bpm',
+        min:
+            hrTargets.length > 0
+                ? (value: { min: number }) =>
+                      widenAxisBounds(value.min, value.min, hrTargets, {
+                          pad: 5,
+                          roundStep: 1,
+                          clampMin: 0,
+                      }).min
+                : undefined,
+        max:
+            hrTargets.length > 0
+                ? (value: { max: number }) =>
+                      widenAxisBounds(value.max, value.max, hrTargets, {
+                          pad: 5,
+                          roundStep: 1,
+                      }).max
+                : undefined,
+        avgLine:
+            props.activity.avg_hr !== null
+                ? {
+                      value: props.activity.avg_hr,
+                      label: `Avg ${props.activity.avg_hr} bpm`,
+                  }
+                : null,
+        extraMarkLines,
+        markPoints,
+        targetBands,
+        valueFormatter: (v) => `${Math.round(v)} bpm`,
+        axisValueFormatter: (v) => `${Math.round(v)}`,
+        showXAxisLabels,
+    });
+}
+
 function buildPerformanceConditionOption(
     showXAxisLabels: boolean,
 ): EChartsOption {
@@ -1298,6 +1740,56 @@ function buildPerformanceConditionOption(
             (v): v is number => typeof v === 'number' && Number.isFinite(v),
         );
     const maxAbs = Math.max(2, ...vals.map((v) => Math.abs(v)));
+
+    type BarMarkPointItem = NonNullable<
+        NonNullable<
+            Extract<SeriesOption, { type?: 'bar' }>['markPoint']
+        >['data']
+    >[number];
+    const pcEventMarks: BarMarkPointItem[] = [];
+    const pcEvents = (props.events ?? []).filter(
+        (e) =>
+            e.type === 'performance_condition' &&
+            typeof e.time === 'number' &&
+            Number.isFinite(e.time),
+    );
+
+    for (const ev of pcEvents) {
+        const idx = findNearestSeriesIndexByTime(props.series, ev.time, 60);
+
+        if (idx === null) {
+            continue;
+        }
+
+        const evVal =
+            typeof ev.value === 'number' && Number.isFinite(ev.value)
+                ? ev.value
+                : (props.series[idx]?.performance_condition ?? null);
+
+        if (evVal === null) {
+            continue;
+        }
+
+        pcEventMarks.push({
+            name: 'Performance Condition',
+            coord: [idx, evVal],
+            symbol: 'diamond',
+            symbolSize: 7,
+            itemStyle: {
+                color: evVal < 0 ? '#f43f5e' : '#10b981',
+                borderColor: theme.isDark.value ? '#141417' : '#ffffff',
+                borderWidth: 1.5,
+            },
+            label: {
+                show: true,
+                position: evVal < 0 ? ('bottom' as const) : ('top' as const),
+                formatter: `${evVal > 0 ? '+' : ''}${Math.round(evVal)}`,
+                color: theme.mutedColor.value,
+                fontFamily: monoFont,
+                fontSize: 9,
+            },
+        });
+    }
 
     return {
         animation: false,
@@ -1379,6 +1871,14 @@ function buildPerformanceConditionOption(
                         },
                     };
                 }),
+                ...(pcEventMarks.length > 0
+                    ? {
+                          markPoint: {
+                              silent: true,
+                              data: pcEventMarks,
+                          },
+                      }
+                    : {}),
             },
         ],
     };
@@ -1513,6 +2013,8 @@ interface TelemetryPanel {
     height: number;
     hasVerticalToggle?: boolean;
     hasPowerToggle?: boolean;
+    hasTargetZones?: boolean;
+    infoTopic?: MetricGlossaryTopic;
 }
 
 const thresholdPowerRef = computed<number | null>(
@@ -1536,6 +2038,8 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
         height: number;
         hasVerticalToggle?: boolean;
         hasPowerToggle?: boolean;
+        hasTargetZones?: boolean;
+        infoTopic?: MetricGlossaryTopic;
         build: (isLast: boolean) => EChartsOption;
     }> = [];
 
@@ -1607,6 +2111,15 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
                 props.activity.avg_speed && props.activity.avg_speed > 0
                     ? Math.round(100 / props.activity.avg_speed)
                     : null;
+            const swimTargetBands = buildTargetZoneBands('speed', (mps) =>
+                mps > 0.2 ? Math.round(100 / mps) : null,
+            );
+            const { min: swimYMin, max: swimYMax } = widenAxisBounds(
+                yMin,
+                yMax,
+                swimTargetBands.map((b) => ({ low: b.minY, high: b.maxY })),
+                { pad: 10, roundStep: 5, clampMin: 40, clampMax: 360 },
+            );
 
             activePanels.push({
                 key: 'pace',
@@ -1614,6 +2127,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
                 unit: 'min/100m',
                 dotClass: 'bg-sky-500',
                 height: 155,
+                hasTargetZones: swimTargetBands.length > 0,
                 build: (isLast) =>
                     buildTelemetryChartOption({
                         seriesName: 'Pace',
@@ -1625,12 +2139,13 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
                         areaOrigin: 'end',
                         unit: '/100m',
                         inverse: true,
-                        min: yMin,
-                        max: yMax,
+                        min: swimYMin,
+                        max: swimYMax,
+                        targetBands: swimTargetBands,
                         avgLine:
                             avgSwimSec &&
-                            avgSwimSec >= yMin &&
-                            avgSwimSec <= yMax
+                            avgSwimSec >= swimYMin &&
+                            avgSwimSec <= swimYMax
                                 ? {
                                       value: avgSwimSec,
                                       label: `Avg ${formatPace100m(props.activity.avg_speed)}`,
@@ -1660,7 +2175,24 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
                 paceSecondsFromMps,
                 isImperial: isImperial.value,
             });
-            const { yMin, yMax } = paceSeries;
+            const paceTargetBands = buildTargetZoneBands('speed', (mps) => {
+                const sec = paceSecondsFromMps(mps);
+
+                return sec !== null && Number.isFinite(sec)
+                    ? Math.round(sec)
+                    : null;
+            });
+            const { min: yMin, max: yMax } = widenAxisBounds(
+                paceSeries.yMin,
+                paceSeries.yMax,
+                paceTargetBands.map((b) => ({ low: b.minY, high: b.maxY })),
+                {
+                    pad: 10,
+                    roundStep: 5,
+                    clampMin: 60,
+                    clampMax: isImperial.value ? 1800 : 1200,
+                },
+            );
 
             const avgPaceRaw =
                 props.activity.avg_speed && props.activity.avg_speed > 0
@@ -1677,6 +2209,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
                 unit: paceUnitLabel,
                 dotClass: 'bg-amber-500',
                 height: 155,
+                hasTargetZones: paceTargetBands.length > 0,
                 build: (isLast) =>
                     buildTelemetryChartOption({
                         seriesName: 'Pace',
@@ -1692,6 +2225,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
                         inverse: true,
                         min: yMin,
                         max: yMax,
+                        targetBands: paceTargetBands,
                         avgLine:
                             avgPaceSec &&
                             avgPaceSec >= yMin &&
@@ -1724,6 +2258,9 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
                 props.activity.avg_speed !== null
                     ? Number(speedFromMps(props.activity.avg_speed).toFixed(1))
                     : null;
+            const speedTargetBands = buildTargetZoneBands('speed', (mps) =>
+                mps >= 0 ? Number(speedFromMps(mps).toFixed(2)) : null,
+            );
 
             activePanels.push({
                 key: 'speed',
@@ -1731,6 +2268,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
                 unit: speedUnitLabel,
                 dotClass: 'bg-sky-500',
                 height: 150,
+                hasTargetZones: speedTargetBands.length > 0,
                 build: (isLast) =>
                     buildTelemetryChartOption({
                         seriesName: 'Speed',
@@ -1745,6 +2283,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
                             : 'rgba(14, 165, 233, 0.12)',
                         unit: speedUnitLabel,
                         min: 0,
+                        targetBands: speedTargetBands,
                         avgLine:
                             avgSpeedVal !== null
                                 ? {
@@ -1762,32 +2301,26 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
     }
 
     if (panelKeys.has('hr')) {
+        const hasWristHr = props.series.some(
+            (p) => p.wrist_hr !== null && p.wrist_hr !== undefined,
+        );
+        const hrTargetBands = buildTargetZoneBands('heart_rate', (bpm) =>
+            bpm > 0 ? bpm : null,
+        );
+
         activePanels.push({
             key: 'hr',
             title: 'Heart Rate',
-            unit: 'bpm',
+            unit: hasWristHr
+                ? props.primaryIsChestStrap
+                    ? 'bpm · Strap vs OHR'
+                    : 'bpm · Primary vs Watch OHR'
+                : 'bpm',
             dotClass: 'bg-rose-500',
-            height: 145,
+            height: hasWristHr ? 155 : 145,
+            hasTargetZones: hrTargetBands.length > 0,
             build: (isLast) =>
-                buildTelemetryChartOption({
-                    seriesName: 'Heart Rate',
-                    data: props.series.map((p) => p.hr),
-                    color: '#f43f5e',
-                    areaColor: theme.isDark.value
-                        ? 'rgba(244, 63, 94, 0.14)'
-                        : 'rgba(244, 63, 94, 0.12)',
-                    unit: 'bpm',
-                    avgLine:
-                        props.activity.avg_hr !== null
-                            ? {
-                                  value: props.activity.avg_hr,
-                                  label: `Avg ${props.activity.avg_hr} bpm`,
-                              }
-                            : null,
-                    valueFormatter: (v) => `${Math.round(v)} bpm`,
-                    axisValueFormatter: (v) => `${Math.round(v)}`,
-                    showXAxisLabels: isLast,
-                }),
+                buildHeartRateOption(isLast, hasWristHr, hrTargetBands),
         });
     }
 
@@ -1799,6 +2332,48 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
             dotClass: 'bg-orange-500',
             height: 140,
             build: (isLast) => buildStaminaOption(isLast),
+        });
+    }
+
+    if (panelKeys.has('bodyBattery')) {
+        const bbData = props.series.map((p) => p.body_battery ?? null);
+        const bbValid = bbData.filter(
+            (v): v is number => v !== null && Number.isFinite(v),
+        );
+        const bbStart =
+            props.activity.begin_body_battery ??
+            (bbValid.length > 0 ? Math.round(bbValid[0]) : null);
+        const bbEnd =
+            props.activity.end_body_battery ??
+            (bbValid.length > 0
+                ? Math.round(bbValid[bbValid.length - 1])
+                : null);
+        const bbUnit =
+            bbStart !== null && bbEnd !== null
+                ? `${bbStart} → ${bbEnd}`
+                : '0–100';
+
+        activePanels.push({
+            key: 'body_battery',
+            title: 'Body Battery',
+            unit: bbUnit,
+            dotClass: 'bg-cyan-500',
+            height: 135,
+            build: (isLast) =>
+                buildTelemetryChartOption({
+                    seriesName: 'Body Battery',
+                    data: bbData,
+                    color: '#06b6d4',
+                    areaColor: theme.isDark.value
+                        ? 'rgba(6, 182, 212, 0.16)'
+                        : 'rgba(6, 182, 212, 0.14)',
+                    unit: '',
+                    min: 0,
+                    max: 100,
+                    valueFormatter: (v) => `${Math.round(v)} / 100`,
+                    axisValueFormatter: (v) => `${Math.round(v)}`,
+                    showXAxisLabels: isLast,
+                }),
         });
     }
 
@@ -1851,10 +2426,41 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
               })
             : null;
 
-        const powerYMin = runningPowerSeries ? runningPowerSeries.yMin : 0;
-        const powerYMax = runningPowerSeries
+        const powerTargetBands = buildTargetZoneBands('power', (watts) => {
+            if (watts < 0) {
+                return null;
+            }
+
+            return usePct && ftp ? Math.round((watts / ftp) * 100) : watts;
+        });
+
+        const basePowerYMin = runningPowerSeries ? runningPowerSeries.yMin : 0;
+        const basePowerYMax = runningPowerSeries
             ? runningPowerSeries.yMax
             : undefined;
+        const powerTargets = powerTargetBands.map((b) => ({
+            low: b.minY,
+            high: b.maxY,
+        }));
+        const powerPad = usePct ? 5 : 15;
+        const widenedPower =
+            basePowerYMin !== undefined && basePowerYMax !== undefined
+                ? widenAxisBounds(basePowerYMin, basePowerYMax, powerTargets, {
+                      pad: powerPad,
+                      roundStep: 1,
+                      clampMin: 0,
+                  })
+                : null;
+        const powerYMin = widenedPower
+            ? widenedPower.min
+            : basePowerYMin !== undefined
+              ? widenAxisBounds(basePowerYMin, basePowerYMin, powerTargets, {
+                    pad: powerPad,
+                    roundStep: 1,
+                    clampMin: 0,
+                }).min
+              : undefined;
+        const powerYMax = widenedPower ? widenedPower.max : basePowerYMax;
         const showPowerAvgLine =
             avgPowerVal !== null &&
             (powerYMin === undefined || avgPowerVal >= powerYMin) &&
@@ -1867,6 +2473,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
             dotClass: props.isRunning ? 'bg-violet-500' : 'bg-sky-500',
             height: 145,
             hasPowerToggle: thresholdPowerRef.value !== null,
+            hasTargetZones: powerTargetBands.length > 0,
             build: (isLast) =>
                 buildTelemetryChartOption({
                     seriesName: usePct ? 'Power (% Threshold)' : 'Power',
@@ -1880,6 +2487,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
                     unit: usePct ? '%' : 'W',
                     min: powerYMin,
                     max: powerYMax,
+                    targetBands: powerTargetBands,
                     avgLine: showPowerAvgLine
                         ? {
                               value: avgPowerVal,
@@ -1890,6 +2498,62 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
                         `${Math.round(v)}${usePct ? '%' : ' W'}`,
                     axisValueFormatter: (v) =>
                         `${Math.round(v)}${usePct ? '%' : ''}`,
+                    showXAxisLabels: isLast,
+                }),
+        });
+    }
+
+    if (panelKeys.has('wPrimeBal')) {
+        const wPrimeData = props.series.map((p) =>
+            p.w_prime_bal_pct !== null && p.w_prime_bal_pct !== undefined
+                ? Number(p.w_prime_bal_pct.toFixed(1))
+                : null,
+        );
+        const validWPrime = wPrimeData.filter(
+            (v): v is number => v !== null && Number.isFinite(v),
+        );
+        const minWPrime =
+            validWPrime.length > 0 ? Math.min(...validWPrime) : null;
+
+        activePanels.push({
+            key: 'w_prime_bal',
+            title: "W' Balance",
+            unit:
+                minWPrime !== null
+                    ? `% · W' 20 kJ (assumed) · Min ${Math.round(minWPrime)}%`
+                    : "% · W' 20 kJ (assumed)",
+            dotClass: 'bg-amber-500',
+            height: 140,
+            infoTopic: 'w_prime_bal',
+            build: (isLast) =>
+                buildTelemetryChartOption({
+                    seriesName: "W' Balance",
+                    data: wPrimeData,
+                    color: '#f59e0b',
+                    areaColor: theme.isDark.value
+                        ? 'rgba(245, 158, 11, 0.12)'
+                        : 'rgba(245, 158, 11, 0.10)',
+                    unit: '%',
+                    min: 0,
+                    max: 100,
+                    visualMapPieces: [
+                        { lte: 10, color: '#f43f5e' },
+                        { gt: 10, lte: 25, color: '#f59e0b' },
+                        { gt: 25, color: '#10b981' },
+                    ],
+                    avgLine: {
+                        value: 25,
+                        label: '25% Low Reserve',
+                    },
+                    warningBand: {
+                        min: 0,
+                        max: 25,
+                        color: theme.isDark.value
+                            ? 'rgba(244, 63, 94, 0.11)'
+                            : 'rgba(244, 63, 94, 0.08)',
+                    },
+                    valueFormatter: (v) => `${v.toFixed(1)}%`,
+                    axisValueFormatter: (v) => `${Math.round(v)}%`,
                     showXAxisLabels: isLast,
                 }),
         });
@@ -1973,6 +2637,49 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
         });
     }
 
+    if (panelKeys.has('torque')) {
+        const torqueData = props.series.map((p) =>
+            p.torque_nm !== null &&
+            p.torque_nm !== undefined &&
+            Number.isFinite(p.torque_nm)
+                ? Number(p.torque_nm.toFixed(1))
+                : null,
+        );
+        const positiveTorque = torqueData.filter(
+            (v): v is number => v !== null && v > 0,
+        );
+        const avgTorque = averageOf(positiveTorque);
+
+        activePanels.push({
+            key: 'torque',
+            title: 'Crank Torque',
+            unit: 'Nm',
+            dotClass: 'bg-indigo-500',
+            height: 135,
+            build: (isLast) =>
+                buildTelemetryChartOption({
+                    seriesName: 'Crank Torque',
+                    data: torqueData,
+                    color: '#6366f1',
+                    areaColor: theme.isDark.value
+                        ? 'rgba(99, 102, 241, 0.16)'
+                        : 'rgba(99, 102, 241, 0.14)',
+                    unit: 'Nm',
+                    min: 0,
+                    avgLine:
+                        avgTorque !== null
+                            ? {
+                                  value: Number(avgTorque.toFixed(1)),
+                                  label: `Avg ${avgTorque.toFixed(1)} Nm`,
+                              }
+                            : null,
+                    valueFormatter: (v) => `${v.toFixed(1)} Nm`,
+                    axisValueFormatter: (v) => `${Math.round(v)}`,
+                    showXAxisLabels: isLast,
+                }),
+        });
+    }
+
     if (panelKeys.has('torqueEff')) {
         activePanels.push({
             key: 'torque_effectiveness',
@@ -2014,7 +2721,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
         activePanels.push({
             key: 'grit',
             title: 'Trail Grit',
-            unit: 'grit',
+            unit: 'grit/s',
             dotClass: 'bg-emerald-500',
             height: 135,
             build: (isLast) =>
@@ -2025,9 +2732,9 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
                     areaColor: theme.isDark.value
                         ? 'rgba(16, 185, 129, 0.16)'
                         : 'rgba(16, 185, 129, 0.14)',
-                    unit: '',
+                    unit: 'grit/s',
                     min: 0,
-                    valueFormatter: (v) => v.toFixed(1),
+                    valueFormatter: (v) => `${v.toFixed(1)} grit/s`,
                     showXAxisLabels: isLast,
                 }),
         });
@@ -2335,6 +3042,86 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
         });
     }
 
+    if (panelKeys.has('flightTime')) {
+        const rawFlightData = props.series.map((p) =>
+            p.flight_time_ms !== null &&
+            p.flight_time_ms !== undefined &&
+            p.flight_time_ms > 0
+                ? p.flight_time_ms
+                : null,
+        );
+        const flightSeries = buildStartupGatedTelemetrySeries({
+            times: streamTimes,
+            values: rawFlightData,
+            step: 10,
+            minMargin: 10,
+            excludeZero: true,
+            minFloor: 0,
+        });
+        const avgFlight = averageOf(rawFlightData);
+        const avgFlightValue =
+            avgFlight !== null ? Math.round(avgFlight) : null;
+        const showFlightAvgLine =
+            avgFlightValue !== null &&
+            (flightSeries.yMin === undefined ||
+                avgFlightValue >= flightSeries.yMin) &&
+            (flightSeries.yMax === undefined ||
+                avgFlightValue <= flightSeries.yMax);
+
+        const dutyValues = props.series.map((p) =>
+            p.duty_factor_pct !== null &&
+            p.duty_factor_pct !== undefined &&
+            Number.isFinite(p.duty_factor_pct)
+                ? p.duty_factor_pct
+                : null,
+        );
+        const avgDuty = averageOf(dutyValues);
+
+        activePanels.push({
+            key: 'flight_time',
+            title: 'Flight Time',
+            unit:
+                avgDuty !== null
+                    ? `ms · Avg Duty ${avgDuty.toFixed(1)}%`
+                    : 'ms',
+            dotClass: 'bg-violet-500',
+            height: 135,
+            infoTopic: 'flight_duty_factor',
+            build: (isLast) =>
+                buildTelemetryChartOption({
+                    seriesName: 'Flight Time',
+                    data: flightSeries.solidData,
+                    dottedData: flightSeries.dottedData,
+                    tooltipValues: flightSeries.tooltipValues,
+                    tooltipExtra: (dataIndex) => {
+                        const duty = dutyValues[dataIndex];
+
+                        if (duty === null || duty === undefined) {
+                            return null;
+                        }
+
+                        return `<strong>Duty Factor:</strong> ${duty.toFixed(1)}%`;
+                    },
+                    color: '#8b5cf6',
+                    areaColor: theme.isDark.value
+                        ? 'rgba(139, 92, 246, 0.16)'
+                        : 'rgba(139, 92, 246, 0.13)',
+                    unit: 'ms',
+                    min: flightSeries.yMin,
+                    max: flightSeries.yMax,
+                    avgLine: showFlightAvgLine
+                        ? {
+                              value: avgFlightValue,
+                              label: `Avg ${avgFlightValue} ms`,
+                          }
+                        : null,
+                    valueFormatter: (v) => `${Math.round(v)} ms`,
+                    axisValueFormatter: (v) => `${Math.round(v)}`,
+                    showXAxisLabels: isLast,
+                }),
+        });
+    }
+
     if (panelKeys.has('respiration')) {
         const respData = props.series.map((p) => p.respiration ?? null);
         const avgResp =
@@ -2444,6 +3231,8 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
         height: panel.height,
         hasVerticalToggle: panel.hasVerticalToggle,
         hasPowerToggle: panel.hasPowerToggle,
+        hasTargetZones: panel.hasTargetZones,
+        infoTopic: panel.infoTopic,
         option: panel.build(index === activePanels.length - 1),
     }));
 });
@@ -2465,10 +3254,18 @@ function buildSelectionOverlay(
         return null;
     }
 
-    const existingMarkLine = (option.series[0] as Record<string, unknown>)
-        .markLine as { data?: unknown[] } | undefined;
+    const existingSeries = option.series[0] as Record<string, unknown>;
+    const existingMarkLine = existingSeries.markLine as
+        | { data?: unknown[] }
+        | undefined;
     const existingData = Array.isArray(existingMarkLine?.data)
         ? existingMarkLine.data
+        : [];
+    const existingMarkArea = existingSeries.markArea as
+        | { data?: unknown[] }
+        | undefined;
+    const existingAreaData = Array.isArray(existingMarkArea?.data)
+        ? existingMarkArea.data
         : [];
     const anchorLineItems =
         anchorIndex !== null
@@ -2497,24 +3294,33 @@ function buildSelectionOverlay(
               ]
             : [];
 
+    const selectionAreaItem = range
+        ? [
+              [
+                  {
+                      xAxis: range.start,
+                      itemStyle: {
+                          color: theme.isDark.value
+                              ? 'rgba(99, 102, 241, 0.20)'
+                              : 'rgba(99, 102, 241, 0.14)',
+                          borderColor: theme.isDark.value
+                              ? 'rgba(129, 140, 248, 0.65)'
+                              : 'rgba(79, 70, 229, 0.55)',
+                          borderWidth: 1,
+                          borderType: 'dashed',
+                      },
+                  },
+                  { xAxis: range.end },
+              ],
+          ]
+        : [];
+
     return {
         series: [
             {
                 markArea: {
                     silent: true,
-                    itemStyle: {
-                        color: theme.isDark.value
-                            ? 'rgba(99, 102, 241, 0.20)'
-                            : 'rgba(99, 102, 241, 0.14)',
-                        borderColor: theme.isDark.value
-                            ? 'rgba(129, 140, 248, 0.65)'
-                            : 'rgba(79, 70, 229, 0.55)',
-                        borderWidth: 1,
-                        borderType: 'dashed',
-                    },
-                    data: range
-                        ? [[{ xAxis: range.start }, { xAxis: range.end }]]
-                        : [],
+                    data: [...existingAreaData, ...selectionAreaItem],
                 },
                 markLine: {
                     ...(existingMarkLine
@@ -2576,7 +3382,7 @@ const selectionOverlays = computed<Record<string, EChartsOption | null>>(() => {
                   start: selectionStartIndex.value,
                   end: selectionEndIndex.value,
               }
-            : null;
+            : findSeriesIndexRangeForDistance(props.highlightRange);
     const anchor = pendingClickStart.value;
     const overlays: Record<string, EChartsOption | null> = {};
 
@@ -2702,9 +3508,23 @@ const selectionOverlays = computed<Record<string, EChartsOption | null>>(() => {
                                 :class="panel.dotClass"
                             />
                             {{ panel.title }}
+                            <InfoPopover
+                                v-if="panel.infoTopic"
+                                :topic="panel.infoTopic"
+                            />
                         </span>
 
                         <div class="flex items-center gap-2">
+                            <span
+                                v-if="panel.hasTargetZones"
+                                class="inline-flex items-center gap-1 rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] font-medium text-emerald-700 dark:border-emerald-400/30 dark:bg-emerald-500/15 dark:text-emerald-300"
+                            >
+                                <span
+                                    class="h-2 w-2.5 rounded-[2px] border border-dashed border-emerald-500 bg-emerald-500/25"
+                                />
+                                Target zone
+                            </span>
+
                             <div
                                 v-if="panel.hasVerticalToggle"
                                 class="inline-flex rounded-md border border-zinc-200/80 bg-white p-0.5 text-[10px] dark:border-zinc-800 dark:bg-[#141417]"

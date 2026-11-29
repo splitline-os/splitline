@@ -21,6 +21,10 @@ Schedule::command('activities:compute-derived-metrics --queue')
     ->hourly()
     ->withoutOverlapping();
 
+Schedule::command('activities:reprocess-streams --queue')
+    ->hourly()
+    ->withoutOverlapping();
+
 Schedule::command('geocode:sync --queue')
     ->hourly()
     ->withoutOverlapping()

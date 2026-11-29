@@ -17,6 +17,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsToMany;
  * @property string|null $model
  * @property string $type
  * @property string|null $default_sport
+ * @property string|null $sensor_serial
  * @property float $initial_distance_meters
  * @property float|null $max_distance_meters
  * @property string|null $purchased_at
@@ -40,6 +41,7 @@ class GearItem extends Model
         'model',
         'type',
         'default_sport',
+        'sensor_serial',
         'initial_distance_meters',
         'max_distance_meters',
         'purchased_at',

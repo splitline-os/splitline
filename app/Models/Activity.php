@@ -51,6 +51,9 @@ use Illuminate\Database\Query\Builder as QueryBuilder;
  * @property int|null $calories
  * @property int|null $bmr_calories
  * @property int|null $sweat_loss_ml
+ * @property int|null $water_consumed_ml
+ * @property int|null $calories_consumed
+ * @property float|null $recovery_time_hours
  * @property int|null $avg_hr
  * @property int|null $max_hr
  * @property float|null $avg_cadence
@@ -185,6 +188,9 @@ class Activity extends Model
         'calories',
         'bmr_calories',
         'sweat_loss_ml',
+        'water_consumed_ml',
+        'calories_consumed',
+        'recovery_time_hours',
         'avg_hr',
         'max_hr',
         'avg_cadence',
@@ -295,6 +301,9 @@ class Activity extends Model
             'calories' => 'integer',
             'bmr_calories' => 'integer',
             'sweat_loss_ml' => 'integer',
+            'water_consumed_ml' => 'integer',
+            'calories_consumed' => 'integer',
+            'recovery_time_hours' => 'float',
             'avg_hr' => 'integer',
             'max_hr' => 'integer',
             'avg_cadence' => 'float',

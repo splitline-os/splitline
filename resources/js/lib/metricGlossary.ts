@@ -775,6 +775,151 @@ export const METRIC_GLOSSARY = {
             'The largest connected region of interior Explorer Tiles: visited z14 squares surrounded on all 4 cardinal sides (N, S, E, W) by visited tiles.',
         note: 'Rewards dense regional exploration even when coastlines, mountains, or borders prevent forming a neat square.',
     },
+    variability_index: {
+        title: 'Variability Index (VI)',
+        summary:
+            'Ratio of Normalized Power to Average Power, showing how steady or surge-heavy a ride was.',
+        formula: 'VI = Normalized Power ÷ Average Power',
+        details: [
+            {
+                label: '1.00–1.05',
+                text: 'Very steady pacing (time trial, trainer, flat solo tempo).',
+            },
+            {
+                label: '1.06–1.15',
+                text: 'Rolling terrain or controlled group ride.',
+            },
+            {
+                label: '> 1.20',
+                text: 'Highly variable climbing, criterium, or technical riding with frequent coasting and surges.',
+            },
+        ],
+    },
+    w_prime_bal: {
+        title: "W' Balance (Anaerobic Reserve)",
+        summary:
+            "Tracks your remaining anaerobic work capacity (W') using the Skiba (2012) differential recovery model with an assumed 20 kJ W' reserve rather than an individually measured W'.",
+        details: [
+            {
+                label: 'Above FTP',
+                text: 'Each second above FTP drains W′ linearly in proportion to (Power − FTP).',
+            },
+            {
+                label: 'Below FTP',
+                text: 'W′ recharges exponentially with Skiba’s differential time constant τ = 546·e^(−0.01·D_CP) + 316.',
+            },
+            {
+                label: 'Assumed 20 kJ W′',
+                text: 'Uses a fixed 20 kJ assumed W′ capacity rather than a measured or estimated personal W′; treat the curve as a relative depletion gauge across comparable rides.',
+            },
+        ],
+    },
+    time_above_ftp: {
+        title: 'Time & Work Above FTP',
+        summary:
+            'Measures total seconds spent riding above Functional Threshold Power (FTP) and the excess mechanical energy produced above that threshold.',
+        formula: 'Work > FTP = Σ max(0, Power − FTP) × Δt',
+        details: [
+            {
+                label: 'Time > FTP',
+                text: 'Cumulative seconds where instantaneous power exceeded your FTP.',
+            },
+            {
+                label: 'Work > FTP (kJ)',
+                text: 'Excess kilojoules generated above FTP, reflecting anaerobic and VO2 max match-burning.',
+            },
+        ],
+    },
+    anaerobic_surges: {
+        title: 'Anaerobic Surges (≥120% FTP)',
+        summary:
+            'Counts distinct hard accelerations or short climbs where power rose to at least 120% of your Functional Threshold Power.',
+        details: [
+            {
+                label: 'Match count',
+                text: 'Captures how many high-intensity anaerobic "matches" you burned during attacks, sprints, or steep kickers.',
+            },
+        ],
+    },
+    crank_torque: {
+        title: 'Crank Torque (Nm)',
+        summary:
+            'Rotational force applied to the crankset, derived from instantaneous power and pedaling cadence.',
+        formula: 'Torque (Nm) = Power (W) ÷ (2π × Cadence_rpm ÷ 60)',
+        details: [
+            {
+                label: 'High torque / low cadence',
+                text: 'Greater muscular force per pedal stroke, typical of steep climbs or heavy gearing.',
+            },
+            {
+                label: 'Lower torque / higher cadence',
+                text: 'Lighter force per stroke at the same wattage, shifting demand toward the aerobic system.',
+            },
+        ],
+    },
+    quadrant_analysis: {
+        title: 'Torque & Quadrant Analysis',
+        summary:
+            'Splits pedaling time into four neuromuscular force-velocity quadrants based on crank torque (force) and cadence (pedal velocity).',
+        details: [
+            {
+                label: 'Q1 (High Force / Fast)',
+                text: 'Sprints, attacks, and hard accelerations.',
+            },
+            {
+                label: 'Q2 (High Force / Slow)',
+                text: 'Low-cadence climbing and high-torque grinding.',
+            },
+            {
+                label: 'Q3 (Low Force / Slow)',
+                text: 'Easy seated recovery or soft-pedaling.',
+            },
+            {
+                label: 'Q4 (Low Force / Fast)',
+                text: 'High-cadence spinning on flats or false flats.',
+            },
+        ],
+    },
+    flight_duty_factor: {
+        title: 'Flight Time & Duty Factor',
+        summary:
+            'Derived from 1Hz cadence and Ground Contact Time (GCT) to quantify elastic running springiness and stride mechanics.',
+        formula:
+            'Flight Time = Step Period − GCT  ·  Duty Factor = GCT ÷ (2 × Step Period)',
+        details: [
+            {
+                label: 'Longer Flight Time / Lower Duty Factor',
+                text: 'Indicates a more elastic, responsive stride (typically increases during sprints and fast running).',
+            },
+        ],
+    },
+    running_effectiveness: {
+        title: 'Running Effectiveness (RE)',
+        summary:
+            'Unitless efficiency index measuring how effectively running power converts into forward speed relative to body mass.',
+        formula: 'RE = Speed (m/s) ÷ (Power (W) ÷ Weight (kg))',
+        details: [
+            {
+                label: 'Garmin native running power (~0.65–0.75)',
+                text: 'Garmin watch/strap running power estimates higher absolute watts than footpods, so typical flat-road RE sits around 0.65–0.75.',
+            },
+            {
+                label: 'Stryd footpod power (~0.90–1.05)',
+                text: 'Stryd reports lower absolute watts, placing typical flat-road RE around 0.90–1.05.',
+            },
+        ],
+        note: 'Compare RE only across sessions recorded with the same power source and similar terrain; higher values mean faster speed per W/kg.',
+    },
+    braking_hotspots: {
+        title: 'Braking & Flow-Loss Hotspots',
+        summary:
+            'Detects the sharpest 1Hz deceleration events paired with elevated MTB Flow scores to highlight corners or rough features where momentum was scrubbed.',
+    },
+    recovery_hr: {
+        title: 'Recovery Heart Rate',
+        summary:
+            'Heart rate measured 2 minutes after stopping (or 30s/60s after an interval), reflecting parasympathetic reactivation and cardiovascular fitness.',
+    },
 } as const satisfies Record<string, MetricGlossaryEntry>;
 
 export type MetricGlossaryTopic = keyof typeof METRIC_GLOSSARY;

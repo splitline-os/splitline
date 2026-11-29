@@ -10,9 +10,11 @@ import {
     NavigationControl,
     Popup,
     type GeoJSONSource,
+    type MapLayerMouseEvent,
 } from 'maplibre-gl';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useChartTheme } from '@/composables/useChartTheme';
+import { TRAIL_DIFFICULTY_TIERS } from '@/lib/telemetry';
 import {
     ElevationCurtainLayer,
     type ElevationCurtainArrow,
@@ -34,7 +36,7 @@ import {
     type GeoRouteVertex,
 } from '@/lib/routeDirection';
 import { percentileOf } from '@/lib/telemetry';
-import { M_TO_FT, useUnits } from '@/lib/units';
+import { isFiniteNumber, M_TO_FT, useUnits } from '@/lib/units';
 import {
     computeEffectiveWind,
     computeSegmentBearing,
@@ -46,10 +48,12 @@ import {
 } from '@/lib/wind';
 import type {
     ActivityWeatherPayload,
+    BrakingHotspotItem,
     HighlightRange,
     JumpEvent,
     MapColorMode,
     StreamPoint,
+    SurfaceSegmentItem,
 } from '@/types/activity';
 
 export type { MapColorMode, StreamPoint };
@@ -58,24 +62,30 @@ const props = withDefaults(
     defineProps<{
         polyline: [number, number][];
         series?: StreamPoint[];
+        surfaceSegments?: SurfaceSegmentItem[];
         colorMode?: MapColorMode;
         usesPace?: boolean;
         accentColor?: string;
         activeIndex?: number | null;
         highlightRange?: HighlightRange | null;
         jumps?: JumpEvent[];
+        brakingHotspots?: BrakingHotspotItem[];
+        showBrakingHotspots?: boolean;
         height?: number | string;
         weather?: ActivityWeatherPayload | null;
         showWindArrows?: boolean;
     }>(),
     {
         series: () => [],
+        surfaceSegments: () => [],
         colorMode: 'solid',
         usesPace: false,
         accentColor: '#f59e0b',
         activeIndex: null,
         highlightRange: null,
         jumps: () => [],
+        brakingHotspots: () => [],
+        showBrakingHotspots: false,
         height: 380,
         weather: null,
         showWindArrows: false,
@@ -106,11 +116,19 @@ const HIGHLIGHT_ENDPOINTS_SOURCE_ID = 'activity-highlight-endpoints';
 const HIGHLIGHT_ENDPOINTS_LAYER_ID = 'activity-highlight-endpoints-circles';
 const JUMPS_SOURCE_ID = 'activity-jumps';
 const JUMPS_LAYER_ID = 'activity-jumps-circles';
+const BRAKING_HOTSPOTS_SOURCE_ID = 'braking-hotspots';
+const BRAKING_HOTSPOTS_LAYER_ID = 'braking-hotspots-circles';
 const ENDPOINTS_SOURCE_ID = 'activity-endpoints';
 const ENDPOINTS_LAYER_ID = 'activity-endpoints-circles';
 const HOVER_SOURCE_ID = 'activity-hover-point';
 const HOVER_LAYER_ID = 'activity-hover-circle';
 const ELEVATION_CURTAIN_LAYER_ID = 'activity-elevation-curtain';
+
+const SURFACE_COLORS: Record<string, string> = {
+    paved: '#3b82f6', // blue-500
+    unpaved: '#d97706', // amber-600
+};
+const UNKNOWN_SURFACE_COLOR = '#71717a'; // zinc-500
 
 const TELEMETRY_STOPS: Array<[number, number, number]> = [
     [14, 165, 233], // #0ea5e9 sky-500
@@ -148,21 +166,102 @@ const {
     isImperial,
     formatElevation,
     formatPace,
+    formatShortLength,
     formatSpeed,
     formatSpeedKmh,
+    formatSpeedOrPace,
 } = useUnits();
 
 let map: MapLibreMap | null = null;
 let endpointPopup: Popup | null = null;
-let activePopupSource: 'endpoint' | 'jump' | 'wind' | null = null;
+let activePopupSource: 'endpoint' | 'jump' | 'braking' | 'wind' | null = null;
 let windRefreshFrameId: number | null = null;
 let resizeObserver: ResizeObserver | null = null;
 let styleReady = false;
 let isHoveringCurtain = false;
 let curtainHeightBySeriesIndex = new Map<number, number>();
+let onBrakingEnter: ((event: MapLayerMouseEvent) => void) | null = null;
+let onBrakingClick: ((event: MapLayerMouseEvent) => void) | null = null;
+let onBrakingLeave: (() => void) | null = null;
 const elevationCurtainLayer = new ElevationCurtainLayer(
     ELEVATION_CURTAIN_LAYER_ID,
 );
+
+const sortedSurfaceSegments = computed<SurfaceSegmentItem[]>(() =>
+    [...props.surfaceSegments].sort((a, b) => a.start_time - b.start_time),
+);
+
+function resolveSurfaceTypeAtTime(
+    time: number,
+    fallbackSurface?: string | null,
+): string | null {
+    const segs = sortedSurfaceSegments.value;
+
+    if (segs.length === 0 || !Number.isFinite(time)) {
+        return fallbackSurface ?? null;
+    }
+
+    let lo = 0;
+    let hi = segs.length - 1;
+
+    while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        const seg = segs[mid];
+
+        if (time < seg.start_time) {
+            hi = mid - 1;
+        } else if (time > seg.end_time) {
+            lo = mid + 1;
+        } else {
+            return seg.surface ?? null;
+        }
+    }
+
+    // Check adjacent segments for tiny boundary gaps (<= 2s) before falling back.
+    const candidates = [segs[hi], segs[lo]].filter(
+        (seg): seg is SurfaceSegmentItem => seg !== undefined,
+    );
+    let nearest: SurfaceSegmentItem | null = null;
+    let bestGap = Number.POSITIVE_INFINITY;
+
+    for (const seg of candidates) {
+        const gap =
+            time < seg.start_time
+                ? seg.start_time - time
+                : time > seg.end_time
+                  ? time - seg.end_time
+                  : 0;
+
+        if (gap < bestGap) {
+            bestGap = gap;
+            nearest = seg;
+        }
+    }
+
+    if (nearest && bestGap <= 2) {
+        return nearest.surface ?? null;
+    }
+
+    return fallbackSurface ?? null;
+}
+
+function getSurfaceColor(surface: string | null | undefined): string {
+    if (!surface) {
+        return UNKNOWN_SURFACE_COLOR;
+    }
+
+    return SURFACE_COLORS[surface.toLowerCase()] ?? UNKNOWN_SURFACE_COLOR;
+}
+
+function getTrailDifficultyColor(tier: number | null | undefined): string {
+    if (tier === null || tier === undefined || !Number.isFinite(tier)) {
+        return UNKNOWN_SURFACE_COLOR;
+    }
+
+    const rounded = Math.round(tier);
+
+    return TRAIL_DIFFICULTY_TIERS[rounded]?.hex ?? UNKNOWN_SURFACE_COLOR;
+}
 
 const containerStyle = computed(() => ({
     height:
@@ -618,6 +717,8 @@ const activeMetricRange = computed<MetricRange | null>(() => {
     if (
         props.colorMode === 'solid' ||
         props.colorMode === 'wind' ||
+        props.colorMode === 'surface' ||
+        props.colorMode === 'trail_difficulty' ||
         gnssSeriesPoints.value.length < 2
     ) {
         return null;
@@ -701,9 +802,47 @@ const legendLabel = computed<string>(() => {
             return 'Grit';
         case 'flow':
             return 'Flow';
+        case 'surface':
+            return 'Surface';
+        case 'trail_difficulty':
+            return 'Trail';
         default:
             return '';
     }
+});
+
+const surfaceLegendDisplay = computed<boolean>(
+    () => !props.highlightRange && props.colorMode === 'surface',
+);
+
+const trailDifficultyLegendDisplay = computed<
+    Array<{ tier: number; label: string; color: string }>
+>(() => {
+    if (props.highlightRange || props.colorMode !== 'trail_difficulty') {
+        return [];
+    }
+
+    const presentTiers = new Set<number>();
+
+    for (const item of gnssSeriesPoints.value) {
+        const tier = item.point.trail_difficulty;
+
+        if (tier !== null && tier !== undefined && Number.isFinite(tier)) {
+            const rounded = Math.round(tier);
+
+            if (rounded in TRAIL_DIFFICULTY_TIERS) {
+                presentTiers.add(rounded);
+            }
+        }
+    }
+
+    return Array.from(presentTiers)
+        .sort((a, b) => a - b)
+        .map((tier) => ({
+            tier,
+            label: TRAIL_DIFFICULTY_TIERS[tier].label,
+            color: TRAIL_DIFFICULTY_TIERS[tier].hex,
+        }));
 });
 
 const windArrowsLegendDisplay = computed<{
@@ -748,7 +887,9 @@ const legendDisplay = computed<{
         props.highlightRange ||
         !activeMetricRange.value ||
         props.colorMode === 'solid' ||
-        props.colorMode === 'wind'
+        props.colorMode === 'wind' ||
+        props.colorMode === 'surface' ||
+        props.colorMode === 'trail_difficulty'
     ) {
         return null;
     }
@@ -877,6 +1018,79 @@ function toCurtainArrows(
     }));
 }
 
+type GnssSeriesEntry = {
+    index: number;
+    point: StreamPoint;
+    latLng: [number, number];
+};
+
+function buildColoredSegmentRoute(
+    pts: GnssSeriesEntry[],
+    range: HighlightRange | null,
+    dimmedColor: string | null,
+    includeDirectionVertices: boolean,
+    resolveSegmentColor: (
+        current: GnssSeriesEntry,
+        next: GnssSeriesEntry,
+        segmentIndex: number,
+    ) => string,
+): {
+    data: FeatureCollection<LineString>;
+    lineWidth: number;
+    directionVertices: GeoRouteVertex[];
+} {
+    const features: Array<Feature<LineString>> = [];
+    const directionVertices: GeoRouteVertex[] = [];
+
+    for (let i = 0; i < pts.length - 1; i += 1) {
+        const current = pts[i];
+        const next = pts[i + 1];
+        const color = resolveSegmentColor(current, next, i);
+
+        if (includeDirectionVertices) {
+            if (i === 0) {
+                directionVertices.push({
+                    lat: current.latLng[0],
+                    lng: current.latLng[1],
+                    color: dimmedColor ?? color,
+                    highlighted: isDistanceInHighlightRange(
+                        current.point.distance,
+                        range,
+                    ),
+                });
+            }
+
+            directionVertices.push({
+                lat: next.latLng[0],
+                lng: next.latLng[1],
+                color: dimmedColor ?? color,
+                highlighted: isDistanceInHighlightRange(
+                    next.point.distance,
+                    range,
+                ),
+            });
+        }
+
+        features.push({
+            type: 'Feature',
+            properties: {
+                color,
+                seriesIndex: current.index,
+            },
+            geometry: {
+                type: 'LineString',
+                coordinates: [toLngLat(current.latLng), toLngLat(next.latLng)],
+            },
+        });
+    }
+
+    return {
+        data: { type: 'FeatureCollection', features },
+        lineWidth: 4,
+        directionVertices,
+    };
+}
+
 function buildRouteGeoJson(includeDirectionVertices = true): {
     data: FeatureCollection<LineString>;
     lineWidth: number;
@@ -894,188 +1108,131 @@ function buildRouteGeoJson(includeDirectionVertices = true): {
 
     const range = props.highlightRange;
     const dimmedColor = range ? mutedRouteColor() : null;
+    const pts = gnssSeriesPoints.value;
 
     if (
         props.colorMode === 'wind' &&
         hasWeatherSamples.value &&
-        gnssSeriesPoints.value.length >= 2 &&
+        pts.length >= 2 &&
         props.weather
     ) {
         const samples = props.weather.samples;
-        const pts = gnssSeriesPoints.value;
         const maxScale = windMaxScaleKmh.value;
-        const features: Array<Feature<LineString>> = [];
-        const directionVertices: GeoRouteVertex[] = [];
 
-        for (let i = 0; i < pts.length - 1; i += 1) {
-            const current = pts[i];
-            const next = pts[i + 1];
-            const midTime = (current.point.time + next.point.time) / 2;
-            const midDist =
-                current.point.distance !== null && next.point.distance !== null
-                    ? (current.point.distance + next.point.distance) / 2
-                    : (current.point.distance ?? next.point.distance);
-            const interpolated = interpolateWeatherAt(
-                samples,
-                midTime,
-                midDist,
-            );
-
-            let color = '#94a3b8';
-
-            if (
-                interpolated &&
-                interpolated.wind_speed_kmh !== null &&
-                interpolated.wind_direction_deg !== null
-            ) {
-                const routeBearing = computeSmoothedBearing(pts, i);
-                const effective = computeEffectiveWind(
-                    interpolated.wind_speed_kmh,
-                    interpolated.wind_direction_deg,
-                    routeBearing,
+        return buildColoredSegmentRoute(
+            pts,
+            range,
+            dimmedColor,
+            includeDirectionVertices,
+            (current, next, i) => {
+                const midTime = (current.point.time + next.point.time) / 2;
+                const midDist =
+                    current.point.distance !== null &&
+                    next.point.distance !== null
+                        ? (current.point.distance + next.point.distance) / 2
+                        : (current.point.distance ?? next.point.distance);
+                const interpolated = interpolateWeatherAt(
+                    samples,
+                    midTime,
+                    midDist,
                 );
-                color = interpolateWindColor(
-                    effective.effectiveKmh,
-                    maxScale,
-                    interpolated.wind_speed_kmh,
-                );
-            }
 
-            if (includeDirectionVertices) {
-                if (i === 0) {
-                    directionVertices.push({
-                        lat: current.latLng[0],
-                        lng: current.latLng[1],
-                        color: dimmedColor ?? color,
-                        highlighted: isDistanceInHighlightRange(
-                            current.point.distance,
-                            range,
-                        ),
-                    });
+                if (
+                    interpolated &&
+                    interpolated.wind_speed_kmh !== null &&
+                    interpolated.wind_direction_deg !== null
+                ) {
+                    const routeBearing = computeSmoothedBearing(pts, i);
+                    const effective = computeEffectiveWind(
+                        interpolated.wind_speed_kmh,
+                        interpolated.wind_direction_deg,
+                        routeBearing,
+                    );
+
+                    return interpolateWindColor(
+                        effective.effectiveKmh,
+                        maxScale,
+                        interpolated.wind_speed_kmh,
+                    );
                 }
 
-                directionVertices.push({
-                    lat: next.latLng[0],
-                    lng: next.latLng[1],
-                    color: dimmedColor ?? color,
-                    highlighted: isDistanceInHighlightRange(
-                        next.point.distance,
-                        range,
-                    ),
-                });
-            }
+                return '#94a3b8';
+            },
+        );
+    }
 
-            features.push({
-                type: 'Feature',
-                properties: {
-                    color,
-                    seriesIndex: current.index,
-                },
-                geometry: {
-                    type: 'LineString',
-                    coordinates: [
-                        toLngLat(current.latLng),
-                        toLngLat(next.latLng),
-                    ],
-                },
-            });
-        }
+    if (
+        (props.colorMode === 'surface' ||
+            props.colorMode === 'trail_difficulty') &&
+        pts.length >= 2
+    ) {
+        return buildColoredSegmentRoute(
+            pts,
+            range,
+            dimmedColor,
+            includeDirectionVertices,
+            (current, next) => {
+                if (props.colorMode === 'surface') {
+                    const midTime = (current.point.time + next.point.time) / 2;
+                    const resolvedSurface = resolveSurfaceTypeAtTime(
+                        midTime,
+                        current.point.surface_type ?? next.point.surface_type,
+                    );
 
-        return {
-            data: { type: 'FeatureCollection', features },
-            lineWidth: 4,
-            directionVertices,
-        };
+                    return getSurfaceColor(resolvedSurface);
+                }
+
+                return getTrailDifficultyColor(
+                    current.point.trail_difficulty ??
+                        next.point.trail_difficulty,
+                );
+            },
+        );
     }
 
     const useColoredSegments =
         props.colorMode !== 'solid' &&
         props.colorMode !== 'wind' &&
+        props.colorMode !== 'surface' &&
+        props.colorMode !== 'trail_difficulty' &&
         activeMetricRange.value !== null &&
-        gnssSeriesPoints.value.length >= 2;
+        pts.length >= 2;
 
     if (useColoredSegments && activeMetricRange.value) {
         const { min, max } = activeMetricRange.value;
         const span = max - min;
-        const pts = gnssSeriesPoints.value;
-        const features: Array<Feature<LineString>> = [];
-        const directionVertices: GeoRouteVertex[] = [];
 
-        for (let i = 0; i < pts.length - 1; i += 1) {
-            const current = pts[i];
-            const next = pts[i + 1];
-            const v1 = getMetricValue(current.point, props.colorMode);
-            const v2 = getMetricValue(next.point, props.colorMode);
+        return buildColoredSegmentRoute(
+            pts,
+            range,
+            dimmedColor,
+            includeDirectionVertices,
+            (current, next) => {
+                const v1 = getMetricValue(current.point, props.colorMode);
+                const v2 = getMetricValue(next.point, props.colorMode);
 
-            let segValue: number | null = null;
+                let segValue: number | null = null;
 
-            if (v1 !== null && v2 !== null) {
-                segValue = (v1 + v2) / 2;
-            } else if (v1 !== null) {
-                segValue = v1;
-            } else if (v2 !== null) {
-                segValue = v2;
-            }
-
-            const ratio =
-                segValue === null
-                    ? 0.5
-                    : span > 0
-                      ? (segValue - min) / span
-                      : 0.5;
-            const color =
-                segValue === null
-                    ? props.accentColor
-                    : interpolateTelemetryColor(
-                          ratio,
-                          props.colorMode === 'stamina',
-                      );
-
-            if (includeDirectionVertices) {
-                if (i === 0) {
-                    directionVertices.push({
-                        lat: current.latLng[0],
-                        lng: current.latLng[1],
-                        color: dimmedColor ?? color,
-                        highlighted: isDistanceInHighlightRange(
-                            current.point.distance,
-                            range,
-                        ),
-                    });
+                if (v1 !== null && v2 !== null) {
+                    segValue = (v1 + v2) / 2;
+                } else if (v1 !== null) {
+                    segValue = v1;
+                } else if (v2 !== null) {
+                    segValue = v2;
                 }
 
-                directionVertices.push({
-                    lat: next.latLng[0],
-                    lng: next.latLng[1],
-                    color: dimmedColor ?? color,
-                    highlighted: isDistanceInHighlightRange(
-                        next.point.distance,
-                        range,
-                    ),
-                });
-            }
+                if (segValue === null) {
+                    return props.accentColor;
+                }
 
-            features.push({
-                type: 'Feature',
-                properties: {
-                    color,
-                    seriesIndex: current.index,
-                },
-                geometry: {
-                    type: 'LineString',
-                    coordinates: [
-                        toLngLat(current.latLng),
-                        toLngLat(next.latLng),
-                    ],
-                },
-            });
-        }
+                const ratio = span > 0 ? (segValue - min) / span : 0.5;
 
-        return {
-            data: { type: 'FeatureCollection', features },
-            lineWidth: 4,
-            directionVertices,
-        };
+                return interpolateTelemetryColor(
+                    ratio,
+                    props.colorMode === 'stamina',
+                );
+            },
+        );
     }
 
     const solidArrowColor = dimmedColor ?? props.accentColor;
@@ -1265,7 +1422,32 @@ function buildJumpsGeoJson(): FeatureCollection<Point> {
         const distText = isImperial.value
             ? `${(jump.distance_meters * M_TO_FT).toFixed(1)} ft`
             : `${jump.distance_meters.toFixed(1)} m`;
-        const label = `Jump #${i + 1} · ${distText} · ${jump.hang_time_seconds.toFixed(2)}s${speedText ? ` · ${speedText}` : ''}`;
+        const parts = [
+            `Jump #${i + 1}`,
+            distText,
+            `${jump.hang_time_seconds.toFixed(2)}s`,
+        ];
+
+        if (
+            isFiniteNumber(jump.peak_height_meters) &&
+            jump.peak_height_meters > 0
+        ) {
+            const estSuffix =
+                jump.peak_height_estimated !== false ? ' (est.)' : '';
+            parts.push(
+                `${formatShortLength(jump.peak_height_meters, 2)} peak${estSuffix}`,
+            );
+        }
+
+        if (Number.isFinite(jump.score)) {
+            parts.push(`Score ${jump.score.toFixed(1)}`);
+        }
+
+        if (speedText) {
+            parts.push(speedText);
+        }
+
+        const label = parts.join(' · ');
 
         features.push({
             type: 'Feature',
@@ -1273,6 +1455,60 @@ function buildJumpsGeoJson(): FeatureCollection<Point> {
             geometry: {
                 type: 'Point',
                 coordinates: [jump.lng, jump.lat],
+            },
+        });
+    }
+
+    return {
+        type: 'FeatureCollection',
+        features,
+    };
+}
+
+function buildBrakingHotspotsGeoJson(): FeatureCollection<Point> {
+    if (
+        !props.showBrakingHotspots ||
+        !props.brakingHotspots ||
+        props.brakingHotspots.length === 0
+    ) {
+        return { type: 'FeatureCollection', features: [] };
+    }
+
+    const features: Array<Feature<Point>> = [];
+
+    for (let i = 0; i < props.brakingHotspots.length; i += 1) {
+        const spot = props.brakingHotspots[i];
+
+        if (
+            spot.lat === null ||
+            spot.lng === null ||
+            !Number.isFinite(spot.lat) ||
+            !Number.isFinite(spot.lng)
+        ) {
+            continue;
+        }
+
+        const decelMag = Math.abs(spot.decel_mps2);
+        const speedBefore = spot.speed_before_mps ?? spot.speed_before ?? null;
+        const speedAfter = spot.speed_after_mps ?? spot.speed_after ?? null;
+        const parts = [
+            `Braking #${i + 1}`,
+            `-${decelMag.toFixed(1)} m/s²`,
+            `${formatSpeedOrPace(speedBefore, props.usesPace)} → ${formatSpeedOrPace(speedAfter, props.usesPace)}`,
+        ];
+
+        if (isFiniteNumber(spot.flow)) {
+            parts.push(`Flow ${spot.flow.toFixed(1)}`);
+        }
+
+        features.push({
+            type: 'Feature',
+            properties: {
+                label: parts.join(' · '),
+            },
+            geometry: {
+                type: 'Point',
+                coordinates: [spot.lng, spot.lat],
             },
         });
     }
@@ -1510,10 +1746,16 @@ function buildElevationCurtainModel(): {
         props.colorMode === 'wind' &&
         hasWeatherSamples.value &&
         Boolean(props.weather);
+    const useDiscreteColors =
+        !range &&
+        (props.colorMode === 'surface' ||
+            props.colorMode === 'trail_difficulty');
     const useMetricColors =
         !range &&
         props.colorMode !== 'solid' &&
         props.colorMode !== 'wind' &&
+        props.colorMode !== 'surface' &&
+        props.colorMode !== 'trail_difficulty' &&
         activeMetricRange.value !== null;
 
     const metricMin = activeMetricRange.value?.min ?? 0;
@@ -1568,6 +1810,16 @@ function buildElevationCurtainModel(): {
             } else {
                 color = '#94a3b8';
             }
+        } else if (useDiscreteColors) {
+            color =
+                props.colorMode === 'surface'
+                    ? getSurfaceColor(
+                          resolveSurfaceTypeAtTime(
+                              item.point.time,
+                              item.point.surface_type,
+                          ),
+                      )
+                    : getTrailDifficultyColor(item.point.trail_difficulty);
         } else if (useMetricColors) {
             const val = getMetricValue(item.point, props.colorMode);
 
@@ -2220,6 +2472,31 @@ function ensureOverlayLayers(): void {
         });
     }
 
+    if (!map.getSource(BRAKING_HOTSPOTS_SOURCE_ID)) {
+        map.addSource(BRAKING_HOTSPOTS_SOURCE_ID, {
+            type: 'geojson',
+            data: emptyFeatureCollection(),
+        });
+    }
+
+    if (!map.getLayer(BRAKING_HOTSPOTS_LAYER_ID)) {
+        map.addLayer({
+            id: BRAKING_HOTSPOTS_LAYER_ID,
+            type: 'circle',
+            source: BRAKING_HOTSPOTS_SOURCE_ID,
+            layout: {
+                visibility: 'none',
+            },
+            paint: {
+                'circle-radius': 6,
+                'circle-color': '#f43f5e',
+                'circle-opacity': 0.92,
+                'circle-stroke-width': 2,
+                'circle-stroke-color': '#ffffff',
+            },
+        });
+    }
+
     if (!map.getSource(ENDPOINTS_SOURCE_ID)) {
         map.addSource(ENDPOINTS_SOURCE_ID, {
             type: 'geojson',
@@ -2483,6 +2760,28 @@ function renderRoute(fitBounds = false): void {
         | GeoJSONSource
         | undefined;
     jumpsSource?.setData(buildJumpsGeoJson());
+
+    const showBraking =
+        props.showBrakingHotspots && props.brakingHotspots.length > 0;
+    const brakingSource = map.getSource(BRAKING_HOTSPOTS_SOURCE_ID) as
+        | GeoJSONSource
+        | undefined;
+    brakingSource?.setData(
+        showBraking ? buildBrakingHotspotsGeoJson() : emptyFeatureCollection(),
+    );
+
+    if (map.getLayer(BRAKING_HOTSPOTS_LAYER_ID)) {
+        map.setLayoutProperty(
+            BRAKING_HOTSPOTS_LAYER_ID,
+            'visibility',
+            showBraking ? 'visible' : 'none',
+        );
+    }
+
+    if (!showBraking && activePopupSource === 'braking') {
+        endpointPopup?.remove();
+        activePopupSource = null;
+    }
 
     const endpointsSource = map.getSource(ENDPOINTS_SOURCE_ID) as
         | GeoJSONSource
@@ -2805,6 +3104,47 @@ onMounted(() => {
         }
     });
 
+    const showBrakingPopup = (event: MapLayerMouseEvent): void => {
+        if (!map || !endpointPopup) {
+            return;
+        }
+
+        const feature = event.features?.[0];
+        const label =
+            typeof feature?.properties?.label === 'string'
+                ? feature.properties.label
+                : null;
+        const coordinates =
+            feature?.geometry.type === 'Point'
+                ? (feature.geometry.coordinates as [number, number])
+                : null;
+
+        if (!label || !coordinates) {
+            return;
+        }
+
+        activePopupSource = 'braking';
+        map.getCanvas().style.cursor = 'pointer';
+        endpointPopup.setLngLat(coordinates).setText(label).addTo(map);
+    };
+
+    onBrakingEnter = showBrakingPopup;
+    onBrakingClick = showBrakingPopup;
+    onBrakingLeave = () => {
+        if (activePopupSource === 'braking') {
+            if (map) {
+                map.getCanvas().style.cursor = '';
+            }
+
+            endpointPopup?.remove();
+            activePopupSource = null;
+        }
+    };
+
+    map.on('mouseenter', BRAKING_HOTSPOTS_LAYER_ID, onBrakingEnter);
+    map.on('click', BRAKING_HOTSPOTS_LAYER_ID, onBrakingClick);
+    map.on('mouseleave', BRAKING_HOTSPOTS_LAYER_ID, onBrakingLeave);
+
     map.on('mousemove', WIND_AMBIENT_LAYER_ID, (event) => {
         if (!map || !endpointPopup) {
             return;
@@ -2814,6 +3154,7 @@ onMounted(() => {
             ROUTE_HIT_LAYER_ID,
             ENDPOINTS_LAYER_ID,
             JUMPS_LAYER_ID,
+            BRAKING_HOTSPOTS_LAYER_ID,
         ].filter((layerId) => Boolean(map?.getLayer(layerId)));
 
         if (
@@ -2917,6 +3258,9 @@ watch(
         props.accentColor,
         props.highlightRange,
         props.jumps,
+        props.surfaceSegments,
+        props.brakingHotspots,
+        props.showBrakingHotspots,
         props.weather,
         props.showWindArrows,
         units.value,
@@ -2947,6 +3291,24 @@ onBeforeUnmount(() => {
         window.cancelAnimationFrame(windRefreshFrameId);
         windRefreshFrameId = null;
     }
+
+    if (map) {
+        if (onBrakingEnter) {
+            map.off('mouseenter', BRAKING_HOTSPOTS_LAYER_ID, onBrakingEnter);
+        }
+
+        if (onBrakingClick) {
+            map.off('click', BRAKING_HOTSPOTS_LAYER_ID, onBrakingClick);
+        }
+
+        if (onBrakingLeave) {
+            map.off('mouseleave', BRAKING_HOTSPOTS_LAYER_ID, onBrakingLeave);
+        }
+    }
+
+    onBrakingEnter = null;
+    onBrakingClick = null;
+    onBrakingLeave = null;
 
     resizeObserver?.disconnect();
     resizeObserver = null;
@@ -3042,7 +3404,13 @@ onBeforeUnmount(() => {
         </div>
 
         <div
-            v-if="windArrowsLegendDisplay || windLegendDisplay || legendDisplay"
+            v-if="
+                windArrowsLegendDisplay ||
+                windLegendDisplay ||
+                surfaceLegendDisplay ||
+                trailDifficultyLegendDisplay.length > 0 ||
+                legendDisplay
+            "
             class="pointer-events-none absolute bottom-3 left-3 z-[400] flex max-w-[calc(100%-6.5rem)] flex-col items-start gap-1.5"
         >
             <div
@@ -3111,6 +3479,54 @@ onBeforeUnmount(() => {
                     class="text-emerald-600 tabular-nums dark:text-emerald-400"
                 >
                     Tailwind ({{ windLegendDisplay.tail }})
+                </span>
+            </div>
+
+            <div
+                v-else-if="surfaceLegendDisplay"
+                class="flex flex-wrap items-center gap-2 rounded-lg border border-zinc-200/90 bg-white/95 px-2.5 py-1.5 font-mono text-[11px] text-zinc-700 backdrop-blur-xs dark:border-zinc-800/90 dark:bg-[#141417]/95 dark:text-zinc-200"
+            >
+                <span
+                    class="text-[10px] tracking-wider text-zinc-400 uppercase dark:text-zinc-500"
+                >
+                    Surface
+                </span>
+                <span class="inline-flex items-center gap-1.5">
+                    <span
+                        class="size-2 rounded-full"
+                        style="background-color: #3b82f6"
+                    />
+                    <span>Paved</span>
+                </span>
+                <span class="text-zinc-300 dark:text-zinc-700">·</span>
+                <span class="inline-flex items-center gap-1.5">
+                    <span
+                        class="size-2 rounded-full"
+                        style="background-color: #d97706"
+                    />
+                    <span>Unpaved</span>
+                </span>
+            </div>
+
+            <div
+                v-else-if="trailDifficultyLegendDisplay.length > 0"
+                class="flex flex-wrap items-center gap-x-2.5 gap-y-1 rounded-lg border border-zinc-200/90 bg-white/95 px-2.5 py-1.5 font-mono text-[11px] text-zinc-700 backdrop-blur-xs dark:border-zinc-800/90 dark:bg-[#141417]/95 dark:text-zinc-200"
+            >
+                <span
+                    class="text-[10px] tracking-wider text-zinc-400 uppercase dark:text-zinc-500"
+                >
+                    Trail
+                </span>
+                <span
+                    v-for="item in trailDifficultyLegendDisplay"
+                    :key="item.tier"
+                    class="inline-flex items-center gap-1.5"
+                >
+                    <span
+                        class="size-2 rounded-full"
+                        :style="{ backgroundColor: item.color }"
+                    />
+                    <span>{{ item.label }}</span>
                 </span>
             </div>
 

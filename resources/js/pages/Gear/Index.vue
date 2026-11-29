@@ -13,6 +13,7 @@ import {
     Mountain,
     Pencil,
     Plus,
+    Radio,
     RotateCcw,
     Trash,
     TriangleExclamationPoint,
@@ -65,6 +66,7 @@ interface GearItemRecord {
     model: string | null;
     type: GearType | string;
     default_sport: string | null;
+    sensor_serial: string | null;
     initial_distance_meters: number;
     logged_distance_meters: number;
     total_distance_meters: number;
@@ -150,6 +152,7 @@ const form = useForm<{
     model: string;
     type: GearType;
     default_sport: string;
+    sensor_serial: string;
     initial_distance_km: string;
     max_distance_km: string;
     purchased_at: string;
@@ -160,6 +163,7 @@ const form = useForm<{
     model: '',
     type: 'running_shoe',
     default_sport: '',
+    sensor_serial: '',
     initial_distance_km: '0',
     max_distance_km: '600',
     purchased_at: '',
@@ -225,6 +229,7 @@ function openCreateForm(): void {
     form.model = '';
     form.type = 'running_shoe';
     form.default_sport = '';
+    form.sensor_serial = '';
     form.initial_distance_km = '0';
     form.max_distance_km = formatSuggestedMaxInput(600);
     form.purchased_at = '';
@@ -242,6 +247,7 @@ function openEditForm(item: GearItemRecord): void {
     form.default_sport = item.default_sport
         ? (LEGACY_SPORT_NORMALIZATION[item.default_sport] ?? item.default_sport)
         : '';
+    form.sensor_serial = item.sensor_serial ?? '';
     form.initial_distance_km = formatDistanceInputFromMeters(
         item.initial_distance_meters,
     );
@@ -285,6 +291,7 @@ function submitForm(): void {
         model: form.model.trim() || null,
         type: form.type,
         default_sport: form.default_sport || null,
+        sensor_serial: form.sensor_serial.trim() || null,
         initial_distance_km:
             form.initial_distance_km !== ''
                 ? inputDistanceToKm(Number(form.initial_distance_km))
@@ -926,8 +933,32 @@ function activitySportAccentHex(activity: GearRecentActivity): string {
                         </p>
                     </div>
 
+                    <!-- Sensor Serial (ANT+ / BLE) -->
+                    <div>
+                        <label
+                            for="gear-sensor-serial"
+                            class="block font-mono text-[10px] tracking-widest text-zinc-500 uppercase dark:text-zinc-400"
+                        >
+                            Sensor Serial (ANT+ / BLE)
+                        </label>
+                        <input
+                            id="gear-sensor-serial"
+                            v-model="form.sensor_serial"
+                            type="text"
+                            maxlength="64"
+                            placeholder="e.g. 1234567890 — auto-assigns when detected in FIT files"
+                            class="mt-1.5 w-full rounded-lg border border-zinc-200 bg-[#f7f7f5] px-3 py-2 font-mono text-sm text-zinc-900 tabular-nums transition-colors outline-none placeholder:font-sans placeholder:text-xs placeholder:text-zinc-400 focus:border-zinc-400 focus:bg-white dark:border-zinc-800 dark:bg-zinc-900/70 dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:border-zinc-600 dark:focus:bg-[#141417]"
+                        />
+                        <p
+                            v-if="form.errors.sensor_serial"
+                            class="mt-1 text-xs text-rose-600 dark:text-rose-400"
+                        >
+                            {{ form.errors.sensor_serial }}
+                        </p>
+                    </div>
+
                     <!-- Notes -->
-                    <div class="sm:col-span-2 lg:col-span-1">
+                    <div class="sm:col-span-2 lg:col-span-3">
                         <label
                             for="gear-notes"
                             class="block font-mono text-[10px] tracking-widest text-zinc-500 uppercase dark:text-zinc-400"
@@ -1136,6 +1167,17 @@ function activitySportAccentHex(activity: GearRecentActivity): string {
                         <div
                             class="flex shrink-0 flex-wrap justify-end gap-1.5"
                         >
+                            <span
+                                v-if="item.sensor_serial"
+                                class="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-zinc-100/90 px-2 py-0.5 font-mono text-[10px] font-medium text-zinc-600 tabular-nums dark:border-zinc-700/80 dark:bg-zinc-800/80 dark:text-zinc-300"
+                                title="Auto-assigns when this ANT+ / BLE sensor serial is detected in FIT files"
+                            >
+                                <Radio
+                                    class="size-3 text-indigo-500 dark:text-indigo-400"
+                                />
+                                <span>S/N {{ item.sensor_serial }}</span>
+                            </span>
+
                             <span
                                 v-if="
                                     !item.is_retired &&

@@ -17,6 +17,13 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property array<int|string, mixed>|null $km_splits
  * @property array<int|string, mixed>|null $run_walk_segments
  * @property array<int|string, mixed>|null $jumps
+ * @property array<int|string, mixed>|null $workout_intervals
+ * @property array<int|string, mixed>|null $surface_segments
+ * @property array<int|string, mixed>|null $trail_sections
+ * @property array<int|string, mixed>|null $events
+ * @property array<int|string, mixed>|null $devices
+ * @property array<int|string, mixed>|null $weather_snapshots
+ * @property int $parser_version
  * @property CarbonImmutable|null $created_at
  * @property CarbonImmutable|null $updated_at
  * @property-read Activity $activity
@@ -37,6 +44,13 @@ class ActivityStream extends Model
         'km_splits',
         'run_walk_segments',
         'jumps',
+        'workout_intervals',
+        'surface_segments',
+        'trail_sections',
+        'events',
+        'devices',
+        'weather_snapshots',
+        'parser_version',
     ];
 
     /**
@@ -54,6 +68,13 @@ class ActivityStream extends Model
             'km_splits' => 'array',
             'run_walk_segments' => 'array',
             'jumps' => 'array',
+            'workout_intervals' => 'array',
+            'surface_segments' => 'array',
+            'trail_sections' => 'array',
+            'events' => 'array',
+            'devices' => 'array',
+            'weather_snapshots' => 'array',
+            'parser_version' => 'integer',
         ];
     }
 

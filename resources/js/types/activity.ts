@@ -26,6 +26,15 @@ export interface StreamPoint {
     right_ps?: number | null;
     grit?: number | null;
     flow?: number | null;
+    body_battery?: number | null;
+    wrist_hr?: number | null;
+    gps_altitude?: number | null;
+    surface_type?: 'paved' | 'unpaved' | (string & {}) | null;
+    trail_difficulty?: number | null;
+    w_prime_bal_pct?: number | null;
+    torque_nm?: number | null;
+    flight_time_ms?: number | null;
+    duty_factor_pct?: number | null;
 }
 
 export type MapColorMode =
@@ -37,6 +46,8 @@ export type MapColorMode =
     | 'stamina'
     | 'grit'
     | 'flow'
+    | 'surface'
+    | 'trail_difficulty'
     | 'wind';
 
 export interface HighlightRange {
@@ -57,10 +68,325 @@ export interface JumpEvent {
     time: number;
     distance_meters: number;
     hang_time_seconds: number;
+    peak_height_meters?: number | null;
+    peak_height_estimated?: boolean | null;
     score: number;
     speed: number | null;
     lat: number | null;
     lng: number | null;
+}
+
+export interface WorkoutIntervalItem {
+    index: number;
+    type:
+        | 'active'
+        | 'rest'
+        | 'warmup'
+        | 'cooldown'
+        | 'recovery'
+        | (string & {});
+    start_time: number;
+    end_time: number;
+    duration_seconds: number;
+    elapsed_seconds?: number | null;
+    distance_meters: number;
+    avg_speed: number | null;
+    max_speed?: number | null;
+    gap_seconds_per_km?: number | null;
+    avg_hr: number | null;
+    max_hr?: number | null;
+    avg_power?: number | null;
+    max_power?: number | null;
+    normalized_power?: number | null;
+    avg_cadence?: number | null;
+    avg_stride_length?: number | null;
+    avg_vertical_oscillation?: number | null;
+    avg_vertical_ratio?: number | null;
+    avg_ground_contact_time?: number | null;
+    elevation_gain?: number | null;
+    elevation_loss?: number | null;
+    start_stamina?: number | null;
+    end_stamina?: number | null;
+    min_stamina?: number | null;
+    hr_recovery_30s?: number | null;
+    hr_recovery_60s?: number | null;
+}
+
+export interface SurfaceSegmentItem {
+    surface: 'paved' | 'unpaved' | (string & {});
+    start_time: number;
+    end_time: number;
+    duration_seconds: number;
+    distance_meters: number;
+    avg_speed: number | null;
+    max_speed?: number | null;
+    avg_hr: number | null;
+    max_hr?: number | null;
+    avg_power?: number | null;
+    avg_flow?: number | null;
+    elevation_gain?: number | null;
+    elevation_loss?: number | null;
+    start_lat?: number | null;
+    start_lng?: number | null;
+    end_lat?: number | null;
+    end_lng?: number | null;
+}
+
+export interface TrailSectionItem {
+    index: number;
+    difficulty_tier: number | null;
+    start_time: number;
+    end_time: number;
+    duration_seconds: number;
+    distance_meters: number;
+    avg_speed: number | null;
+    max_speed?: number | null;
+    vertical_speed_mps?: number | null;
+    avg_hr: number | null;
+    max_hr?: number | null;
+    avg_flow?: number | null;
+    elevation_gain?: number | null;
+    elevation_loss?: number | null;
+    start_lat?: number | null;
+    start_lng?: number | null;
+    end_lat?: number | null;
+    end_lng?: number | null;
+    jump_count?: number | null;
+}
+
+export interface ActivityEventItem {
+    time: number;
+    type:
+        | 'recovery_hr'
+        | 'speed_alert'
+        | 'performance_condition'
+        | 'pause'
+        | 'resume'
+        | (string & {});
+    hr?: number | null;
+    value?: number | null;
+    direction?: 'high' | 'low' | null;
+    event_type?: string | number | null;
+    threshold_speed_mps?: number | null;
+}
+
+export interface ActivityDeviceItem {
+    device_index?: number | null;
+    manufacturer_name?: string | null;
+    device_role: string;
+    product_id?: number | null;
+    product_name?: string | null;
+    serial_number?: string | number | null;
+    software_version?: number | null;
+    battery_pct?: number | null;
+    battery_voltage?: number | null;
+    battery_status?: string | null;
+    source_type?: string | null;
+    dropout_rate_pct?: number | null;
+    crank_length_mm?: number | null;
+    wheel_size_mm?: number | null;
+    battery_start_pct?: number | null;
+    battery_end_pct?: number | null;
+    battery_drain_pct?: number | null;
+}
+
+export type DeviceInfoItem = ActivityDeviceItem;
+
+export interface BrakingHotspotItem {
+    time: number;
+    distance?: number | null;
+    lat: number | null;
+    lng: number | null;
+    decel_mps2: number;
+    speed_before_mps?: number | null;
+    speed_after_mps?: number | null;
+    speed_before?: number | null;
+    speed_after?: number | null;
+    flow?: number | null;
+}
+
+export interface GradeBucketSplit {
+    duration_seconds: number;
+    distance_meters: number;
+    avg_speed: number | null;
+    avg_hr: number | null;
+    avg_power: number | null;
+    avg_flow: number | null;
+    elevation_change: number | null;
+}
+
+export interface WorkoutExecutionStep {
+    step_number: number;
+    wkt_step_index: number | null;
+    intensity:
+        | 'warmup'
+        | 'active'
+        | 'interval'
+        | 'rest'
+        | 'recovery'
+        | 'cooldown'
+        | (string & {});
+    start_time: number;
+    end_time: number;
+    planned_duration_seconds: number | null;
+    actual_duration_seconds: number;
+    distance_meters: number;
+    target_type: 'speed' | 'heart_rate' | 'power' | 'cadence' | 'open' | null;
+    target_low: number | null;
+    target_high: number | null;
+    actual_avg_speed: number | null;
+    actual_max_speed: number | null;
+    actual_gap_seconds_per_km: number | null;
+    actual_avg_hr: number | null;
+    actual_max_hr: number | null;
+    actual_avg_power: number | null;
+    actual_max_power: number | null;
+    actual_avg_cadence: number | null;
+    actual_gct: number | null;
+    actual_stride_length: number | null;
+    actual_vertical_ratio: number | null;
+    in_target_pct: number | null;
+    below_target_pct: number | null;
+    above_target_pct: number | null;
+    status: 'on_target' | 'above' | 'below' | 'open';
+    execution_score?: number | null;
+    hr_recovery_30s: number | null;
+    hr_recovery_60s: number | null;
+}
+
+export interface WorkoutExecutionPayload {
+    workout_name: string | null;
+    description?: string | null;
+    target_label?: string | null;
+    planned_duration_seconds: number | null;
+    actual_duration_seconds: number | null;
+    execution_score?: number | null;
+    primary_target_type: 'speed' | 'heart_rate' | 'power' | 'cadence' | null;
+    overall_in_target_pct: number | null;
+    overall_below_target_pct: number | null;
+    overall_above_target_pct: number | null;
+    in_target_seconds: number | null;
+    targeted_seconds: number | null;
+    speed_alert_count: number | null;
+    steps: WorkoutExecutionStep[];
+}
+
+export interface SurfaceMixPayload {
+    paved_pct: number;
+    unpaved_pct: number;
+    paved_distance_meters: number;
+    unpaved_distance_meters: number;
+}
+
+export interface HrComparisonAudit {
+    samples: number;
+    mean_abs_diff_bpm: number;
+    max_diff_bpm: number;
+    agreement_within_5bpm_pct: number;
+    primary_is_chest_strap?: boolean;
+}
+
+export interface SensorAnalyticsPayload {
+    workout_execution?: WorkoutExecutionPayload | null;
+    cycling?: {
+        pedaling_seconds?: number | null;
+        pedaling_pct?: number | null;
+        coasting_pct?: number | null;
+        avg_power_excl_zeros?: number | null;
+        avg_cadence_excl_zeros?: number | null;
+        variability_index?: number | null;
+        ftp_used?: number | null;
+        time_above_ftp_seconds?: number | null;
+        work_above_ftp_kj?: number | null;
+        surges_count?: number | null;
+        w_prime_min_pct?: number | null;
+        w_prime_assumed_kj?: number | null;
+        avg_torque_nm?: number | null;
+        max_torque_nm?: number | null;
+        crank_length_mm?: number | null;
+        avg_pedal_force_n?: number | null;
+        quadrant_pct?: {
+            q1_high_force_fast: number;
+            q2_high_force_slow: number;
+            q3_low_force_slow: number;
+            q4_low_force_fast: number;
+        } | null;
+        lr_balance_low_power?: number | null;
+        lr_balance_high_power?: number | null;
+        lr_balance_threshold_basis?: 'ftp' | 'percentile' | null;
+    } | null;
+    running?: {
+        avg_flight_time_ms?: number | null;
+        avg_duty_factor_pct?: number | null;
+        running_effectiveness?: number | null;
+    } | null;
+    surface?: SurfaceMixPayload | null;
+    mtb?: {
+        total_air_time_seconds?: number | null;
+        max_jump_distance_meters?: number | null;
+        max_jump_hang_seconds?: number | null;
+        max_jump_height_meters?: number | null;
+        jump_height_estimated?: boolean | null;
+        avg_jump_score?: number | null;
+        braking_hotspots?: BrakingHotspotItem[];
+    } | null;
+    climb_descent_split?: {
+        climb?: GradeBucketSplit | null;
+        flat?: GradeBucketSplit | null;
+        descent?: GradeBucketSplit | null;
+    } | null;
+    sensor_quality?: {
+        hr_strap_vs_wrist?: HrComparisonAudit | null;
+        hr_strap_vs_ohr?: HrComparisonAudit | null;
+        recovery_hr_events?: Array<{
+            time: number;
+            hr: number;
+            drop_from_stop?: number | null;
+        }>;
+    } | null;
+    physiology?: {
+        vo2max_precise?: number | null;
+        epoc_load?: number | null;
+        lthr?: number | null;
+    } | null;
+}
+
+export interface LapItem {
+    lap?: number | null;
+    start_time?: number | null;
+    distance_meters?: number | null;
+    duration_seconds?: number | null;
+    elapsed_seconds?: number | null;
+    avg_speed?: number | null;
+    gap_seconds_per_km?: number | null;
+    avg_hr?: number | null;
+    max_hr?: number | null;
+    avg_cadence?: number | null;
+    avg_power?: number | null;
+    elevation_gain?: number | null;
+    elevation_loss?: number | null;
+    intensity?: string | null;
+    normalized_power?: number | null;
+    max_power?: number | null;
+    max_speed?: number | null;
+    total_work?: number | null;
+    calories?: number | null;
+    max_cadence?: number | null;
+    avg_vertical_oscillation?: number | null;
+    avg_vertical_ratio?: number | null;
+    avg_ground_contact_time?: number | null;
+    avg_stride_length?: number | null;
+    avg_respiration_rate?: number | null;
+    max_respiration_rate?: number | null;
+    avg_temperature?: number | null;
+    left_balance?: number | null;
+    grit?: number | null;
+    avg_flow?: number | null;
+    jump_count?: number | null;
+    unpaved_pct?: number | null;
+    execution_score?: number | null;
+    wkt_step_index?: number | null;
+    [key: string]: number | string | number[] | null | undefined;
 }
 
 export interface KmSplitItem {
@@ -147,12 +473,25 @@ export interface ActivityWeatherPayload {
     fetched_at: string | null;
 }
 
+export interface WorkoutStepMeta {
+    step_index: number;
+    intensity: string;
+    duration_type?: string | null;
+    duration_value: number | null;
+    repeat_count?: number | null;
+    target_type?: string | null;
+    target_low?: number | null;
+    target_high?: number | null;
+}
+
 export interface WorkoutMeta {
     name?: string;
-    target_label?: string;
+    description?: string | null;
+    target_label?: string | null;
     duration_seconds?: number;
     target_hr_low?: number;
     target_hr_high?: number;
+    steps?: WorkoutStepMeta[];
 }
 
 export interface ActivityDetail {
@@ -186,6 +525,9 @@ export interface ActivityDetail {
     calories: number | null;
     bmr_calories: number | null;
     sweat_loss_ml: number | null;
+    water_consumed_ml?: number | null;
+    calories_consumed?: number | null;
+    recovery_time_hours?: number | null;
     avg_hr: number | null;
     max_hr: number | null;
     hr_max_configured: number | null;
@@ -344,10 +686,15 @@ export interface EffortContextPayload {
 export interface ActivityStreamPayload {
     series: StreamPoint[];
     polyline: [number, number][];
-    laps: Array<Record<string, number | null>>;
+    laps: LapItem[];
     km_splits: KmSplitItem[];
     run_walk_segments: RunWalkSegment[];
     jumps: JumpEvent[];
+    workout_intervals?: WorkoutIntervalItem[];
+    surface_segments?: SurfaceSegmentItem[];
+    trail_sections?: TrailSectionItem[];
+    events?: ActivityEventItem[];
+    devices?: ActivityDeviceItem[];
 }
 
 export interface ActivityBestEffortItem {
@@ -389,5 +736,6 @@ export interface ActivityDerivedMetricsPayload {
     hr_low_pct: number | null;
     hr_moderate_pct: number | null;
     hr_high_pct: number | null;
+    sensor_analytics?: SensorAnalyticsPayload | null;
     computed_at: string;
 }

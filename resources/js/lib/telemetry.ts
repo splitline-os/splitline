@@ -1,3 +1,5 @@
+import type { HighlightRange, LapItem, StreamPoint } from '@/types/activity';
+
 export interface StartupDottedSeriesResult {
     solidData: Array<number | null>;
     dottedData?: Array<number | null>;
@@ -432,5 +434,403 @@ export function buildStartupGatedTelemetrySeries(params: {
         tooltipValues,
         yMin,
         yMax,
+    };
+}
+
+export interface IntensityStyle {
+    label: string;
+    badgeClass: string;
+    barClass: string;
+    dotClass: string;
+}
+
+export function intensityStyle(raw: string | null | undefined): IntensityStyle {
+    const normalized = (raw ?? '').trim().toLowerCase();
+
+    if (normalized === 'warmup' || normalized === 'warm_up') {
+        return {
+            label: 'Warmup',
+            badgeClass:
+                'border-amber-500/30 bg-amber-500/12 text-amber-700 dark:border-amber-400/30 dark:bg-amber-500/15 dark:text-amber-300',
+            barClass:
+                'bg-amber-500/85 hover:bg-amber-500 dark:bg-amber-400/80 dark:hover:bg-amber-400',
+            dotClass: 'bg-amber-500',
+        };
+    }
+
+    if (normalized === 'sprint' || normalized === 'interval') {
+        return {
+            label: normalized === 'sprint' ? 'Sprint' : 'Interval',
+            badgeClass:
+                'border-rose-500/30 bg-rose-500/12 text-rose-700 dark:border-rose-400/30 dark:bg-rose-500/15 dark:text-rose-300',
+            barClass:
+                'bg-rose-500/85 hover:bg-rose-500 dark:bg-rose-500/85 dark:hover:bg-rose-400',
+            dotClass: 'bg-rose-500',
+        };
+    }
+
+    if (normalized === 'active') {
+        return {
+            label: 'Active',
+            badgeClass:
+                'border-emerald-500/30 bg-emerald-500/12 text-emerald-700 dark:border-emerald-400/30 dark:bg-emerald-500/15 dark:text-emerald-300',
+            barClass:
+                'bg-emerald-500/85 hover:bg-emerald-500 dark:bg-emerald-500/85 dark:hover:bg-emerald-400',
+            dotClass: 'bg-emerald-500',
+        };
+    }
+
+    if (normalized === 'rest' || normalized === 'recovery') {
+        return {
+            label: normalized === 'rest' ? 'Rest' : 'Recovery',
+            badgeClass:
+                'border-sky-500/30 bg-sky-500/12 text-sky-700 dark:border-sky-400/30 dark:bg-sky-500/15 dark:text-sky-300',
+            barClass:
+                'bg-sky-500/75 hover:bg-sky-500 dark:bg-sky-400/75 dark:hover:bg-sky-400',
+            dotClass: 'bg-sky-500',
+        };
+    }
+
+    if (normalized === 'cooldown' || normalized === 'cool_down') {
+        return {
+            label: 'Cooldown',
+            badgeClass:
+                'border-indigo-500/30 bg-indigo-500/12 text-indigo-700 dark:border-indigo-400/30 dark:bg-indigo-500/15 dark:text-indigo-300',
+            barClass:
+                'bg-indigo-500/85 hover:bg-indigo-500 dark:bg-indigo-400/80 dark:hover:bg-indigo-400',
+            dotClass: 'bg-indigo-500',
+        };
+    }
+
+    const fallback = raw
+        ? raw.charAt(0).toUpperCase() + raw.slice(1).toLowerCase()
+        : 'Step';
+
+    return {
+        label: fallback,
+        badgeClass:
+            'border-zinc-400/30 bg-zinc-500/10 text-zinc-700 dark:border-zinc-600/40 dark:bg-zinc-700/40 dark:text-zinc-300',
+        barClass:
+            'bg-zinc-500/75 hover:bg-zinc-500 dark:bg-zinc-500 dark:hover:bg-zinc-400',
+        dotClass: 'bg-zinc-500',
+    };
+}
+
+export interface TrailDifficultyMeta {
+    tier: number;
+    label: string;
+    hex: string;
+    badgeClass: string;
+}
+
+export const TRAIL_DIFFICULTY_TIERS: Record<number, TrailDifficultyMeta> = {
+    0: {
+        tier: 0,
+        label: 'Access / Road',
+        hex: '#a1a1aa',
+        badgeClass:
+            'bg-zinc-500/10 text-zinc-600 border-zinc-400/25 dark:bg-zinc-700/40 dark:text-zinc-300 dark:border-zinc-600/40',
+    },
+    1: {
+        tier: 1,
+        label: 'Green',
+        hex: '#10b981',
+        badgeClass:
+            'bg-emerald-500/12 text-emerald-700 border-emerald-500/25 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-400/30',
+    },
+    2: {
+        tier: 2,
+        label: 'Green–Blue',
+        hex: '#14b8a6',
+        badgeClass:
+            'bg-teal-500/12 text-teal-700 border-teal-500/25 dark:bg-teal-500/15 dark:text-teal-300 dark:border-teal-400/30',
+    },
+    3: {
+        tier: 3,
+        label: 'Blue',
+        hex: '#3b82f6',
+        badgeClass:
+            'bg-blue-500/12 text-blue-700 border-blue-500/25 dark:bg-blue-500/15 dark:text-blue-300 dark:border-blue-400/30',
+    },
+    4: {
+        tier: 4,
+        label: 'Black',
+        hex: '#27272a',
+        badgeClass:
+            'bg-zinc-900/12 text-zinc-900 border-zinc-900/30 dark:bg-zinc-100/15 dark:text-zinc-100 dark:border-zinc-300/35',
+    },
+    5: {
+        tier: 5,
+        label: 'Double-Black',
+        hex: '#f43f5e',
+        badgeClass:
+            'bg-rose-500/12 text-rose-700 border-rose-500/25 dark:bg-rose-500/15 dark:text-rose-300 dark:border-rose-400/30',
+    },
+};
+
+export function trailDifficultyMeta(
+    tier: number | null | undefined,
+): TrailDifficultyMeta {
+    const rounded =
+        tier !== null && tier !== undefined && Number.isFinite(tier)
+            ? Math.round(tier)
+            : -1;
+
+    return (
+        TRAIL_DIFFICULTY_TIERS[rounded] ?? {
+            tier: -1,
+            label: 'Unknown',
+            hex: '#a1a1aa',
+            badgeClass:
+                'bg-zinc-500/10 text-zinc-600 border-zinc-400/25 dark:bg-zinc-700/40 dark:text-zinc-300 dark:border-zinc-600/40',
+        }
+    );
+}
+
+export function pickLapNumber(lap: LapItem, keys: string[]): number | null {
+    for (const key of keys) {
+        const value = lap[key];
+
+        if (typeof value === 'number' && Number.isFinite(value)) {
+            return value;
+        }
+    }
+
+    return null;
+}
+
+export function pickLapString(lap: LapItem, keys: string[]): string | null {
+    for (const key of keys) {
+        const value = lap[key];
+
+        if (typeof value === 'string' && value.trim().length > 0) {
+            return value.trim();
+        }
+    }
+
+    return null;
+}
+
+export function findNearestSeriesIndexByTime(
+    series: StreamPoint[],
+    targetTime: number,
+    maxOvershootSeconds?: number,
+): number | null {
+    const len = series.length;
+
+    if (len === 0 || !Number.isFinite(targetTime)) {
+        return null;
+    }
+
+    if (maxOvershootSeconds !== undefined) {
+        const firstTime = series[0].time;
+        const lastTime = series[len - 1].time;
+
+        if (
+            targetTime < firstTime - maxOvershootSeconds ||
+            targetTime > lastTime + maxOvershootSeconds
+        ) {
+            return null;
+        }
+    }
+
+    let bestIndex = 0;
+    let bestDelta = Math.abs(series[0].time - targetTime);
+
+    for (let i = 1; i < len; i += 1) {
+        const delta = Math.abs(series[i].time - targetTime);
+
+        if (delta < bestDelta) {
+            bestDelta = delta;
+            bestIndex = i;
+        }
+    }
+
+    return bestIndex;
+}
+
+export function findSeriesIndexBoundsByTime(
+    series: StreamPoint[],
+    startTime: number,
+    endTime: number,
+    maxOvershootSeconds = 180,
+): { startIndex: number; endIndex: number } | null {
+    const len = series.length;
+
+    if (len < 2 || !Number.isFinite(startTime) || !Number.isFinite(endTime)) {
+        return null;
+    }
+
+    const loTime = Math.min(startTime, endTime);
+    const hiTime = Math.max(startTime, endTime);
+
+    let firstInRange: number | null = null;
+    let lastInRange: number | null = null;
+
+    for (let i = 0; i < len; i += 1) {
+        const t = series[i].time;
+
+        if (t >= loTime && t <= hiTime) {
+            if (firstInRange === null) {
+                firstInRange = i;
+            }
+
+            lastInRange = i;
+        }
+    }
+
+    let startIndex =
+        firstInRange ??
+        findNearestSeriesIndexByTime(series, loTime, maxOvershootSeconds);
+    let endIndex =
+        lastInRange ??
+        findNearestSeriesIndexByTime(series, hiTime, maxOvershootSeconds);
+
+    if (startIndex === null || endIndex === null) {
+        return null;
+    }
+
+    if (startIndex > endIndex) {
+        const tmp = startIndex;
+        startIndex = endIndex;
+        endIndex = tmp;
+    }
+
+    if (startIndex === endIndex) {
+        if (endIndex < len - 1) {
+            endIndex += 1;
+        } else if (startIndex > 0) {
+            startIndex -= 1;
+        }
+    }
+
+    return { startIndex, endIndex };
+}
+
+export function widenAxisBounds(
+    minVal: number,
+    maxVal: number,
+    targets: Array<{ low: number | null; high: number | null }>,
+    options: {
+        pad: number;
+        roundStep?: number;
+        clampMin?: number;
+        clampMax?: number;
+    },
+): { min: number; max: number } {
+    const targetLows: number[] = [];
+    const targetHighs: number[] = [];
+
+    for (const target of targets) {
+        if (target.low !== null && Number.isFinite(target.low)) {
+            targetLows.push(target.low);
+        }
+
+        if (target.high !== null && Number.isFinite(target.high)) {
+            targetHighs.push(target.high);
+        }
+    }
+
+    if (targetLows.length === 0 && targetHighs.length === 0) {
+        return { min: minVal, max: maxVal };
+    }
+
+    const step =
+        options.roundStep !== undefined && options.roundStep > 0
+            ? options.roundStep
+            : null;
+
+    let nextMin = minVal;
+    let nextMax = maxVal;
+
+    if (targetLows.length > 0) {
+        const paddedMin = Math.min(...targetLows) - options.pad;
+        const snappedMin = step
+            ? Math.floor(paddedMin / step) * step
+            : paddedMin;
+        nextMin = Math.min(nextMin, snappedMin);
+
+        if (options.clampMin !== undefined) {
+            nextMin = Math.max(options.clampMin, nextMin);
+        }
+    }
+
+    if (targetHighs.length > 0) {
+        const paddedMax = Math.max(...targetHighs) + options.pad;
+        const snappedMax = step
+            ? Math.ceil(paddedMax / step) * step
+            : paddedMax;
+        nextMax = Math.max(nextMax, snappedMax);
+
+        if (options.clampMax !== undefined) {
+            nextMax = Math.min(options.clampMax, nextMax);
+        }
+    }
+
+    return { min: nextMin, max: nextMax };
+}
+
+export function resolveRangeFromTimes(
+    series: StreamPoint[],
+    startTime: number,
+    endTime: number,
+    label: string,
+): HighlightRange | null {
+    const bounds = findSeriesIndexBoundsByTime(series, startTime, endTime);
+
+    if (!bounds) {
+        return null;
+    }
+
+    let startDistance: number | null = null;
+    let endDistance: number | null = null;
+
+    for (let i = bounds.startIndex; i <= bounds.endIndex; i += 1) {
+        const dist = series[i].distance;
+
+        if (dist !== null && Number.isFinite(dist)) {
+            if (startDistance === null) {
+                startDistance = dist;
+            }
+
+            endDistance = dist;
+        }
+    }
+
+    if (
+        startDistance === null ||
+        endDistance === null ||
+        endDistance <= startDistance
+    ) {
+        const distPoints = series.filter(
+            (pt): pt is StreamPoint & { distance: number } =>
+                pt.distance !== null && Number.isFinite(pt.distance),
+        );
+        const startIdx = findNearestSeriesIndexByTime(distPoints, startTime);
+        const endIdx = findNearestSeriesIndexByTime(distPoints, endTime);
+
+        if (startIdx !== null && endIdx !== null) {
+            const d1 = distPoints[startIdx].distance;
+            const d2 = distPoints[endIdx].distance;
+
+            if (d2 > d1) {
+                startDistance = d1;
+                endDistance = d2;
+            }
+        }
+    }
+
+    if (
+        startDistance === null ||
+        endDistance === null ||
+        endDistance <= startDistance
+    ) {
+        return null;
+    }
+
+    return {
+        startDistance,
+        endDistance,
+        label,
     };
 }

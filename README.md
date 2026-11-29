@@ -73,22 +73,7 @@ docker compose pull
 docker compose up -d
 ```
 
-Migrations run automatically on startup. Persistent data lives in `splitline_data` (`/data`) and `splitline_fits` (`/var/www/html/storage/app/private`).
-
-### Upgrading from v0.1.x (breaking)
-
-> [!WARNING]
-> Starting with v0.2.0 the image uses Alpine instead of Debian. The container user's UID changed from `33` to `82`, so v0.1.x volumes cannot be reused and startup will fail with a "not writable" error.
-
-Recreate the Docker volumes and re-import your data:
-
-```bash
-docker compose down -v
-docker compose pull
-docker compose up -d
-```
-
-`down -v` deletes `splitline_data` and `splitline_fits`, including the auto-generated `APP_KEY`. Run the Garmin backfill again afterward. Manually entered data (goals, weight goals, gear, and settings) is not stored in Garmin and must be re-entered.
+Migrations and telemetry stream upgrades run automatically on startup. Persistent data lives in `splitline_data` (`/data`) and `splitline_fits` (`/var/www/html/storage/app/private`).
 
 ### Live SQLite backup
 
@@ -116,6 +101,7 @@ Prefix commands with `docker exec -it splitline` when running in Docker.
 | `php artisan routes:match [--rebuild] [--queue] [--chunk=100]`                                    | Fingerprint outdoor GPS polylines and cluster matched routes (runs hourly).         |
 | `php artisan segments:scan [--rebuild] [--queue] [--chunk=50]`                                    | Detect climbs and match personal segments across outdoor streams (runs hourly).     |
 | `php artisan activities:compute-derived-metrics [--activity=ID] [--force] [--queue] [--chunk=25]` | Compute aerobic decoupling (Pa:Hr / Pw:Hr), EF, and pacing metrics (runs hourly).   |
+| `php artisan activities:reprocess-streams [--queue] [--limit=N] [--force]`                        | Re-parse outdated FIT streams from cached archives after telemetry upgrades.        |
 | `php artisan geocode:sync [--queue] [--limit=50] [--force]`                                       | Reverse-geocode routes, segments, and activities missing place names (runs hourly). |
 | `php artisan import:fit <paths...>`                                                               | Import standalone `.fit` or `.zip` files or directories.                            |
 | `php artisan import:scan [--dir=PATH] [--mode=keep\|archive] [--no-age-check]`                    | Scan `AUTO_IMPORT_DIR` for new `.fit` and `.zip` files (runs every 5 min).          |

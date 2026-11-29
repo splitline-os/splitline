@@ -1,20 +1,31 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import InfoPopover from '@/components/InfoPopover.vue';
-import { formatDurationClock, formatNumber } from '@/lib/format';
+import {
+    formatDurationClock,
+    formatExecutionRating,
+    formatNumber,
+    formatRecoveryTime,
+} from '@/lib/format';
 import type { MetricGlossaryTopic } from '@/lib/metricGlossary';
-import { useUnits } from '@/lib/units';
+import { isFiniteNumber, useUnits } from '@/lib/units';
 import { formatCompass } from '@/lib/wind';
-import type { ActivityDetail, ActivityWeatherPayload } from '@/types/activity';
+import type {
+    ActivityDetail,
+    ActivityWeatherPayload,
+    SensorAnalyticsPayload,
+} from '@/types/activity';
 
 const props = withDefaults(
     defineProps<{
         activity: ActivityDetail;
         usesPace: boolean;
         weather?: ActivityWeatherPayload | null;
+        sensorAnalytics?: SensorAnalyticsPayload | null;
     }>(),
     {
         weather: null,
+        sensorAnalytics: null,
     },
 );
 
@@ -24,6 +35,8 @@ const {
     formatFluidVolume,
     formatPace,
     formatPrecip,
+    formatShortLength,
+    formatSignedFluidVolume,
     formatSpeed,
     formatSpeedKmh,
     formatStride,
@@ -140,18 +153,6 @@ function formatRpe(rpe: number | null): string | null {
     return `${formatNumber(n, n % 1 === 0 ? 0 : 1)}/10 ${qualifier}`;
 }
 
-function formatExecRating(score: number): string {
-    if (score >= 85) {
-        return 'Good';
-    }
-
-    if (score >= 65) {
-        return 'Fair';
-    }
-
-    return 'Low';
-}
-
 function formatHrValue(bpm: number | null): string {
     if (bpm === null) {
         return '—';
@@ -191,6 +192,7 @@ function formatWork(value: number | null): string {
 
 const statGroups = computed<StatGroup[]>(() => {
     const a = props.activity;
+    const sa = props.sensorAnalytics;
     const groups: StatGroup[] = [];
 
     // 1. Timing
@@ -336,6 +338,13 @@ const statGroups = computed<StatGroup[]>(() => {
             sub: `${mod}m mod · ${vig}m vig (×2)`,
         });
     }
+    const recoveryHours = a.recovery_time_hours ?? null;
+    if (isFiniteNumber(recoveryHours) && recoveryHours > 0) {
+        teRows.push({
+            label: 'Recovery Time',
+            value: formatRecoveryTime(recoveryHours),
+        });
+    }
     if (teRows.length > 0) {
         groups.push({ key: 'te', title: 'Training Effect', rows: teRows });
     }
@@ -407,6 +416,28 @@ const statGroups = computed<StatGroup[]>(() => {
             value: `${Math.round(a.avg_ground_contact_time)} ms`,
         });
     }
+    const runSa = sa?.running;
+    if (isFiniteNumber(runSa?.avg_flight_time_ms)) {
+        dynRows.push({
+            label: 'Avg Flight Time',
+            value: `${Math.round(runSa.avg_flight_time_ms)} ms`,
+            infoTopic: 'flight_duty_factor',
+        });
+    }
+    if (isFiniteNumber(runSa?.avg_duty_factor_pct)) {
+        dynRows.push({
+            label: 'Duty Factor',
+            value: `${formatNumber(runSa.avg_duty_factor_pct, 1)}%`,
+            infoTopic: 'flight_duty_factor',
+        });
+    }
+    if (isFiniteNumber(runSa?.running_effectiveness)) {
+        dynRows.push({
+            label: 'Running Effectiveness',
+            value: formatNumber(runSa.running_effectiveness, 2),
+            infoTopic: 'running_effectiveness',
+        });
+    }
     if (a.steps !== null) {
         dynRows.push({ label: 'Steps', value: formatNumber(a.steps, 0) });
     }
@@ -429,6 +460,13 @@ const statGroups = computed<StatGroup[]>(() => {
             value: `${Math.round(a.avg_power)} W`,
         });
     }
+    const cycSa = sa?.cycling;
+    if (isFiniteNumber(cycSa?.avg_power_excl_zeros)) {
+        powerRows.push({
+            label: 'Avg Power (excl. 0s)',
+            value: `${Math.round(cycSa.avg_power_excl_zeros)} W`,
+        });
+    }
     if (a.max_power !== null) {
         powerRows.push({
             label: 'Max Power',
@@ -440,6 +478,22 @@ const statGroups = computed<StatGroup[]>(() => {
             label: 'Normalized Power',
             value: `${Math.round(a.normalized_power)} W`,
             infoTopic: 'normalized_power',
+        });
+    }
+    if (isFiniteNumber(cycSa?.variability_index)) {
+        powerRows.push({
+            label: 'Variability Index (VI)',
+            value: cycSa.variability_index.toFixed(2),
+            infoTopic: 'variability_index',
+        });
+    }
+    if (
+        isFiniteNumber(cycSa?.pedaling_pct) &&
+        isFiniteNumber(cycSa?.coasting_pct)
+    ) {
+        powerRows.push({
+            label: 'Pedaling / Coasting',
+            value: `${Math.round(cycSa.pedaling_pct)}% / ${Math.round(cycSa.coasting_pct)}%`,
         });
     }
     if (a.ftp !== null || a.threshold_power !== null) {
@@ -473,6 +527,40 @@ const statGroups = computed<StatGroup[]>(() => {
         powerRows.push({
             label: 'Total Work',
             value: formatWork(a.total_work),
+        });
+    }
+    if (
+        isFiniteNumber(cycSa?.time_above_ftp_seconds) &&
+        cycSa.time_above_ftp_seconds > 0
+    ) {
+        powerRows.push({
+            label: 'Time > FTP',
+            value: formatDurationClock(cycSa.time_above_ftp_seconds),
+            infoTopic: 'time_above_ftp',
+        });
+    }
+    if (
+        isFiniteNumber(cycSa?.work_above_ftp_kj) &&
+        cycSa.work_above_ftp_kj > 0
+    ) {
+        powerRows.push({
+            label: 'Work > FTP',
+            value: `${formatNumber(cycSa.work_above_ftp_kj, 1)} kJ`,
+            infoTopic: 'time_above_ftp',
+        });
+    }
+    if (isFiniteNumber(cycSa?.surges_count) && cycSa.surges_count > 0) {
+        powerRows.push({
+            label: 'Surges (≥120% FTP)',
+            value: formatNumber(cycSa.surges_count, 0),
+            infoTopic: 'anaerobic_surges',
+        });
+    }
+    if (isFiniteNumber(cycSa?.avg_torque_nm) && cycSa.avg_torque_nm > 0) {
+        powerRows.push({
+            label: 'Avg Torque',
+            value: `${formatNumber(cycSa.avg_torque_nm, 1)} Nm`,
+            infoTopic: 'crank_torque',
         });
     }
     if (a.left_balance !== null) {
@@ -539,6 +627,28 @@ const statGroups = computed<StatGroup[]>(() => {
         mtbRows.push({
             label: 'Jumps',
             value: formatNumber(a.jump_count, 0),
+        });
+    }
+    const mtbSa = sa?.mtb;
+    if (
+        isFiniteNumber(mtbSa?.total_air_time_seconds) &&
+        mtbSa.total_air_time_seconds > 0
+    ) {
+        mtbRows.push({
+            label: 'Total Air Time',
+            value: `${formatNumber(mtbSa.total_air_time_seconds, 1)} s`,
+        });
+    }
+    if (
+        isFiniteNumber(mtbSa?.max_jump_height_meters) &&
+        mtbSa.max_jump_height_meters > 0
+    ) {
+        mtbRows.push({
+            label:
+                mtbSa.jump_height_estimated !== false
+                    ? 'Est. Max Jump Height'
+                    : 'Max Jump Height',
+            value: formatShortLength(mtbSa.max_jump_height_meters, 2),
         });
     }
     if (
@@ -636,10 +746,34 @@ const statGroups = computed<StatGroup[]>(() => {
             value: `${formatNumber(a.calories, 0)} kcal`,
         });
     }
-    if (a.sweat_loss_ml !== null) {
+    if (isFiniteNumber(a.sweat_loss_ml)) {
         nutRows.push({
             label: 'Est. Sweat Loss',
             value: formatFluidVolume(a.sweat_loss_ml),
+        });
+    }
+    if (isFiniteNumber(a.water_consumed_ml) && a.water_consumed_ml > 0) {
+        nutRows.push({
+            label: 'Water Consumed',
+            value: formatFluidVolume(a.water_consumed_ml),
+        });
+    }
+    if (
+        isFiniteNumber(a.water_consumed_ml) &&
+        a.water_consumed_ml > 0 &&
+        isFiniteNumber(a.sweat_loss_ml)
+    ) {
+        nutRows.push({
+            label: 'Net Hydration',
+            value: formatSignedFluidVolume(
+                a.water_consumed_ml - a.sweat_loss_ml,
+            ),
+        });
+    }
+    if (isFiniteNumber(a.calories_consumed) && a.calories_consumed > 0) {
+        nutRows.push({
+            label: 'Calories Consumed',
+            value: `${formatNumber(a.calories_consumed, 0)} kcal`,
         });
     }
     if (nutRows.length > 0) {
@@ -718,15 +852,17 @@ const statGroups = computed<StatGroup[]>(() => {
     // 14. Execution Score, Self Evaluation & Body Battery
     const evalRows: StatRow[] = [];
     if (a.execution_score !== null) {
+        const workoutDesc =
+            a.workout_meta?.description || a.workout_meta?.target_label;
         const targetText =
-            a.workout_meta?.name || a.workout_meta?.target_label
-                ? [a.workout_meta.name, a.workout_meta.target_label]
+            a.workout_meta?.name || workoutDesc
+                ? [a.workout_meta?.name, workoutDesc]
                       .filter(Boolean)
                       .join(' · ')
                 : null;
         evalRows.push({
             label: 'Execution Score',
-            value: `${a.execution_score}% ${formatExecRating(a.execution_score)}`,
+            value: `${a.execution_score}% ${formatExecutionRating(a.execution_score)}`,
             sub: targetText,
         });
     }

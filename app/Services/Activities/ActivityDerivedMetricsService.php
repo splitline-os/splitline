@@ -45,9 +45,14 @@ class ActivityDerivedMetricsService
 
     /**
      * Compute and persist all derived metrics for an activity.
+     *
+     * @param  array<string, mixed>|null  $sensorAnalytics
      */
-    public function computeAndStore(Activity $activity, ?ActivityStream $stream = null): ActivityDerivedMetric
-    {
+    public function computeAndStore(
+        Activity $activity,
+        ?ActivityStream $stream = null,
+        ?array $sensorAnalytics = null,
+    ): ActivityDerivedMetric {
         $resolvedStream = $stream ?? ($activity->relationLoaded('stream') ? $activity->stream : $activity->stream()->first());
 
         $series = is_array($resolvedStream?->series) ? $resolvedStream->series : [];
@@ -56,20 +61,26 @@ class ActivityDerivedMetricsService
         $aerobic = $this->computeAerobicDecoupling($series);
         $pacing = $this->computePacingStrategy($kmSplits);
 
+        $attributes = [
+            'decoupling_pct' => $aerobic['decoupling_pct'],
+            'decoupling_metric' => $aerobic['decoupling_metric'],
+            'decoupling_rating' => $aerobic['decoupling_rating'],
+            'efficiency_factor' => $aerobic['efficiency_factor'],
+            'first_half_ef' => $aerobic['first_half_ef'],
+            'second_half_ef' => $aerobic['second_half_ef'],
+            'pacing_strategy' => $pacing['pacing_strategy'],
+            'split_ratio' => $pacing['split_ratio'],
+            'pace_cv_pct' => $pacing['pace_cv_pct'],
+            'computed_at' => CarbonImmutable::now('UTC'),
+        ];
+
+        if ($sensorAnalytics !== null && $sensorAnalytics !== []) {
+            $attributes['sensor_analytics'] = $sensorAnalytics;
+        }
+
         $metric = ActivityDerivedMetric::query()->updateOrCreate(
             ['activity_id' => $activity->id],
-            [
-                'decoupling_pct' => $aerobic['decoupling_pct'],
-                'decoupling_metric' => $aerobic['decoupling_metric'],
-                'decoupling_rating' => $aerobic['decoupling_rating'],
-                'efficiency_factor' => $aerobic['efficiency_factor'],
-                'first_half_ef' => $aerobic['first_half_ef'],
-                'second_half_ef' => $aerobic['second_half_ef'],
-                'pacing_strategy' => $pacing['pacing_strategy'],
-                'split_ratio' => $pacing['split_ratio'],
-                'pace_cv_pct' => $pacing['pace_cv_pct'],
-                'computed_at' => CarbonImmutable::now('UTC'),
-            ],
+            $attributes,
         );
 
         $activity->setRelation('derivedMetrics', $metric);

@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\Activity;
+use App\Models\ActivityDerivedMetric;
 use App\Models\ActivityStream;
 use App\Models\BestEffort;
 use App\Models\HeartRateZone;
@@ -220,5 +221,68 @@ it('supports stepped 12w, 6m, and 1y date windows on the activities index', func
             ->where('dateWindow.isLatest', false)
             ->where('summary.count', 1)
             ->where('activities.data.0.id', $juneRun->id),
+        );
+});
+
+it('returns extended stream telemetry, sensor analytics, and hydration and recovery fields on activity detail', function () {
+    $activity = Activity::factory()->roadBiking()->create([
+        'name' => 'Gravel Interval Ride',
+        'water_consumed_ml' => 850,
+        'calories_consumed' => 320,
+        'recovery_time_hours' => 24.5,
+    ]);
+
+    ActivityStream::factory()->create([
+        'activity_id' => $activity->id,
+        'workout_intervals' => [
+            ['index' => 1, 'type' => 'active', 'duration_seconds' => 240.0],
+        ],
+        'surface_segments' => [
+            ['surface' => 'paved', 'distance_meters' => 12000.0],
+        ],
+        'trail_sections' => null,
+        'events' => [
+            ['time' => 120.0, 'type' => 'timer', 'event_type' => 'start'],
+        ],
+        'devices' => [
+            ['device_role' => 'power_meter', 'serial_number' => '9001234567'],
+        ],
+        'weather_snapshots' => [
+            ['time' => 0.0, 'temperature_c' => 19.0],
+        ],
+    ]);
+
+    ActivityDerivedMetric::factory()->create([
+        'activity_id' => $activity->id,
+        'sensor_analytics' => [
+            'cycling' => [
+                'pedaling_pct' => 88.5,
+                'coasting_pct' => 11.5,
+            ],
+            'sensor_quality' => [
+                'recovery_hr_events' => [
+                    ['time' => 120.0, 'hr' => 118, 'drop_from_stop' => 28],
+                ],
+            ],
+        ],
+    ]);
+
+    $this->get("/activities/{$activity->id}")
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->component('Activities/Show')
+            ->where('activity.water_consumed_ml', 850)
+            ->where('activity.calories_consumed', 320)
+            ->where('activity.recovery_time_hours', 24.5)
+            ->has('stream.workout_intervals', 1)
+            ->where('stream.workout_intervals.0.type', 'active')
+            ->has('stream.surface_segments', 1)
+            ->where('stream.trail_sections', [])
+            ->has('stream.events', 1)
+            ->has('stream.devices', 1)
+            ->where('stream.devices.0.serial_number', '9001234567')
+            ->missing('stream.weather_snapshots')
+            ->where('derivedMetrics.sensor_analytics.cycling.coasting_pct', 11.5)
+            ->where('derivedMetrics.sensor_analytics.sensor_quality.recovery_hr_events.0.drop_from_stop', 28),
         );
 });

@@ -20,6 +20,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  * @property string|null $pacing_strategy
  * @property float|null $split_ratio
  * @property float|null $pace_cv_pct
+ * @property array<string, mixed>|null $sensor_analytics
  * @property CarbonImmutable $computed_at
  * @property CarbonImmutable|null $created_at
  * @property CarbonImmutable|null $updated_at
@@ -44,6 +45,7 @@ class ActivityDerivedMetric extends Model
         'pacing_strategy',
         'split_ratio',
         'pace_cv_pct',
+        'sensor_analytics',
         'computed_at',
     ];
 
@@ -62,6 +64,7 @@ class ActivityDerivedMetric extends Model
             'second_half_ef' => 'float',
             'split_ratio' => 'float',
             'pace_cv_pct' => 'float',
+            'sensor_analytics' => 'array',
             'computed_at' => 'immutable_datetime',
         ];
     }

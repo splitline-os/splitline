@@ -3,7 +3,9 @@
 namespace App\Services\Gear;
 
 use App\Models\Activity;
+use App\Models\ActivityStream;
 use App\Models\GearItem;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 
 class GearService
@@ -25,6 +27,7 @@ class GearService
      *         model: ?string,
      *         type: string,
      *         default_sport: ?string,
+     *         sensor_serial: ?string,
      *         initial_distance_meters: float,
      *         logged_distance_meters: float,
      *         total_distance_meters: float,
@@ -53,6 +56,7 @@ class GearService
      *         model: ?string,
      *         type: string,
      *         default_sport: ?string,
+     *         sensor_serial: ?string,
      *         initial_distance_meters: float,
      *         logged_distance_meters: float,
      *         total_distance_meters: float,
@@ -138,6 +142,7 @@ class GearService
                 'model' => $item->model,
                 'type' => $item->type,
                 'default_sport' => $item->default_sport,
+                'sensor_serial' => $item->sensor_serial,
                 'initial_distance_meters' => $initialDistance,
                 'logged_distance_meters' => $loggedDistance,
                 'total_distance_meters' => $totalDistance,
@@ -219,9 +224,74 @@ class GearService
         DB::table('activity_gear')->insert([
             'activity_id' => $activity->id,
             'gear_item_id' => $gearItem->id,
+            'assignment_source' => 'default',
             'created_at' => $now,
             'updated_at' => $now,
         ]);
+    }
+
+    /**
+     * Auto-assign a single active gear item whose sensor_serial matches a connected device serial number,
+     * preserving manual assignments and upgrading empty or default assignments.
+     *
+     * @param  array<int, array<string, mixed>>  $devices
+     */
+    public function autoAssignGearFromDevices(Activity $activity, array $devices): void
+    {
+        $this->assignSensorMatchedGear($activity, $devices);
+    }
+
+    /**
+     * Backfill past activities whose stored FIT devices match an active gear item's sensor serial.
+     */
+    public function backfillActivitiesForSensorSerial(GearItem $gearItem): int
+    {
+        if ($gearItem->isRetired() || $gearItem->sensor_serial === null) {
+            return 0;
+        }
+
+        $targetSerial = trim($gearItem->sensor_serial);
+
+        if ($targetSerial === '') {
+            return 0;
+        }
+
+        $updatedCount = 0;
+
+        ActivityStream::query()
+            ->select(['id', 'activity_id', 'devices'])
+            ->whereNotNull('devices')
+            ->whereHas('activity')
+            ->with(['activity:id,sport_category,sport_discipline,discipline_override,is_indoor'])
+            ->chunkById(200, function (Collection $streams) use ($gearItem, $targetSerial, &$updatedCount): void {
+                foreach ($streams as $stream) {
+                    $devices = $stream->devices;
+
+                    if (! is_array($devices) || $devices === []) {
+                        continue;
+                    }
+
+                    $serials = $this->extractDeviceSerials($devices);
+
+                    if (! in_array($targetSerial, $serials, true)) {
+                        continue;
+                    }
+
+                    $activity = $stream->getRelation('activity');
+
+                    if (! $activity instanceof Activity) {
+                        continue;
+                    }
+
+                    $assignedId = $this->assignSensorMatchedGear($activity, $devices);
+
+                    if ($assignedId === $gearItem->id) {
+                        $updatedCount++;
+                    }
+                }
+            });
+
+        return $updatedCount;
     }
 
     /**
@@ -240,6 +310,7 @@ class GearService
                 DB::table('activity_gear')->insert([
                     'activity_id' => $activity->id,
                     'gear_item_id' => $gearItemId,
+                    'assignment_source' => 'manual',
                     'created_at' => $now,
                     'updated_at' => $now,
                 ]);
@@ -441,5 +512,129 @@ class GearService
             'hiking', 'walking', 'swimming', 'cardio' => [$activity->sport_category],
             default => [],
         };
+    }
+
+    /**
+     * Resolve and persist a single sensor-matched gear assignment, returning the assigned gear item ID
+     * when a row was inserted or updated, or null when skipped/unchanged.
+     *
+     * @param  array<int|string, mixed>  $devices
+     */
+    private function assignSensorMatchedGear(Activity $activity, array $devices): ?int
+    {
+        $serials = $this->extractDeviceSerials($devices);
+
+        if ($serials === []) {
+            return null;
+        }
+
+        $matches = GearItem::query()
+            ->active()
+            ->whereIn('sensor_serial', $serials)
+            ->orderBy('id')
+            ->get();
+
+        if ($matches->isEmpty()) {
+            return null;
+        }
+
+        $matched = $this->selectPreferredGearMatch($activity, $matches);
+
+        return DB::transaction(function () use ($activity, $matched): ?int {
+            $existingRows = DB::table('activity_gear')
+                ->where('activity_id', $activity->id)
+                ->get(['gear_item_id', 'assignment_source']);
+
+            foreach ($existingRows as $row) {
+                if ($row->assignment_source === 'manual') {
+                    return null;
+                }
+            }
+
+            if ($existingRows->count() === 1) {
+                $onlyRow = $existingRows->first();
+
+                if (
+                    $onlyRow !== null
+                    && (int) $onlyRow->gear_item_id === $matched->id
+                    && $onlyRow->assignment_source === 'sensor'
+                ) {
+                    return null;
+                }
+            }
+
+            if ($existingRows->isNotEmpty()) {
+                DB::table('activity_gear')
+                    ->where('activity_id', $activity->id)
+                    ->where('assignment_source', '!=', 'manual')
+                    ->delete();
+            }
+
+            $now = now();
+
+            DB::table('activity_gear')->insert([
+                'activity_id' => $activity->id,
+                'gear_item_id' => $matched->id,
+                'assignment_source' => 'sensor',
+                'created_at' => $now,
+                'updated_at' => $now,
+            ]);
+
+            return $matched->id;
+        });
+    }
+
+    /**
+     * @param  array<int|string, mixed>  $devices
+     * @return list<string>
+     */
+    private function extractDeviceSerials(array $devices): array
+    {
+        $serials = [];
+
+        foreach ($devices as $device) {
+            if (! is_array($device)) {
+                continue;
+            }
+
+            $rawSerial = $device['serial_number'] ?? null;
+
+            if (! is_string($rawSerial) && ! is_int($rawSerial)) {
+                continue;
+            }
+
+            $serial = trim((string) $rawSerial);
+
+            if ($serial !== '') {
+                $serials[$serial] = $serial;
+            }
+        }
+
+        return array_values($serials);
+    }
+
+    /**
+     * @param  Collection<int, GearItem>  $matches
+     */
+    private function selectPreferredGearMatch(Activity $activity, Collection $matches): GearItem
+    {
+        if ($matches->count() > 1) {
+            $candidates = $this->resolveDefaultSportCandidatesForActivity($activity);
+
+            foreach ($candidates as $candidate) {
+                $sportMatch = $matches->first(
+                    static fn (GearItem $item): bool => $item->default_sport === $candidate,
+                );
+
+                if ($sportMatch !== null) {
+                    return $sportMatch;
+                }
+            }
+        }
+
+        /** @var GearItem $first */
+        $first = $matches->first();
+
+        return $first;
     }
 }

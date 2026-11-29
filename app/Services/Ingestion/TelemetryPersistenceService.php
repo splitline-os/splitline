@@ -63,6 +63,12 @@ class TelemetryPersistenceService
     ];
 
     /**
+     * Current FIT telemetry parser schema version persisted on ActivityStream rows.
+     * Bumping this constant automatically triggers background reprocessing on upgrade.
+     */
+    public const int TELEMETRY_PARSER_VERSION = 2;
+
+    /**
      * Strictly whitelisted FIT sessionSummary columns that stream sync may persist to Activity.
      * Excludes primary summary columns (avg_hr, max_hr, avg_speed, max_speed, avg_power,
      * max_power, avg_cadence, max_cadence) so stream sync never overwrites provider summaries.
@@ -84,6 +90,9 @@ class TelemetryPersistenceService
         'avg_ground_contact_time' => true,
         'bmr_calories' => true,
         'sweat_loss_ml' => true,
+        'water_consumed_ml' => true,
+        'calories_consumed' => true,
+        'recovery_time_hours' => true,
         'avg_respiration_rate' => true,
         'max_respiration_rate' => true,
         'min_respiration_rate' => true,
@@ -96,12 +105,30 @@ class TelemetryPersistenceService
         'avg_right_torque_effectiveness' => true,
         'avg_left_pedal_smoothness' => true,
         'avg_right_pedal_smoothness' => true,
-        'threshold_power' => true,
         'power_zone_bounds' => true,
         'workout_meta' => true,
         'run_duration_seconds' => true,
         'walk_duration_seconds' => true,
         'idle_duration_seconds' => true,
+    ];
+
+    /**
+     * FIT sessionSummary columns merged onto Activity only when the existing column is null,
+     * preserving provider summary precedence while enriching standalone FIT imports.
+     *
+     * @var array<string, true>
+     */
+    private const array STREAM_SESSION_SUMMARY_FALLBACK_FIELDS = [
+        'unpaved_pct' => true,
+        'grit' => true,
+        'avg_flow' => true,
+        'jump_count' => true,
+        'left_balance' => true,
+        'normalized_power' => true,
+        'tss' => true,
+        'intensity_factor' => true,
+        'ftp' => true,
+        'threshold_power' => true,
     ];
 
     /**
@@ -225,13 +252,13 @@ class TelemetryPersistenceService
             'hr_zone_5_seconds' => $dto->hrZone5Seconds,
             'avg_power' => $dto->avgPower,
             'max_power' => $dto->maxPower,
-            'normalized_power' => $dto->normalizedPower,
-            'ftp' => $dto->ftp,
+            'normalized_power' => $dto->normalizedPower ?? $existing?->normalized_power,
+            'ftp' => $dto->ftp ?? $existing?->ftp,
             'threshold_power' => $dto->thresholdPower ?? $existing?->threshold_power,
-            'tss' => $dto->tss,
-            'intensity_factor' => $dto->intensityFactor,
+            'tss' => $dto->tss ?? $existing?->tss,
+            'intensity_factor' => $dto->intensityFactor ?? $existing?->intensity_factor,
             'total_work' => $dto->totalWork ?? $existing?->total_work,
-            'left_balance' => $dto->leftBalance,
+            'left_balance' => $dto->leftBalance ?? $existing?->left_balance,
             'avg_left_torque_effectiveness' => $dto->avgLeftTorqueEffectiveness ?? $existing?->avg_left_torque_effectiveness,
             'avg_right_torque_effectiveness' => $dto->avgRightTorqueEffectiveness ?? $existing?->avg_right_torque_effectiveness,
             'avg_left_pedal_smoothness' => $dto->avgLeftPedalSmoothness ?? $existing?->avg_left_pedal_smoothness,
@@ -245,12 +272,12 @@ class TelemetryPersistenceService
             'power_zone_6_seconds' => $dto->powerZone6Seconds,
             'power_zone_7_seconds' => $dto->powerZone7Seconds,
             'power_zone_bounds' => $dto->powerZoneBounds ?? $existing?->power_zone_bounds,
-            'power_curve' => $dto->powerCurve,
+            'power_curve' => $dto->powerCurve ?? $existing?->power_curve,
             'wind_enabled' => $dto->windEnabled ?? $existing?->wind_enabled,
-            'grit' => $dto->grit,
-            'avg_flow' => $dto->avgFlow,
-            'jump_count' => $dto->jumpCount,
-            'unpaved_pct' => $dto->unpavedPct,
+            'grit' => $dto->grit ?? $existing?->grit,
+            'avg_flow' => $dto->avgFlow ?? $existing?->avg_flow,
+            'jump_count' => $dto->jumpCount ?? $existing?->jump_count,
+            'unpaved_pct' => $dto->unpavedPct ?? $existing?->unpaved_pct,
             'workout_feel' => $dto->workoutFeel ?? $existing?->workout_feel,
             'workout_rpe' => $dto->workoutRpe ?? $existing?->workout_rpe,
             'execution_score' => $dto->executionScore ?? $existing?->execution_score,
@@ -339,6 +366,13 @@ class TelemetryPersistenceService
                 'km_splits' => $stream->kmSplits,
                 'run_walk_segments' => $stream->runWalkSegments !== [] ? $stream->runWalkSegments : null,
                 'jumps' => $stream->jumps !== [] ? $stream->jumps : null,
+                'workout_intervals' => $stream->workoutIntervals !== [] ? $stream->workoutIntervals : null,
+                'surface_segments' => $stream->surfaceSegments !== [] ? $stream->surfaceSegments : null,
+                'trail_sections' => $stream->trailSections !== [] ? $stream->trailSections : null,
+                'events' => $stream->events !== [] ? $stream->events : null,
+                'devices' => $stream->devices !== [] ? $stream->devices : null,
+                'weather_snapshots' => $stream->weatherSnapshots !== [] ? $stream->weatherSnapshots : null,
+                'parser_version' => self::TELEMETRY_PARSER_VERSION,
             ],
         );
 
@@ -357,15 +391,35 @@ class TelemetryPersistenceService
         }
 
         foreach ($stream->sessionSummary as $column => $value) {
-            if ($value === null || ! isset(self::STREAM_SESSION_SUMMARY_WHITELIST[$column])) {
+            if ($value === null) {
                 continue;
             }
 
-            if ($column === 'total_work' && $activity->total_work !== null) {
+            if (isset(self::STREAM_SESSION_SUMMARY_WHITELIST[$column])) {
+                if ($column === 'total_work' && $activity->total_work !== null) {
+                    continue;
+                }
+
+                $activityUpdates[$column] = $value;
+
                 continue;
             }
 
-            $activityUpdates[$column] = $value;
+            if (
+                isset(self::STREAM_SESSION_SUMMARY_FALLBACK_FIELDS[$column])
+                && $activity->getAttribute($column) === null
+                && ! array_key_exists($column, $activityUpdates)
+            ) {
+                $activityUpdates[$column] = $value;
+            }
+        }
+
+        if (
+            $activity->power_curve === null
+            && ! array_key_exists('power_curve', $activityUpdates)
+            && $stream->powerCurve !== []
+        ) {
+            $activityUpdates['power_curve'] = $stream->powerCurve;
         }
 
         if ($stream->polyline !== []) {
@@ -388,7 +442,15 @@ class TelemetryPersistenceService
         }
 
         MatchActivitySegmentsJob::dispatch($activity->id);
-        $this->derivedMetricsService->computeAndStore($activity, $activityStream);
+        $this->derivedMetricsService->computeAndStore(
+            $activity,
+            $activityStream,
+            $stream->sensorAnalytics !== [] ? $stream->sensorAnalytics : null,
+        );
+
+        if ($stream->devices !== []) {
+            $this->gearService->autoAssignGearFromDevices($activity, $stream->devices);
+        }
 
         if (
             ! $activity->is_indoor

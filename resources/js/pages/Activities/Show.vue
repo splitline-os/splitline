@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Head, Link, router, usePage } from '@inertiajs/vue3';
 import {
+    AlertTriangle,
     ArrowLeft,
     ArrowLeftRight,
     ChevronLeft,
@@ -39,6 +40,10 @@ import ActivityMatchedRoute from '@/components/activities/ActivityMatchedRoute.v
 import ActivityPaceAnalysis from '@/components/activities/ActivityPaceAnalysis.vue';
 import ActivityPaceDistribution from '@/components/activities/ActivityPaceDistribution.vue';
 import ActivitySegmentsPanel from '@/components/activities/ActivitySegmentsPanel.vue';
+import ActivitySensorInsightsCard, {
+    hasVisibleSensorInsights,
+    resolveHrComparisonAudit,
+} from '@/components/activities/ActivitySensorInsightsCard.vue';
 import ActivitySessionSnapshotRail from '@/components/activities/ActivitySessionSnapshotRail.vue';
 import ActivityShareCardModal from '@/components/activities/ActivityShareCardModal.vue';
 import ActivitySplitsAndLaps from '@/components/activities/ActivitySplitsAndLaps.vue';
@@ -47,10 +52,12 @@ import ActivityStreamsPanel, {
     detectAvailableStreams,
 } from '@/components/activities/ActivityStreamsPanel.vue';
 import ActivityWeatherCard from '@/components/activities/ActivityWeatherCard.vue';
+import ActivityWorkoutExecutionCard from '@/components/activities/ActivityWorkoutExecutionCard.vue';
 import ActivityZonesAndPower from '@/components/activities/ActivityZonesAndPower.vue';
 import ActivityMap from '@/components/maps/ActivityMap.vue';
 import {
     formatDurationClock,
+    formatExecutionRating,
     formatNumber,
     formatTimeOfDay,
 } from '@/lib/format';
@@ -76,18 +83,27 @@ import type {
     ActivityBestEffortItem,
     ActivityDerivedMetricsPayload,
     ActivityDetail,
+    ActivityDeviceItem,
+    ActivityEventItem,
     ActivityStreamPayload,
     ActivityWeatherPayload,
+    BrakingHotspotItem,
     EffortContextPayload,
     HighlightRange,
     HrZoneItem,
     JumpEvent,
     KmSplitItem,
+    LapItem,
     MapColorMode,
     PaceDistributionPayload,
     PowerZoneItem,
     RunWalkSegment,
+    SensorAnalyticsPayload,
     StreamPoint,
+    SurfaceSegmentItem,
+    TrailSectionItem,
+    WorkoutExecutionPayload,
+    WorkoutIntervalItem,
 } from '@/types/activity';
 import type { ActivityMatchedRoutePayload } from '@/types/routes';
 import type { ActivitySegmentEffortItem } from '@/types/segments';
@@ -120,6 +136,8 @@ interface ActivityShowProps {
 
 type DetailTab =
     | 'streams'
+    | 'workout'
+    | 'insights'
     | 'splits'
     | 'efforts_segments'
     | 'context'
@@ -149,8 +167,9 @@ const activeTab = ref<DetailTab>('streams');
 const activeStreamIndex = ref<number | null>(null);
 const mapColorMode = ref<MapColorMode>('solid');
 const showWindArrows = ref<boolean>(false);
+const showBrakingHotspots = ref<boolean>(false);
 const highlightedRange = ref<HighlightRange | null>(null);
-const splitsTab = ref<'splits' | 'laps'>('splits');
+const splitsTab = ref<'splits' | 'laps' | 'intervals' | 'trail'>('splits');
 const verticalMetricMode = ref<'ratio' | 'oscillation'>('ratio');
 const powerUnitMode = ref<'watts' | 'pct'>('watts');
 const isSyncingStreams = ref<boolean>(false);
@@ -185,6 +204,7 @@ watch(
         activeStreamIndex.value = null;
         mapColorMode.value = 'solid';
         showWindArrows.value = false;
+        showBrakingHotspots.value = false;
         highlightedRange.value = null;
         splitsTab.value =
             (props.stream?.km_splits?.length ?? 0) > 0 ? 'splits' : 'laps';
@@ -319,18 +339,6 @@ function formatRpe(rpe: number | null): string | null {
     const normalized = rpe > 10 ? rpe / 10 : rpe;
 
     return `RPE ${formatNumber(normalized, normalized % 1 === 0 ? 0 : 1)}/10`;
-}
-
-function formatExecutionRating(score: number): string {
-    if (score >= 85) {
-        return 'Good';
-    }
-
-    if (score >= 65) {
-        return 'Fair';
-    }
-
-    return 'Low';
 }
 
 function toggleFavorite(): void {
@@ -565,11 +573,13 @@ function appendCommonPerformanceCells(
     }
 
     if (a.execution_score !== null) {
+        const workoutDesc =
+            a.workout_meta?.description || a.workout_meta?.target_label;
         cells.push({
             label: 'Execution',
             value: `${a.execution_score}%`,
-            sub: a.workout_meta?.target_label
-                ? `${formatExecutionRating(a.execution_score)} · ${a.workout_meta.target_label}`
+            sub: workoutDesc
+                ? `${formatExecutionRating(a.execution_score)} · ${workoutDesc}`
                 : formatExecutionRating(a.execution_score),
         });
     }
@@ -820,9 +830,80 @@ const runWalkSegments = computed<RunWalkSegment[]>(
 );
 const jumps = computed<JumpEvent[]>(() => props.stream?.jumps ?? []);
 const kmSplits = computed<KmSplitItem[]>(() => props.stream?.km_splits ?? []);
-const laps = computed<Array<Record<string, number | null>>>(
-    () => props.stream?.laps ?? [],
+const laps = computed<LapItem[]>(() => props.stream?.laps ?? []);
+const workoutIntervals = computed<WorkoutIntervalItem[]>(
+    () => props.stream?.workout_intervals ?? [],
 );
+const surfaceSegments = computed<SurfaceSegmentItem[]>(
+    () => props.stream?.surface_segments ?? [],
+);
+const trailSections = computed<TrailSectionItem[]>(
+    () => props.stream?.trail_sections ?? [],
+);
+const streamEvents = computed<ActivityEventItem[]>(
+    () => props.stream?.events ?? [],
+);
+const streamDevices = computed<ActivityDeviceItem[]>(
+    () => props.stream?.devices ?? [],
+);
+const sensorAnalytics = computed<SensorAnalyticsPayload | null>(
+    () => props.derivedMetrics?.sensor_analytics ?? null,
+);
+const workoutExecution = computed<WorkoutExecutionPayload | null>(
+    () => sensorAnalytics.value?.workout_execution ?? null,
+);
+const brakingHotspots = computed<BrakingHotspotItem[]>(
+    () => sensorAnalytics.value?.mtb?.braking_hotspots ?? [],
+);
+const primaryIsChestStrap = computed<boolean>(() =>
+    Boolean(
+        resolveHrComparisonAudit(sensorAnalytics.value)?.primary_is_chest_strap,
+    ),
+);
+
+const hasWorkoutTab = computed<boolean>(
+    () =>
+        workoutExecution.value !== null ||
+        props.activity.workout_meta !== null ||
+        workoutIntervals.value.length > 0,
+);
+
+const hasSensorInsightsTab = computed<boolean>(() =>
+    hasVisibleSensorInsights({
+        activity: props.activity,
+        sensorAnalytics: sensorAnalytics.value,
+        devices: streamDevices.value,
+        events: streamEvents.value,
+    }),
+);
+
+const hasMeaningfulSurfaceMix = computed<boolean>(() => {
+    if (sensorAnalytics.value?.surface) {
+        return sensorAnalytics.value.surface.unpaved_pct >= 1;
+    }
+
+    if (surfaceSegments.value.length > 0) {
+        let total = 0;
+        let unpaved = 0;
+
+        for (const seg of surfaceSegments.value) {
+            const dist = Math.max(0, seg.distance_meters);
+            total += dist;
+
+            if ((seg.surface ?? '').toLowerCase() === 'unpaved') {
+                unpaved += dist;
+            }
+        }
+
+        if (total > 0) {
+            return (unpaved / total) * 100 >= 1;
+        }
+    }
+
+    return (
+        props.activity.unpaved_pct !== null && props.activity.unpaved_pct >= 1
+    );
+});
 
 const availableStreams = computed(() => detectAvailableStreams(series.value));
 const telemetryPanelCount = computed<number>(() =>
@@ -890,6 +971,27 @@ const mapColorOptions = computed<Array<{ value: MapColorMode; label: string }>>(
 
         if (available.flow) {
             opts.push({ value: 'flow', label: 'Flow' });
+        }
+
+        if (
+            hasMeaningfulSurfaceMix.value &&
+            (surfaceSegments.value.length > 0 ||
+                series.value.some(
+                    (p) =>
+                        p.surface_type !== null && p.surface_type !== undefined,
+                ))
+        ) {
+            opts.push({ value: 'surface', label: 'Surface' });
+        }
+
+        if (
+            series.value.some(
+                (p) =>
+                    p.trail_difficulty !== null &&
+                    p.trail_difficulty !== undefined,
+            )
+        ) {
+            opts.push({ value: 'trail_difficulty', label: 'Trail Tier' });
         }
 
         if (hasWeatherSamples.value) {
@@ -1234,11 +1336,34 @@ const tabs = computed<
             key: 'streams',
             label: 'Streams',
         },
-        {
-            key: 'splits',
-            label: 'Splits & Zones',
-        },
     ];
+
+    if (hasWorkoutTab.value) {
+        const compliancePct = workoutExecution.value?.overall_in_target_pct;
+
+        list.push({
+            key: 'workout',
+            label: 'Workout',
+            badge:
+                compliancePct !== null &&
+                compliancePct !== undefined &&
+                Number.isFinite(compliancePct)
+                    ? `${Math.round(compliancePct)}%`
+                    : undefined,
+        });
+    }
+
+    if (hasSensorInsightsTab.value) {
+        list.push({
+            key: 'insights',
+            label: 'Sensor Insights',
+        });
+    }
+
+    list.push({
+        key: 'splits',
+        label: 'Splits & Zones',
+    });
 
     if (showEffortsSegmentsTab.value) {
         list.push({
@@ -1263,6 +1388,12 @@ const tabs = computed<
     );
 
     return list;
+});
+
+watch(tabs, (availableTabs) => {
+    if (!availableTabs.some((tab) => tab.key === activeTab.value)) {
+        activeTab.value = 'streams';
+    }
 });
 </script>
 
@@ -1677,6 +1808,22 @@ const tabs = computed<
                             <Wind class="size-3.5" />
                             <span>Wind</span>
                         </button>
+
+                        <button
+                            v-if="brakingHotspots.length > 0"
+                            type="button"
+                            :aria-pressed="showBrakingHotspots"
+                            class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2 py-1.5 font-mono text-[11px] font-medium transition-colors"
+                            :class="
+                                showBrakingHotspots
+                                    ? 'border-rose-500/50 bg-rose-50 text-rose-700 dark:border-rose-500/40 dark:bg-rose-500/15 dark:text-rose-300'
+                                    : 'border-zinc-200/90 bg-white text-zinc-600 hover:border-zinc-300 hover:text-zinc-950 dark:border-zinc-800 dark:bg-zinc-900/60 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:text-zinc-100'
+                            "
+                            @click="showBrakingHotspots = !showBrakingHotspots"
+                        >
+                            <AlertTriangle class="size-3.5" />
+                            <span>Braking ({{ brakingHotspots.length }})</span>
+                        </button>
                     </div>
                 </div>
 
@@ -1775,12 +1922,15 @@ const tabs = computed<
                     <ActivityMap
                         :polyline="polyline"
                         :series="series"
+                        :surface-segments="surfaceSegments"
                         :color-mode="mapColorMode"
                         :uses-pace="usesPace"
                         :accent-color="sportMeta.accentHex"
                         :active-index="activeStreamIndex"
                         :highlight-range="highlightedRange"
                         :jumps="jumps"
+                        :braking-hotspots="brakingHotspots"
+                        :show-braking-hotspots="showBrakingHotspots"
                         :weather="weather"
                         :show-wind-arrows="showWindArrows"
                         height="100%"
@@ -1911,7 +2061,7 @@ const tabs = computed<
             </section>
         </template>
 
-        <!-- Underlined Analysis Tabs Navigation (5 Consolidated Tabs) -->
+        <!-- Underlined Analysis Tabs Navigation -->
         <nav
             role="tablist"
             aria-label="Activity analysis sections"
@@ -1960,6 +2110,7 @@ const tabs = computed<
                 :series="series"
                 :run-walk-segments="runWalkSegments"
                 :jumps="jumps"
+                :events="streamEvents"
                 :uses-pace="usesPace"
                 :is-running="isRunning"
                 :is-swimming="isSwimming"
@@ -1967,6 +2118,8 @@ const tabs = computed<
                 :has-ambient-weather="weather !== null"
                 :weather="weather"
                 :highlight-range="highlightedRange"
+                :workout-execution="workoutExecution"
+                :primary-is-chest-strap="primaryIsChestStrap"
                 @hover-index="activeStreamIndex = $event"
                 @select-range="highlightedRange = $event"
             />
@@ -1979,7 +2132,50 @@ const tabs = computed<
             </section>
         </div>
 
-        <!-- TAB 2: Splits & Zones -->
+        <!-- TAB 2: Workout -->
+        <div
+            v-else-if="activeTab === 'workout' && hasWorkoutTab"
+            class="space-y-6"
+        >
+            <ActivityWorkoutExecutionCard
+                :activity="activity"
+                :workout-execution="workoutExecution"
+                :series="series"
+                :uses-pace="usesPace"
+                :is-running="isRunning"
+                :highlighted-range="highlightedRange"
+                @select-range="highlightedRange = $event"
+            />
+        </div>
+
+        <!-- TAB 3: Sensor Insights -->
+        <div
+            v-else-if="activeTab === 'insights' && hasSensorInsightsTab"
+            class="space-y-6"
+        >
+            <ActivitySensorInsightsCard
+                :activity="activity"
+                :sensor-analytics="sensorAnalytics"
+                :devices="streamDevices"
+                :events="streamEvents"
+                :series="series"
+                :uses-pace="usesPace"
+                :is-running="isRunning"
+                :highlighted-range="highlightedRange"
+                @select-range="highlightedRange = $event"
+                @select-braking-hotspot="
+                    (range) => {
+                        highlightedRange = range;
+                        if (range && brakingHotspots.length > 0) {
+                            showBrakingHotspots = true;
+                        }
+                    }
+                "
+                @focus-point="activeStreamIndex = $event"
+            />
+        </div>
+
+        <!-- TAB 4: Splits & Zones -->
         <div v-else-if="activeTab === 'splits'" class="space-y-6">
             <!-- Combined Pace / Speed Analysis Bar Chart over Elevation -->
             <ActivityPaceAnalysis
@@ -2014,11 +2210,16 @@ const tabs = computed<
                 :series="series"
                 :km-splits="kmSplits"
                 :laps="laps"
+                :workout-intervals="workoutIntervals"
+                :surface-segments="surfaceSegments"
+                :trail-sections="trailSections"
                 :uses-pace="usesPace"
                 :is-running="isRunning"
                 :is-swimming="isSwimming"
                 :accent-hex="sportMeta.accentHex"
                 :cadence-unit="sportMeta.cadenceUnit"
+                :highlighted-range="highlightedRange"
+                @select-range="highlightedRange = $event"
             />
         </div>
 
@@ -2070,6 +2271,7 @@ const tabs = computed<
             :activity="activity"
             :uses-pace="usesPace"
             :weather="weather"
+            :sensor-analytics="sensorAnalytics"
         />
 
         <!-- Shareable Summary Card Modal -->

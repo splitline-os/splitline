@@ -95,6 +95,112 @@ export function formatDuration(seconds: number | null | undefined): string {
     return formatDurationClock(seconds);
 }
 
+export function formatRecoveryTime(hours: number | null | undefined): string {
+    if (
+        hours === null ||
+        hours === undefined ||
+        !Number.isFinite(hours) ||
+        hours <= 0
+    ) {
+        return EMPTY_VALUE;
+    }
+
+    if (hours >= 24) {
+        const days = Math.floor(hours / 24);
+        const remHours = Math.round(hours - days * 24);
+
+        if (remHours >= 24) {
+            return `${days + 1}d`;
+        }
+
+        return remHours > 0 ? `${days}d ${remHours}h` : `${days}d`;
+    }
+
+    return `${formatNumber(hours, hours % 1 === 0 ? 0 : 1)} h`;
+}
+
+export interface ComplianceTone {
+    rating: 'Good' | 'Fair' | 'Low';
+    badgeClass: string;
+    textClass: string;
+}
+
+export function formatComplianceTone(pct: number): ComplianceTone {
+    if (pct >= 85) {
+        return {
+            rating: 'Good',
+            badgeClass:
+                'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:border-emerald-400/30 dark:bg-emerald-500/15 dark:text-emerald-300',
+            textClass: 'text-emerald-700 dark:text-emerald-400',
+        };
+    }
+
+    if (pct >= 65) {
+        return {
+            rating: 'Fair',
+            badgeClass:
+                'border-amber-500/35 bg-amber-500/10 text-amber-700 dark:border-amber-400/30 dark:bg-amber-500/15 dark:text-amber-300',
+            textClass: 'text-amber-700 dark:text-amber-400',
+        };
+    }
+
+    return {
+        rating: 'Low',
+        badgeClass:
+            'border-rose-500/35 bg-rose-500/10 text-rose-700 dark:border-rose-400/30 dark:bg-rose-500/15 dark:text-rose-300',
+        textClass: 'text-rose-700 dark:text-rose-400',
+    };
+}
+
+export function formatExecutionRating(score: number): 'Good' | 'Fair' | 'Low' {
+    return formatComplianceTone(score).rating;
+}
+
+export interface HrRecoveryFormatted {
+    text: string;
+    tone: 'drop' | 'rise' | 'neutral';
+    colorClass: string;
+}
+
+export function formatHrRecovery(
+    deltaBpm: number | null | undefined,
+    options?: { windowLabel?: string; includeUnit?: boolean },
+): HrRecoveryFormatted | null {
+    if (
+        deltaBpm === null ||
+        deltaBpm === undefined ||
+        !Number.isFinite(deltaBpm)
+    ) {
+        return null;
+    }
+
+    const rounded = Math.round(deltaBpm);
+    const unit = options?.includeUnit === false ? '' : ' bpm';
+    const win = options?.windowLabel ? ` (${options.windowLabel})` : '';
+
+    if (rounded > 0) {
+        return {
+            text: `↓ ${rounded}${unit}${win}`,
+            tone: 'drop',
+            colorClass: 'text-emerald-600 dark:text-emerald-400',
+        };
+    }
+
+    if (rounded < 0) {
+        return {
+            text: `↑ ${Math.abs(rounded)}${unit}${win}`,
+            tone: 'rise',
+            colorClass: 'text-amber-600 dark:text-amber-400',
+        };
+    }
+
+    return {
+        text: `0${unit}${win}`,
+        tone: 'neutral',
+        colorClass: 'text-zinc-500 dark:text-zinc-400',
+    };
+}
+
 export function formatPace(
     speedMetersPerSec: number | null | undefined,
 ): string {

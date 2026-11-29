@@ -21,11 +21,12 @@ class GearController extends Controller
         return Inertia::render('Gear/Index', $service->list());
     }
 
-    public function store(StoreGearItemRequest $request): RedirectResponse
+    public function store(StoreGearItemRequest $request, GearService $service): RedirectResponse
     {
         $attributes = $this->extractAttributes($request->validated());
 
-        DB::transaction(function () use ($attributes): void {
+        /** @var GearItem $gearItem */
+        $gearItem = DB::transaction(function () use ($attributes): GearItem {
             if ($attributes['default_sport'] !== null) {
                 GearItem::query()
                     ->active()
@@ -33,15 +34,20 @@ class GearController extends Controller
                     ->update(['default_sport' => null]);
             }
 
-            GearItem::query()->create($attributes);
+            return GearItem::query()->create($attributes);
         });
+
+        if ($gearItem->sensor_serial !== null) {
+            $service->backfillActivitiesForSensorSerial($gearItem);
+        }
 
         return back()->with('status', 'Gear item added.');
     }
 
-    public function update(UpdateGearItemRequest $request, GearItem $gearItem): RedirectResponse
+    public function update(UpdateGearItemRequest $request, GearItem $gearItem, GearService $service): RedirectResponse
     {
         $attributes = $this->extractAttributes($request->validated());
+        $previousSerial = $gearItem->sensor_serial;
 
         if ($gearItem->isRetired()) {
             $attributes['default_sport'] = null;
@@ -58,6 +64,14 @@ class GearController extends Controller
 
             $gearItem->update($attributes);
         });
+
+        if (
+            ! $gearItem->isRetired()
+            && $gearItem->sensor_serial !== null
+            && $gearItem->sensor_serial !== $previousSerial
+        ) {
+            $service->backfillActivitiesForSensorSerial($gearItem);
+        }
 
         return back()->with('status', 'Gear item updated.');
     }
@@ -114,6 +128,7 @@ class GearController extends Controller
      *     model: ?string,
      *     type: string,
      *     default_sport: ?string,
+     *     sensor_serial: ?string,
      *     initial_distance_meters: float,
      *     max_distance_meters: ?float,
      *     purchased_at: ?string,
@@ -131,6 +146,7 @@ class GearController extends Controller
             'model' => $this->nullableTrimmedString($validated['model'] ?? null),
             'type' => (string) $validated['type'],
             'default_sport' => $this->nullableTrimmedString($validated['default_sport'] ?? null),
+            'sensor_serial' => $this->nullableTrimmedString($validated['sensor_serial'] ?? null),
             'initial_distance_meters' => is_numeric($initialKm) ? round((float) $initialKm * 1000.0, 1) : 0.0,
             'max_distance_meters' => is_numeric($maxKm) ? round((float) $maxKm * 1000.0, 1) : null,
             'purchased_at' => $this->nullableTrimmedString($validated['purchased_at'] ?? null),

@@ -21,7 +21,9 @@ export const MM_TO_IN = 0.0393700787;
 const METERS_PER_MILE = 1609.344;
 const M_PER_KM_TO_FT_PER_MI = 5.28;
 
-function isFiniteNumber(value: number | null | undefined): value is number {
+export function isFiniteNumber(
+    value: number | null | undefined,
+): value is number {
     return value !== null && value !== undefined && Number.isFinite(value);
 }
 
@@ -728,6 +730,66 @@ export function computeSplitsFromSeries(
     return splits;
 }
 
+export function formatPaceFromSecondsPerKm(
+    secondsPerKm: number | null | undefined,
+    units: UnitSystem,
+): string {
+    if (!isFiniteNumber(secondsPerKm) || secondsPerKm <= 0) {
+        return EMPTY_VALUE;
+    }
+
+    const adjusted =
+        units === 'imperial' ? secondsPerKm / KM_TO_MI : secondsPerKm;
+
+    return formatPaceSeconds(adjusted, units);
+}
+
+export function formatSpeedOrPace(
+    speedMps: number | null | undefined,
+    usesPace: boolean,
+    units: UnitSystem,
+): string {
+    if (!isFiniteNumber(speedMps) || speedMps <= 0) {
+        return EMPTY_VALUE;
+    }
+
+    return usesPace
+        ? formatPace(speedMps, units)
+        : formatSpeed(speedMps, units);
+}
+
+export function formatSignedFluidVolume(
+    ml: number | null | undefined,
+    units: UnitSystem,
+): string {
+    if (!isFiniteNumber(ml)) {
+        return EMPTY_VALUE;
+    }
+
+    if (Math.abs(ml) < 0.5) {
+        return `0 ${volumeUnit(units)}`;
+    }
+
+    const prefix = ml > 0 ? '+' : '−';
+
+    return `${prefix}${formatFluidVolume(Math.abs(ml), units)}`;
+}
+
+export function formatShortLength(
+    meters: number | null | undefined,
+    units: UnitSystem,
+    metricDecimals = 2,
+): string {
+    if (!isFiniteNumber(meters)) {
+        return EMPTY_VALUE;
+    }
+
+    const converted = elevationFromMeters(meters, units);
+    const decimals = units === 'imperial' ? 1 : metricDecimals;
+
+    return `${formatNumeric(converted, decimals)} ${elevationUnit(units)}`;
+}
+
 export function useUnits() {
     const page = usePage();
 
@@ -793,9 +855,15 @@ export function useUnits() {
             formatPace(speedMps, units.value),
         formatPaceSeconds: (secondsPerUnit: number | null | undefined) =>
             formatPaceSeconds(secondsPerUnit, units.value),
+        formatPaceFromSecondsPerKm: (secondsPerKm: number | null | undefined) =>
+            formatPaceFromSecondsPerKm(secondsPerKm, units.value),
         formatPace100m,
         formatSpeed: (speedMps: number | null | undefined, decimals = 1) =>
             formatSpeed(speedMps, units.value, decimals),
+        formatSpeedOrPace: (
+            speedMps: number | null | undefined,
+            usesPace: boolean,
+        ) => formatSpeedOrPace(speedMps, usesPace, units.value),
         formatSpeedKmh: (kmh: number | null | undefined, decimals = 1) =>
             formatSpeedKmh(kmh, units.value, decimals),
         formatWeight: (kg: number | null | undefined, decimals = 1) =>
@@ -804,6 +872,12 @@ export function useUnits() {
             formatTemp(celsius, units.value, decimals),
         formatFluidVolume: (ml: number | null | undefined) =>
             formatFluidVolume(ml, units.value),
+        formatSignedFluidVolume: (ml: number | null | undefined) =>
+            formatSignedFluidVolume(ml, units.value),
+        formatShortLength: (
+            meters: number | null | undefined,
+            metricDecimals = 2,
+        ) => formatShortLength(meters, units.value, metricDecimals),
         formatPrecip: (mm: number | null | undefined) =>
             formatPrecip(mm, units.value),
         formatStride: (meters: number | null | undefined) =>

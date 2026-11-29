@@ -5,6 +5,7 @@ import InfoPopover from '@/components/InfoPopover.vue';
 import BaseChart from '@/components/charts/BaseChart.vue';
 import { useChartTheme } from '@/composables/useChartTheme';
 import { formatDurationClock } from '@/lib/format';
+import { pickLapNumber } from '@/lib/telemetry';
 import {
     KM_TO_MI,
     computeSplitsFromSeries,
@@ -15,12 +16,17 @@ import {
     speedFromMps,
     useUnits,
 } from '@/lib/units';
-import type { KmSplitItem, SplitItem, StreamPoint } from '@/types/activity';
+import type {
+    KmSplitItem,
+    LapItem,
+    SplitItem,
+    StreamPoint,
+} from '@/types/activity';
 
 const props = defineProps<{
     series: StreamPoint[];
     kmSplits: KmSplitItem[];
-    laps: Array<Record<string, number | null>>;
+    laps: LapItem[];
     usesPace: boolean;
     isRunning: boolean;
     accentHex: string;
@@ -68,21 +74,6 @@ watch(
         }
     },
 );
-
-function pickLapNumber(
-    lap: Record<string, number | null>,
-    keys: string[],
-): number | null {
-    for (const key of keys) {
-        const val = lap[key];
-
-        if (typeof val === 'number' && Number.isFinite(val)) {
-            return val;
-        }
-    }
-
-    return null;
-}
 
 const hasGap = computed<boolean>(() => {
     if (!props.isRunning) {

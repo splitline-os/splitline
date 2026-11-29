@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "c3aca951766f3e290a4a1b6f1fe828b9",
+    "content-hash": "6170cde31828142c9be12de1544dbd61",
     "packages": [
         {
             "name": "brick/math",
@@ -3257,16 +3257,16 @@
         },
         {
             "name": "splitline/core",
-            "version": "v0.1.0",
+            "version": "v0.2.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/splitline-php/core.git",
-                "reference": "a82b47159fe29cd6f3a9c0e47397f8d04f1b0359"
+                "reference": "1a764ffa17db6e328cd99d81e018695556bb63f1"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/splitline-php/core/zipball/a82b47159fe29cd6f3a9c0e47397f8d04f1b0359",
-                "reference": "a82b47159fe29cd6f3a9c0e47397f8d04f1b0359",
+                "url": "https://api.github.com/repos/splitline-php/core/zipball/1a764ffa17db6e328cd99d81e018695556bb63f1",
+                "reference": "1a764ffa17db6e328cd99d81e018695556bb63f1",
                 "shasum": ""
             },
             "require": {
@@ -3276,7 +3276,7 @@
             "type": "library",
             "extra": {
                 "branch-alias": {
-                    "dev-main": "0.1-dev"
+                    "dev-main": "0.2-dev"
                 }
             },
             "autoload": {
@@ -3294,20 +3294,20 @@
                 "issues": "https://github.com/splitline-php/ingest/issues",
                 "source": "https://github.com/splitline-php/ingest"
             },
-            "time": "2026-11-25T07:57:09+00:00"
+            "time": "2026-11-29T07:55:59+00:00"
         },
         {
             "name": "splitline/laravel",
-            "version": "v0.1.0",
+            "version": "v0.2.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/splitline-php/laravel.git",
-                "reference": "3d004e7818214981b2f654347bc93627db8b111f"
+                "reference": "9a22bfc62527e9c8ae908d1f5447517fa93a6c56"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/splitline-php/laravel/zipball/3d004e7818214981b2f654347bc93627db8b111f",
-                "reference": "3d004e7818214981b2f654347bc93627db8b111f",
+                "url": "https://api.github.com/repos/splitline-php/laravel/zipball/9a22bfc62527e9c8ae908d1f5447517fa93a6c56",
+                "reference": "9a22bfc62527e9c8ae908d1f5447517fa93a6c56",
                 "shasum": ""
             },
             "require": {
@@ -3315,7 +3315,7 @@
                 "illuminate/http": "^13.0",
                 "illuminate/support": "^13.0",
                 "php": "^8.5",
-                "splitline/core": "^0.1"
+                "splitline/core": "^0.2"
             },
             "type": "library",
             "extra": {
@@ -3325,7 +3325,7 @@
                     ]
                 },
                 "branch-alias": {
-                    "dev-main": "0.1-dev"
+                    "dev-main": "0.2-dev"
                 }
             },
             "autoload": {
@@ -3343,31 +3343,31 @@
                 "issues": "https://github.com/splitline-php/ingest/issues",
                 "source": "https://github.com/splitline-php/ingest"
             },
-            "time": "2026-11-25T07:57:09+00:00"
+            "time": "2026-11-29T07:55:59+00:00"
         },
         {
             "name": "splitline/parsers",
-            "version": "v0.1.0",
+            "version": "v0.2.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/splitline-php/parsers.git",
-                "reference": "98eae4197c9faaa26053f0df8f4f883234728cda"
+                "reference": "1c0b409775f2a286e0e3ed986906020fd50bae7d"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/splitline-php/parsers/zipball/98eae4197c9faaa26053f0df8f4f883234728cda",
-                "reference": "98eae4197c9faaa26053f0df8f4f883234728cda",
+                "url": "https://api.github.com/repos/splitline-php/parsers/zipball/1c0b409775f2a286e0e3ed986906020fd50bae7d",
+                "reference": "1c0b409775f2a286e0e3ed986906020fd50bae7d",
                 "shasum": ""
             },
             "require": {
                 "ext-zip": "*",
                 "php": "^8.5",
-                "splitline/core": "^0.1"
+                "splitline/core": "^0.2"
             },
             "type": "library",
             "extra": {
                 "branch-alias": {
-                    "dev-main": "0.1-dev"
+                    "dev-main": "0.2-dev"
                 }
             },
             "autoload": {
@@ -3385,32 +3385,32 @@
                 "issues": "https://github.com/splitline-php/ingest/issues",
                 "source": "https://github.com/splitline-php/ingest"
             },
-            "time": "2026-11-25T07:57:09+00:00"
+            "time": "2026-11-29T07:55:59+00:00"
         },
         {
             "name": "splitline/provider-file-import",
-            "version": "v0.1.0",
+            "version": "v0.2.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/splitline-php/provider-file-import.git",
-                "reference": "e6bb23947f11b966227d38719e8d53eb78c183ab"
+                "reference": "3c6c9e250cd8287510861532e8804cf38aafc655"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/splitline-php/provider-file-import/zipball/e6bb23947f11b966227d38719e8d53eb78c183ab",
-                "reference": "e6bb23947f11b966227d38719e8d53eb78c183ab",
+                "url": "https://api.github.com/repos/splitline-php/provider-file-import/zipball/3c6c9e250cd8287510861532e8804cf38aafc655",
+                "reference": "3c6c9e250cd8287510861532e8804cf38aafc655",
                 "shasum": ""
             },
             "require": {
                 "nesbot/carbon": "^3.0",
                 "php": "^8.5",
-                "splitline/core": "^0.1",
-                "splitline/parsers": "^0.1"
+                "splitline/core": "^0.2",
+                "splitline/parsers": "^0.2"
             },
             "type": "library",
             "extra": {
                 "branch-alias": {
-                    "dev-main": "0.1-dev"
+                    "dev-main": "0.2-dev"
                 }
             },
             "autoload": {
@@ -3428,31 +3428,31 @@
                 "issues": "https://github.com/splitline-php/ingest/issues",
                 "source": "https://github.com/splitline-php/ingest"
             },
-            "time": "2026-11-25T08:09:29+00:00"
+            "time": "2026-11-29T07:55:59+00:00"
         },
         {
             "name": "splitline/provider-garmin-personal",
-            "version": "v0.1.0",
+            "version": "v0.2.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/splitline-php/provider-garmin-personal.git",
-                "reference": "f7543eb02ca8d25c9f7f41b36ab4b432ef32ae35"
+                "reference": "90e78805bf01348440964f89a852b5e7f50d23c9"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/splitline-php/provider-garmin-personal/zipball/f7543eb02ca8d25c9f7f41b36ab4b432ef32ae35",
-                "reference": "f7543eb02ca8d25c9f7f41b36ab4b432ef32ae35",
+                "url": "https://api.github.com/repos/splitline-php/provider-garmin-personal/zipball/90e78805bf01348440964f89a852b5e7f50d23c9",
+                "reference": "90e78805bf01348440964f89a852b5e7f50d23c9",
                 "shasum": ""
             },
             "require": {
                 "nesbot/carbon": "^3.0",
                 "php": "^8.5",
-                "splitline/core": "^0.1"
+                "splitline/core": "^0.2"
             },
             "type": "library",
             "extra": {
                 "branch-alias": {
-                    "dev-main": "0.1-dev"
+                    "dev-main": "0.2-dev"
                 }
             },
             "autoload": {
@@ -3470,31 +3470,31 @@
                 "issues": "https://github.com/splitline-php/ingest/issues",
                 "source": "https://github.com/splitline-php/ingest"
             },
-            "time": "2026-11-25T08:09:29+00:00"
+            "time": "2026-11-29T07:55:59+00:00"
         },
         {
             "name": "splitline/weather",
-            "version": "v0.1.0",
+            "version": "v0.2.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/splitline-php/weather.git",
-                "reference": "462ef3cc26dd6988f50398836bab253a332d5362"
+                "reference": "52aa37597e7af09193fea861ec4df4c47d4eaa93"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/splitline-php/weather/zipball/462ef3cc26dd6988f50398836bab253a332d5362",
-                "reference": "462ef3cc26dd6988f50398836bab253a332d5362",
+                "url": "https://api.github.com/repos/splitline-php/weather/zipball/52aa37597e7af09193fea861ec4df4c47d4eaa93",
+                "reference": "52aa37597e7af09193fea861ec4df4c47d4eaa93",
                 "shasum": ""
             },
             "require": {
                 "nesbot/carbon": "^3.0",
                 "php": "^8.5",
-                "splitline/core": "^0.1"
+                "splitline/core": "^0.2"
             },
             "type": "library",
             "extra": {
                 "branch-alias": {
-                    "dev-main": "0.1-dev"
+                    "dev-main": "0.2-dev"
                 }
             },
             "autoload": {
@@ -3512,7 +3512,7 @@
                 "issues": "https://github.com/splitline-php/ingest/issues",
                 "source": "https://github.com/splitline-php/ingest"
             },
-            "time": "2026-11-25T07:57:09+00:00"
+            "time": "2026-11-29T07:55:59+00:00"
         },
         {
             "name": "symfony/clock",
