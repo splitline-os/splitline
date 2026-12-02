@@ -218,6 +218,16 @@ import { useChartTheme } from '@/composables/useChartTheme';
 import { formatDurationClock, formatNumber } from '@/lib/format';
 import type { MetricGlossaryTopic } from '@/lib/metricGlossary';
 import {
+    analyzeStreamPauses,
+    buildStreamAxisProjection,
+    extractEChartsXValue,
+    extractEChartsYValue,
+    type StreamAxisProjection,
+    type StreamPauseAnalysis,
+    type StreamPauseGap,
+    type StreamXAxisMode,
+} from '@/lib/streamAxis';
+import {
     detectWorkIntervals,
     type DetectedInterval,
 } from '@/lib/streamSelection';
@@ -225,7 +235,6 @@ import {
     buildPaceTelemetrySeries,
     buildStartupGatedTelemetrySeries,
     findNearestSeriesIndexByTime,
-    findSeriesIndexBoundsByTime,
     percentileOf,
     rollingAverage,
     widenAxisBounds,
@@ -256,6 +265,7 @@ const props = withDefaults(
         highlightRange?: HighlightRange | null;
         workoutExecution?: WorkoutExecutionPayload | null;
         primaryIsChestStrap?: boolean;
+        pauseAnalysis?: StreamPauseAnalysis | null;
     }>(),
     {
         events: () => [],
@@ -265,11 +275,13 @@ const props = withDefaults(
         highlightRange: null,
         workoutExecution: null,
         primaryIsChestStrap: false,
+        pauseAnalysis: null,
     },
 );
 
 const emit = defineEmits<{
     hoverIndex: [index: number | null];
+    hoverPause: [pause: StreamPauseGap | null];
     selectRange: [range: HighlightRange | null];
 }>();
 
@@ -294,6 +306,9 @@ const {
     formatSpeed,
 } = useUnits();
 
+const xAxisMode = defineModel<StreamXAxisMode>('xAxisMode', {
+    default: 'distance',
+});
 const verticalMetricMode = defineModel<'ratio' | 'oscillation'>(
     'verticalMetricMode',
     { default: 'ratio' },
@@ -314,6 +329,7 @@ const activeIntervalId = ref<string | null>(null);
 const pendingClickStart = ref<number | null>(null);
 
 let hoveredStreamIndex: number | null = null;
+let hoveredPauseGap: StreamPauseGap | null = null;
 let pointerPanelKey: string | null = null;
 let isPointerDown = false;
 let dragAnchorIndex: number | null = null;
@@ -495,8 +511,10 @@ function resolveIndexFromPointerEvent(event: PointerEvent): number | null {
         0,
         Math.min(1, (event.clientX - rect.left - leftPad) / usableWidth),
     );
+    const proj = axisProjection.value;
+    const targetX = proj.min + ratio * (proj.max - proj.min);
 
-    return Math.round(ratio * (props.series.length - 1));
+    return proj.resolveIndexForX(targetX, true);
 }
 
 function handleSelectionCardUpdate(payload: {
@@ -603,21 +621,53 @@ function setHoveredIndex(index: number | null): boolean {
     return true;
 }
 
+function setHoveredPause(pause: StreamPauseGap | null): void {
+    if (
+        hoveredPauseGap === pause ||
+        (hoveredPauseGap !== null &&
+            pause !== null &&
+            hoveredPauseGap.beforeIndex === pause.beforeIndex &&
+            hoveredPauseGap.afterIndex === pause.afterIndex)
+    ) {
+        return;
+    }
+
+    hoveredPauseGap = pause;
+    emit('hoverPause', pause);
+}
+
 /**
  * Connected charts all report the shared axis pointer, so only the chart under the pointer
  * drives hover and brushing, unchanged indices are skipped, and drag updates are batched per frame.
  */
-function handleChartHover(panelKey: string, index: number | null): void {
+function handleChartHoverAxis(
+    panelKey: string,
+    axisValue: number | null,
+): void {
     if (pointerPanelKey !== null && panelKey !== pointerPanelKey) {
         return;
     }
 
-    if (!setHoveredIndex(index)) {
+    if (axisValue === null) {
+        setHoveredPause(null);
+        setHoveredIndex(null);
+
         return;
     }
 
-    if (isPointerDown && inspectMode.value && index !== null) {
-        queueDragIndex(index);
+    const proj = axisProjection.value;
+    const pause = proj.findPauseAtX(axisValue);
+    setHoveredPause(pause);
+
+    const index = proj.resolveIndexForX(axisValue, false);
+    setHoveredIndex(index);
+
+    if (isPointerDown && inspectMode.value) {
+        const dragIdx = index ?? proj.resolveIndexForX(axisValue, true);
+
+        if (dragIdx !== null) {
+            queueDragIndex(dragIdx);
+        }
     }
 }
 
@@ -633,6 +683,7 @@ function handleChartPointerLeave(panelKey: string): void {
     pointerPanelKey = null;
 
     if (!isPointerDown) {
+        setHoveredPause(null);
         setHoveredIndex(null);
     }
 }
@@ -720,7 +771,14 @@ function handleChartPointClick(payload: ChartPointClickPayload): void {
     }
 
     lastPointClickAt = Date.now();
-    handleInspectClick(payload.dataIndex);
+    const resolved =
+        payload.xValue !== undefined
+            ? axisProjection.value.resolveIndexForX(payload.xValue, true)
+            : payload.dataIndex;
+
+    if (resolved !== null) {
+        handleInspectClick(resolved);
+    }
 }
 
 function handleChartContainerClick(): void {
@@ -749,6 +807,8 @@ watch(
     () => props.activity.id,
     () => {
         inspectMode.value = false;
+        setHoveredPause(null);
+        setHoveredIndex(null);
         cancelPendingDrag();
         clearSelection();
     },
@@ -786,15 +846,96 @@ const streamHasDistance = computed<boolean>(() =>
     props.series.some((p) => p.distance !== null && p.distance > 0),
 );
 
-const streamXAxisLabels = computed<string[]>(() =>
-    props.series.map((p) => {
-        if (streamHasDistance.value && p.distance !== null) {
-            return `${distanceFromMeters(p.distance).toFixed(2)} ${distanceUnit.value}`;
-        }
+const pauseAnalysis = computed<StreamPauseAnalysis>(
+    () =>
+        props.pauseAnalysis ?? analyzeStreamPauses(props.series, props.events),
+);
 
-        return formatDurationClock(p.time);
+const axisProjection = computed<StreamAxisProjection>(() =>
+    buildStreamAxisProjection({
+        series: props.series,
+        events: props.events,
+        pauseAnalysis: pauseAnalysis.value,
+        mode: xAxisMode.value,
+        distanceUnit: distanceUnit.value,
+        distanceFromMeters,
     }),
 );
+
+const effectiveXAxisMode = computed<StreamXAxisMode>(
+    () => axisProjection.value.mode,
+);
+
+const xAxisOptions = computed<Array<{ value: StreamXAxisMode; label: string }>>(
+    () => {
+        const opts: Array<{ value: StreamXAxisMode; label: string }> = [];
+
+        if (streamHasDistance.value) {
+            opts.push({ value: 'distance', label: 'Distance' });
+        }
+
+        opts.push(
+            { value: 'recorded', label: 'Recorded' },
+            { value: 'elapsed', label: 'Elapsed' },
+        );
+
+        return opts;
+    },
+);
+
+const pauseSummaryLabel = computed<string | null>(() => {
+    const pauses = pauseAnalysis.value.pauses;
+
+    if (pauses.length === 0) {
+        return null;
+    }
+
+    const totalSec = pauses.reduce((sum, p) => sum + p.durationSeconds, 0);
+    const allInferredGaps = pauses.every((p) => p.source === 'gap');
+    const noun = allInferredGaps
+        ? pauses.length === 1
+            ? 'gap'
+            : 'gaps'
+        : pauses.length === 1
+          ? 'pause'
+          : 'pauses';
+
+    return `${pauses.length} ${noun} (${formatDurationClock(totalSec)})`;
+});
+
+function buildSharedXAxisOption(showXAxisLabels: boolean) {
+    const proj = axisProjection.value;
+    const axisLabelStyle = {
+        color: theme.mutedColor.value,
+        fontFamily: theme.fontFamilyMono,
+        fontSize: 10,
+    };
+
+    return {
+        type: 'value' as const,
+        min: proj.min,
+        max: proj.max,
+        ...(proj.tickInterval !== undefined
+            ? { interval: proj.tickInterval }
+            : {}),
+        axisLine: { lineStyle: { color: theme.gridLineColor.value } },
+        axisTick: { show: false },
+        splitLine: { show: false },
+        axisLabel: showXAxisLabels
+            ? {
+                  ...axisLabelStyle,
+                  hideOverlap: true,
+                  formatter: (val: number) => proj.formatAxisTick(val),
+              }
+            : { show: false },
+    };
+}
+
+function formatPauseTooltipHtml(pause: StreamPauseGap): string {
+    const label = pause.source === 'gap' ? 'Gap' : 'Paused';
+
+    return `<div><div style="opacity:0.65;margin-bottom:2px">${label} · ${formatDurationClock(pause.durationSeconds)}</div><span>${formatDurationClock(pause.startElapsed)} – ${formatDurationClock(pause.endElapsed)} elapsed</span></div>`;
+}
 
 function averageOf(values: Array<number | null | undefined>): number | null {
     let sum = 0;
@@ -811,8 +952,8 @@ function averageOf(values: Array<number | null | undefined>): number | null {
 }
 
 interface TargetZoneBand {
-    startIdx: number;
-    endIdx: number;
+    startTime: number;
+    endTime: number;
     minY: number;
     maxY: number;
 }
@@ -820,6 +961,115 @@ interface TargetZoneBand {
 type LineMarkAreaItem = NonNullable<
     NonNullable<Extract<SeriesOption, { type?: 'line' }>['markArea']>['data']
 >[number];
+
+type LineMarkLineItem = NonNullable<
+    NonNullable<Extract<SeriesOption, { type?: 'line' }>['markLine']>['data']
+>[number];
+
+function buildPauseMarkAreas(showLabels: boolean): LineMarkAreaItem[] {
+    const proj = axisProjection.value;
+
+    if (proj.mode !== 'elapsed' || proj.pauses.length === 0) {
+        return [];
+    }
+
+    const span = Math.max(1, proj.max - proj.min);
+    const minLabelGap = span * 0.07;
+    let lastLabelX = Number.NEGATIVE_INFINITY;
+
+    return proj.pauses.map((pause) => {
+        const pos = proj.pausePosition(pause);
+        const canLabel = showLabels && pos.x - lastLabelX >= minLabelGap;
+
+        if (canLabel) {
+            lastLabelX = pos.x;
+        }
+
+        return [
+            {
+                xAxis: pos.startX,
+                itemStyle: {
+                    color: theme.isDark.value
+                        ? 'rgba(161, 161, 170, 0.13)'
+                        : 'rgba(113, 113, 122, 0.11)',
+                    borderColor: theme.isDark.value
+                        ? 'rgba(161, 161, 170, 0.32)'
+                        : 'rgba(113, 113, 122, 0.28)',
+                    borderWidth: 1,
+                    borderType: 'dashed',
+                },
+                label: canLabel
+                    ? {
+                          show: true,
+                          position: 'insideTop' as const,
+                          distance: 4,
+                          formatter: `⏸ ${formatDurationClock(pause.durationSeconds)}`,
+                          color: theme.mutedColor.value,
+                          backgroundColor: theme.isDark.value
+                              ? 'rgba(20, 20, 23, 0.88)'
+                              : 'rgba(255, 255, 255, 0.9)',
+                          padding: [1, 4],
+                          borderRadius: 3,
+                          fontFamily: theme.fontFamilyMono,
+                          fontSize: 9,
+                      }
+                    : { show: false },
+            },
+            {
+                xAxis: pos.endX,
+            },
+        ];
+    });
+}
+
+function buildPauseMarkLines(showLabels: boolean): LineMarkLineItem[] {
+    const proj = axisProjection.value;
+
+    if (proj.mode === 'elapsed' || proj.pauses.length === 0) {
+        return [];
+    }
+
+    const span = Math.max(1, proj.max - proj.min);
+    const minLabelGap = span * 0.07;
+    let lastLabelX = Number.NEGATIVE_INFINITY;
+
+    return proj.pauses.map((pause) => {
+        const pos = proj.pausePosition(pause);
+        const canLabel = showLabels && pos.x - lastLabelX >= minLabelGap;
+
+        if (canLabel) {
+            lastLabelX = pos.x;
+        }
+
+        return {
+            xAxis: pos.x,
+            lineStyle: {
+                color: theme.isDark.value
+                    ? 'rgba(161, 161, 170, 0.45)'
+                    : 'rgba(113, 113, 122, 0.42)',
+                type: 'dashed' as const,
+                width: 1,
+            },
+            label: canLabel
+                ? {
+                      show: true,
+                      position: 'insideEndTop' as const,
+                      rotate: 0,
+                      distance: 4,
+                      formatter: `⏸ ${formatDurationClock(pause.durationSeconds)}`,
+                      color: theme.mutedColor.value,
+                      backgroundColor: theme.isDark.value
+                          ? 'rgba(20, 20, 23, 0.88)'
+                          : 'rgba(255, 255, 255, 0.9)',
+                      padding: [1, 4],
+                      borderRadius: 3,
+                      fontFamily: theme.fontFamilyMono,
+                      fontSize: 9,
+                  }
+                : { show: false },
+        };
+    });
+}
 
 function buildTargetZoneBands(
     targetType: 'speed' | 'heart_rate' | 'power',
@@ -831,6 +1081,8 @@ function buildTargetZoneBands(
         return [];
     }
 
+    const firstTime = props.series[0].time;
+    const lastTime = props.series[props.series.length - 1].time;
     const bands: TargetZoneBand[] = [];
 
     for (const step of steps) {
@@ -839,18 +1091,18 @@ function buildTargetZoneBands(
             step.target_low === null ||
             step.target_high === null ||
             !Number.isFinite(step.target_low) ||
-            !Number.isFinite(step.target_high)
+            !Number.isFinite(step.target_high) ||
+            !Number.isFinite(step.start_time) ||
+            !Number.isFinite(step.end_time)
         ) {
             continue;
         }
 
-        const bounds = findSeriesIndexBoundsByTime(
-            props.series,
-            step.start_time,
-            step.end_time,
-        );
-
-        if (!bounds) {
+        if (
+            step.end_time < firstTime - 180 ||
+            step.start_time > lastTime + 180 ||
+            step.end_time <= step.start_time
+        ) {
             continue;
         }
 
@@ -867,8 +1119,8 @@ function buildTargetZoneBands(
         }
 
         bands.push({
-            startIdx: bounds.startIndex,
-            endIdx: bounds.endIndex,
+            startTime: step.start_time,
+            endTime: step.end_time,
             minY: Math.min(v1, v2),
             maxY: Math.max(v1, v2),
         });
@@ -880,26 +1132,40 @@ function buildTargetZoneBands(
 function buildTargetZoneMarkAreaItems(
     bands: TargetZoneBand[],
 ): LineMarkAreaItem[] {
-    return bands.map((band) => [
-        {
-            xAxis: band.startIdx,
-            yAxis: band.minY,
-            itemStyle: {
-                color: theme.isDark.value
-                    ? 'rgba(16, 185, 129, 0.16)'
-                    : 'rgba(16, 185, 129, 0.14)',
-                borderColor: theme.isDark.value
-                    ? 'rgba(52, 211, 153, 0.55)'
-                    : 'rgba(16, 185, 129, 0.55)',
-                borderWidth: 1,
-                borderType: 'dashed',
+    const proj = axisProjection.value;
+    const items: LineMarkAreaItem[] = [];
+
+    for (const band of bands) {
+        const startX = proj.xForElapsedTime(band.startTime, 180);
+        const endX = proj.xForElapsedTime(band.endTime, 180);
+
+        if (startX === null || endX === null || endX <= startX) {
+            continue;
+        }
+
+        items.push([
+            {
+                xAxis: startX,
+                yAxis: band.minY,
+                itemStyle: {
+                    color: theme.isDark.value
+                        ? 'rgba(16, 185, 129, 0.16)'
+                        : 'rgba(16, 185, 129, 0.14)',
+                    borderColor: theme.isDark.value
+                        ? 'rgba(52, 211, 153, 0.55)'
+                        : 'rgba(16, 185, 129, 0.55)',
+                    borderWidth: 1,
+                    borderType: 'dashed',
+                },
             },
-        },
-        {
-            xAxis: band.endIdx,
-            yAxis: band.maxY,
-        },
-    ]);
+            {
+                xAxis: endX,
+                yAxis: band.maxY,
+            },
+        ]);
+    }
+
+    return items;
 }
 
 function findSeriesIndexRangeForDistance(
@@ -936,7 +1202,10 @@ function findSeriesIndexRangeForDistance(
     return { start: startIdx, end: endIdx };
 }
 
-function buildRunWalkOption(showXAxisLabels: boolean): EChartsOption {
+function buildRunWalkOption(
+    showPauseLabels: boolean,
+    showXAxisLabels: boolean,
+): EChartsOption {
     const monoFont = theme.fontFamilyMono;
     const axisLabelStyle = {
         color: theme.mutedColor.value,
@@ -944,51 +1213,62 @@ function buildRunWalkOption(showXAxisLabels: boolean): EChartsOption {
         fontSize: 10,
     };
 
+    const proj = axisProjection.value;
     const segs = props.runWalkSegments;
-    const pointMeta: Array<{
-        type: string;
-        value: number;
-        seg: RunWalkSegment | null;
+
+    function matchSegmentAtTime(t: number): RunWalkSegment | null {
+        for (const seg of segs) {
+            if (t >= seg.start_time && t <= seg.end_time) {
+                return seg;
+            }
+        }
+
+        return null;
+    }
+
+    const segmentBlocks: Array<{
+        startX: number;
+        endX: number;
+        level: number;
+        color: string;
     }> = [];
 
-    for (const pt of props.series) {
-        let matched: RunWalkSegment | null = null;
+    for (const seg of segs) {
+        const startX = proj.xForElapsedTime(seg.start_time, 60);
+        const endX = proj.xForElapsedTime(seg.end_time, 60);
 
-        for (const seg of segs) {
-            if (pt.time >= seg.start_time && pt.time <= seg.end_time) {
-                matched = seg;
-                break;
-            }
+        if (startX === null || endX === null) {
+            continue;
         }
 
-        if (!matched && segs.length > 0) {
-            // Match nearest segment if timestamp sits on a boundary gap
-            let bestDist = Number.POSITIVE_INFINITY;
+        const level = seg.type === 'run' ? 3 : seg.type === 'walk' ? 2 : 1;
+        const color =
+            seg.type === 'walk'
+                ? '#10b981'
+                : seg.type === 'idle'
+                  ? '#a1a1aa'
+                  : '#0ea5e9';
 
-            for (const seg of segs) {
-                const dist =
-                    pt.time < seg.start_time
-                        ? seg.start_time - pt.time
-                        : pt.time > seg.end_time
-                          ? pt.time - seg.end_time
-                          : 0;
-
-                if (dist < bestDist) {
-                    bestDist = dist;
-                    matched = seg;
-                }
-            }
-        }
-
-        const type = matched?.type ?? 'run';
-        const level = type === 'run' ? 3 : type === 'walk' ? 2 : 1;
-
-        pointMeta.push({
-            type,
-            value: level,
-            seg: matched,
+        segmentBlocks.push({
+            startX: Math.min(startX, endX),
+            endX: Math.max(startX, endX),
+            level,
+            color,
         });
     }
+
+    const sampleLevels: Array<number | null> = props.series.map((pt) => {
+        const seg = matchSegmentAtTime(pt.time);
+
+        if (!seg) {
+            return null;
+        }
+
+        return seg.type === 'run' ? 3 : seg.type === 'walk' ? 2 : 1;
+    });
+
+    const pauseAreas = buildPauseMarkAreas(showPauseLabels);
+    const pauseLines = buildPauseMarkLines(showPauseLabels);
 
     return {
         animation: false,
@@ -1010,51 +1290,49 @@ function buildRunWalkOption(showXAxisLabels: boolean): EChartsOption {
                 },
             },
             formatter: (params: unknown) => {
-                const list = Array.isArray(params) ? params : [params];
-                const first = list[0] as
-                    | { axisValueLabel?: string; dataIndex?: number }
-                    | undefined;
+                const list = (
+                    Array.isArray(params) ? params : [params]
+                ) as Array<{ axisValue?: unknown; value?: unknown }>;
+                const first = list[0];
 
-                if (!first || first.dataIndex === undefined) {
+                if (!first) {
                     return '';
                 }
 
-                const meta = pointMeta[first.dataIndex];
+                const xVal = extractEChartsXValue(first);
 
-                if (!meta) {
+                if (xVal === null) {
                     return '';
+                }
+
+                const activePause = proj.findPauseAtX(xVal);
+
+                if (activePause) {
+                    return formatPauseTooltipHtml(activePause);
+                }
+
+                const sampleIdx = proj.resolveIndexForX(xVal);
+                const pt =
+                    sampleIdx !== null ? props.series[sampleIdx] : undefined;
+                const matched = pt ? matchSegmentAtTime(pt.time) : null;
+                const header = proj.formatTooltipHeader(xVal, sampleIdx);
+
+                if (!matched) {
+                    return `<div><div style="opacity:0.65;margin-bottom:2px">${header}</div><strong>—</strong></div>`;
                 }
 
                 const label =
-                    meta.type === 'walk'
+                    matched.type === 'walk'
                         ? 'Walk'
-                        : meta.type === 'idle'
+                        : matched.type === 'idle'
                           ? 'Idle'
                           : 'Run';
-                const detail = meta.seg
-                    ? `${formatDurationClock(meta.seg.duration_seconds)} · ${formatDistance(meta.seg.distance_meters, 2)}`
-                    : '';
+                const detail = `${formatDurationClock(matched.duration_seconds)} · ${formatDistance(matched.distance_meters, 2)}`;
 
-                return `<div><div style="opacity:0.65;margin-bottom:2px">${first.axisValueLabel ?? ''}</div><strong>${label}</strong>${detail ? ` (${detail})` : ''}</div>`;
+                return `<div><div style="opacity:0.65;margin-bottom:2px">${header}</div><strong>${label}</strong> (${detail})</div>`;
             },
         },
-        xAxis: {
-            type: 'category',
-            data: streamXAxisLabels.value,
-            boundaryGap: false,
-            axisLine: { lineStyle: { color: theme.gridLineColor.value } },
-            axisTick: { show: false },
-            axisLabel: showXAxisLabels
-                ? {
-                      ...axisLabelStyle,
-                      hideOverlap: true,
-                      interval: Math.max(
-                          0,
-                          Math.floor(streamXAxisLabels.value.length / 6) - 1,
-                      ),
-                  }
-                : { show: false },
-        },
+        xAxis: buildSharedXAxisOption(showXAxisLabels),
         yAxis: {
             type: 'value',
             min: 0,
@@ -1083,20 +1361,65 @@ function buildRunWalkOption(showXAxisLabels: boolean): EChartsOption {
         series: [
             {
                 name: 'Run / Walk',
-                type: 'bar',
-                barWidth: '100%',
-                barCategoryGap: '0%',
-                data: pointMeta.map((m) => ({
-                    value: m.value,
-                    itemStyle: {
-                        color:
-                            m.type === 'walk'
-                                ? '#10b981'
-                                : m.type === 'idle'
-                                  ? '#a1a1aa'
-                                  : '#0ea5e9',
-                    },
-                })),
+                type: 'line',
+                data: proj.toLineData(sampleLevels),
+                showSymbol: false,
+                connectNulls: false,
+                lineStyle: { opacity: 0, width: 0 },
+                itemStyle: { opacity: 0 },
+                ...(pauseLines.length > 0
+                    ? {
+                          markLine: {
+                              silent: true,
+                              symbol: ['none', 'none'],
+                              data: pauseLines,
+                          },
+                      }
+                    : {}),
+                ...(pauseAreas.length > 0
+                    ? {
+                          markArea: {
+                              silent: true,
+                              data: pauseAreas,
+                          },
+                      }
+                    : {}),
+            },
+            {
+                name: 'Run / Walk Segments',
+                type: 'custom',
+                silent: true,
+                tooltip: { show: false },
+                z: 2,
+                renderItem: (_params, api) => {
+                    const startX = Number(api.value(0));
+                    const endX = Number(api.value(1));
+                    const level = Number(api.value(2));
+                    const color = String(api.value(3));
+                    const topLeft = api.coord([startX, level]);
+                    const bottomRight = api.coord([endX, 0]);
+                    const width = Math.max(1.5, bottomRight[0] - topLeft[0]);
+                    const height = Math.max(0, bottomRight[1] - topLeft[1]);
+
+                    return {
+                        type: 'rect',
+                        shape: {
+                            x: topLeft[0],
+                            y: topLeft[1],
+                            width,
+                            height,
+                        },
+                        style: {
+                            fill: color,
+                        },
+                    };
+                },
+                data: segmentBlocks.map((b) => [
+                    b.startX,
+                    b.endX,
+                    b.level,
+                    b.color,
+                ]),
             },
         ],
     };
@@ -1112,7 +1435,7 @@ function buildTelemetryChartOption(config: {
         color: string;
     } | null;
     tooltipValues?: Array<number | null>;
-    tooltipExtra?: (dataIndex: number) => string | null;
+    tooltipExtra?: (sampleIndex: number) => string | null;
     color: string;
     areaColor?: string;
     areaOrigin?: 'auto' | 'start' | 'end';
@@ -1121,11 +1444,7 @@ function buildTelemetryChartOption(config: {
     min?: number | 'dataMin' | ((value: { min: number }) => number);
     max?: number | 'dataMax' | ((value: { max: number }) => number);
     avgLine?: { value: number; label: string } | null;
-    extraMarkLines?: NonNullable<
-        NonNullable<
-            Extract<SeriesOption, { type?: 'line' }>['markLine']
-        >['data']
-    >;
+    extraMarkLines?: LineMarkLineItem[];
     markPoints?: NonNullable<
         NonNullable<
             Extract<SeriesOption, { type?: 'line' }>['markPoint']
@@ -1143,6 +1462,7 @@ function buildTelemetryChartOption(config: {
     }>;
     valueFormatter: (value: number) => string;
     axisValueFormatter?: (value: number) => string;
+    showPauseLabels?: boolean;
     showXAxisLabels?: boolean;
 }): EChartsOption {
     const monoFont = theme.fontFamilyMono;
@@ -1151,12 +1471,7 @@ function buildTelemetryChartOption(config: {
         fontFamily: monoFont,
         fontSize: 10,
     };
-
-    type LineMarkLineItem = NonNullable<
-        NonNullable<
-            Extract<SeriesOption, { type?: 'line' }>['markLine']
-        >['data']
-    >[number];
+    const proj = axisProjection.value;
 
     const markLineItems: LineMarkLineItem[] = [];
 
@@ -1184,6 +1499,12 @@ function buildTelemetryChartOption(config: {
                 fontSize: 10,
             },
         });
+    }
+
+    const pauseLines = buildPauseMarkLines(Boolean(config.showPauseLabels));
+
+    if (pauseLines.length > 0) {
+        markLineItems.push(...pauseLines);
     }
 
     if (config.extraMarkLines && config.extraMarkLines.length > 0) {
@@ -1225,6 +1546,12 @@ function buildTelemetryChartOption(config: {
         markAreaData.push(...buildTargetZoneMarkAreaItems(config.targetBands));
     }
 
+    const pauseAreas = buildPauseMarkAreas(Boolean(config.showPauseLabels));
+
+    if (pauseAreas.length > 0) {
+        markAreaData.push(...pauseAreas);
+    }
+
     const markArea: Extract<SeriesOption, { type?: 'line' }>['markArea'] =
         markAreaData.length > 0
             ? {
@@ -1237,11 +1564,11 @@ function buildTelemetryChartOption(config: {
         {
             name: config.seriesName,
             type: 'line',
-            data: config.data,
+            data: proj.toLineData(config.data),
             showSymbol: false,
             smooth: config.step ? false : 0.2,
             step: config.step ?? false,
-            connectNulls: true,
+            connectNulls: false,
             lineStyle: {
                 color: config.visualMapPieces ? undefined : config.color,
                 width: 1.8,
@@ -1269,7 +1596,7 @@ function buildTelemetryChartOption(config: {
         seriesList.push({
             name: `${config.seriesName} (start)`,
             type: 'line',
-            data: config.dottedData,
+            data: proj.toLineData(config.dottedData, { breakAtPauses: false }),
             showSymbol: false,
             smooth: false,
             step: config.step ?? false,
@@ -1293,10 +1620,10 @@ function buildTelemetryChartOption(config: {
         seriesList.push({
             name: config.secondarySeries.name,
             type: 'line',
-            data: config.secondarySeries.data,
+            data: proj.toLineData(config.secondarySeries.data),
             showSymbol: false,
             smooth: 0.2,
-            connectNulls: true,
+            connectNulls: false,
             lineStyle: {
                 color: config.secondarySeries.color,
                 width: 1.4,
@@ -1356,9 +1683,8 @@ function buildTelemetryChartOption(config: {
                 const list = (
                     Array.isArray(params) ? params : [params]
                 ) as Array<{
-                    axisValueLabel?: string;
-                    dataIndex?: number;
-                    value?: number | null;
+                    axisValue?: unknown;
+                    value?: unknown;
                     seriesName?: string;
                 }>;
                 const first = list[0];
@@ -1367,26 +1693,38 @@ function buildTelemetryChartOption(config: {
                     return '';
                 }
 
+                const xVal = extractEChartsXValue(first);
+
+                if (xVal !== null) {
+                    const activePause = proj.findPauseAtX(xVal);
+
+                    if (activePause) {
+                        return formatPauseTooltipHtml(activePause);
+                    }
+                }
+
+                const sampleIndex =
+                    xVal !== null ? proj.resolveIndexForX(xVal) : null;
+
                 let resolvedValue: number | null = null;
 
                 if (
                     config.tooltipValues &&
-                    first.dataIndex !== undefined &&
-                    first.dataIndex >= 0 &&
-                    first.dataIndex < config.tooltipValues.length
+                    sampleIndex !== null &&
+                    sampleIndex >= 0 &&
+                    sampleIndex < config.tooltipValues.length
                 ) {
-                    const rawVal = config.tooltipValues[first.dataIndex];
+                    const rawVal = config.tooltipValues[sampleIndex];
 
                     if (typeof rawVal === 'number' && Number.isFinite(rawVal)) {
                         resolvedValue = rawVal;
                     }
                 } else {
                     for (const item of list) {
-                        if (
-                            typeof item?.value === 'number' &&
-                            Number.isFinite(item.value)
-                        ) {
-                            resolvedValue = item.value;
+                        const yVal = extractEChartsYValue(item?.value);
+
+                        if (yVal !== null) {
+                            resolvedValue = yVal;
                             break;
                         }
                     }
@@ -1397,30 +1735,18 @@ function buildTelemetryChartOption(config: {
                         ? config.valueFormatter(resolvedValue)
                         : '—';
                 const extraLine =
-                    config.tooltipExtra && first.dataIndex !== undefined
-                        ? config.tooltipExtra(first.dataIndex)
+                    config.tooltipExtra && sampleIndex !== null
+                        ? config.tooltipExtra(sampleIndex)
                         : null;
+                const header =
+                    xVal !== null
+                        ? proj.formatTooltipHeader(xVal, sampleIndex)
+                        : '';
 
-                return `<div><div style="opacity:0.65;margin-bottom:2px">${first.axisValueLabel ?? ''}</div><strong>${config.seriesName}:</strong> ${val}${extraLine ? `<br/>${extraLine}` : ''}</div>`;
+                return `<div><div style="opacity:0.65;margin-bottom:2px">${header}</div><strong>${config.seriesName}:</strong> ${val}${extraLine ? `<br/>${extraLine}` : ''}</div>`;
             },
         },
-        xAxis: {
-            type: 'category',
-            data: streamXAxisLabels.value,
-            boundaryGap: false,
-            axisLine: { lineStyle: { color: theme.gridLineColor.value } },
-            axisTick: { show: false },
-            axisLabel: config.showXAxisLabels
-                ? {
-                      ...axisLabelStyle,
-                      hideOverlap: true,
-                      interval: Math.max(
-                          0,
-                          Math.floor(streamXAxisLabels.value.length / 6) - 1,
-                      ),
-                  }
-                : { show: false },
-        },
+        xAxis: buildSharedXAxisOption(Boolean(config.showXAxisLabels)),
         yAxis: {
             type: 'value',
             scale: true,
@@ -1441,13 +1767,19 @@ function buildTelemetryChartOption(config: {
     };
 }
 
-function buildStaminaOption(showXAxisLabels: boolean): EChartsOption {
+function buildStaminaOption(
+    showPauseLabels: boolean,
+    showXAxisLabels: boolean,
+): EChartsOption {
     const monoFont = theme.fontFamilyMono;
     const axisLabelStyle = {
         color: theme.mutedColor.value,
         fontFamily: monoFont,
         fontSize: 10,
     };
+    const proj = axisProjection.value;
+    const pauseAreas = buildPauseMarkAreas(showPauseLabels);
+    const pauseLines = buildPauseMarkLines(showPauseLabels);
 
     return {
         animation: false,
@@ -1480,45 +1812,49 @@ function buildStaminaOption(showXAxisLabels: boolean): EChartsOption {
                 },
             },
             formatter: (params: unknown) => {
-                const list = Array.isArray(params) ? params : [params];
+                const list = (
+                    Array.isArray(params) ? params : [params]
+                ) as Array<{
+                    axisValue?: unknown;
+                    seriesName?: string;
+                    value?: unknown;
+                }>;
+                const first = list[0];
+
+                if (!first) {
+                    return '';
+                }
+
+                const xVal = extractEChartsXValue(first);
+
+                if (xVal !== null) {
+                    const activePause = proj.findPauseAtX(xVal);
+
+                    if (activePause) {
+                        return formatPauseTooltipHtml(activePause);
+                    }
+                }
+
+                const sampleIdx =
+                    xVal !== null ? proj.resolveIndexForX(xVal) : null;
                 const header =
-                    (list[0] as { axisValueLabel?: string } | undefined)
-                        ?.axisValueLabel ?? '';
+                    xVal !== null
+                        ? proj.formatTooltipHeader(xVal, sampleIdx)
+                        : '';
                 const lines = list
                     .map((item) => {
-                        const p = item as {
-                            seriesName?: string;
-                            value?: number | null;
-                        };
+                        const yVal = extractEChartsYValue(item.value);
                         const val =
-                            typeof p.value === 'number'
-                                ? `${Math.round(p.value)}%`
-                                : '—';
+                            yVal !== null ? `${Math.round(yVal)}%` : '—';
 
-                        return `<strong>${p.seriesName}:</strong> ${val}`;
+                        return `<strong>${item.seriesName}:</strong> ${val}`;
                     })
                     .join('<br/>');
 
                 return `<div><div style="opacity:0.65;margin-bottom:2px">${header}</div>${lines}</div>`;
             },
         },
-        xAxis: {
-            type: 'category',
-            data: streamXAxisLabels.value,
-            boundaryGap: false,
-            axisLine: { lineStyle: { color: theme.gridLineColor.value } },
-            axisTick: { show: false },
-            axisLabel: showXAxisLabels
-                ? {
-                      ...axisLabelStyle,
-                      hideOverlap: true,
-                      interval: Math.max(
-                          0,
-                          Math.floor(streamXAxisLabels.value.length / 6) - 1,
-                      ),
-                  }
-                : { show: false },
-        },
+        xAxis: buildSharedXAxisOption(showXAxisLabels),
         yAxis: {
             type: 'value',
             min: 0,
@@ -1534,10 +1870,12 @@ function buildStaminaOption(showXAxisLabels: boolean): EChartsOption {
             {
                 name: 'Stamina',
                 type: 'line',
-                data: props.series.map((p) => p.stamina ?? null),
+                data: proj.toLineData(
+                    props.series.map((p) => p.stamina ?? null),
+                ),
                 showSymbol: false,
                 smooth: 0.15,
-                connectNulls: true,
+                connectNulls: false,
                 lineStyle: { color: '#f97316', width: 2 },
                 itemStyle: { color: '#f97316' },
                 areaStyle: {
@@ -1545,14 +1883,33 @@ function buildStaminaOption(showXAxisLabels: boolean): EChartsOption {
                         ? 'rgba(249, 115, 22, 0.28)'
                         : 'rgba(249, 115, 22, 0.35)',
                 },
+                ...(pauseLines.length > 0
+                    ? {
+                          markLine: {
+                              silent: true,
+                              symbol: ['none', 'none'],
+                              data: pauseLines,
+                          },
+                      }
+                    : {}),
+                ...(pauseAreas.length > 0
+                    ? {
+                          markArea: {
+                              silent: true,
+                              data: pauseAreas,
+                          },
+                      }
+                    : {}),
             },
             {
                 name: 'Stamina Potential',
                 type: 'line',
-                data: props.series.map((p) => p.stamina_potential ?? null),
+                data: proj.toLineData(
+                    props.series.map((p) => p.stamina_potential ?? null),
+                ),
                 showSymbol: false,
                 smooth: 0.15,
-                connectNulls: true,
+                connectNulls: false,
                 lineStyle: {
                     color: theme.isDark.value ? '#a1a1aa' : '#71717a',
                     width: 1.5,
@@ -1567,17 +1924,14 @@ function buildStaminaOption(showXAxisLabels: boolean): EChartsOption {
 }
 
 function buildHeartRateOption(
+    showPauseLabels: boolean,
     showXAxisLabels: boolean,
     hasWristHr: boolean,
     targetBands: TargetZoneBand[] = [],
 ): EChartsOption {
     const monoFont = theme.fontFamilyMono;
+    const proj = axisProjection.value;
 
-    type LineMarkLineItem = NonNullable<
-        NonNullable<
-            Extract<SeriesOption, { type?: 'line' }>['markLine']
-        >['data']
-    >[number];
     type LineMarkPointItem = NonNullable<
         NonNullable<
             Extract<SeriesOption, { type?: 'line' }>['markPoint']
@@ -1595,9 +1949,9 @@ function buildHeartRateOption(
     );
 
     for (const ev of recoveryEvents) {
-        const idx = findNearestSeriesIndexByTime(props.series, ev.time, 240);
+        const xCoord = proj.xForElapsedTime(ev.time, 240);
 
-        if (idx === null) {
+        if (xCoord === null) {
             continue;
         }
 
@@ -1607,7 +1961,7 @@ function buildHeartRateOption(
                 : null;
 
         extraMarkLines.push({
-            xAxis: idx,
+            xAxis: xCoord,
             lineStyle: {
                 color: theme.isDark.value
                     ? 'rgba(52, 211, 153, 0.55)'
@@ -1618,6 +1972,8 @@ function buildHeartRateOption(
             label: {
                 show: true,
                 position: 'insideEndTop' as const,
+                rotate: 0,
+                distance: 4,
                 formatter: recHr !== null ? `Rec HR ${recHr}` : 'Rec HR',
                 color: theme.isDark.value ? '#6ee7b7' : '#047857',
                 backgroundColor: theme.isDark.value
@@ -1633,7 +1989,7 @@ function buildHeartRateOption(
         if (recHr !== null) {
             markPoints.push({
                 name: 'Recovery HR',
-                coord: [idx, recHr],
+                coord: [xCoord, recHr],
                 symbol: 'circle',
                 symbolSize: 6,
                 itemStyle: {
@@ -1720,11 +2076,13 @@ function buildHeartRateOption(
         targetBands,
         valueFormatter: (v) => `${Math.round(v)} bpm`,
         axisValueFormatter: (v) => `${Math.round(v)}`,
+        showPauseLabels,
         showXAxisLabels,
     });
 }
 
 function buildPerformanceConditionOption(
+    showPauseLabels: boolean,
     showXAxisLabels: boolean,
 ): EChartsOption {
     const monoFont = theme.fontFamilyMono;
@@ -1733,20 +2091,22 @@ function buildPerformanceConditionOption(
         fontFamily: monoFont,
         fontSize: 10,
     };
+    const proj = axisProjection.value;
+    const pauseAreas = buildPauseMarkAreas(showPauseLabels);
+    const pauseLines = buildPauseMarkLines(showPauseLabels);
 
-    const vals = props.series
-        .map((p) => p.performance_condition)
-        .filter(
-            (v): v is number => typeof v === 'number' && Number.isFinite(v),
-        );
+    const rawValues = props.series.map((p) => p.performance_condition ?? null);
+    const vals = rawValues.filter(
+        (v): v is number => typeof v === 'number' && Number.isFinite(v),
+    );
     const maxAbs = Math.max(2, ...vals.map((v) => Math.abs(v)));
 
-    type BarMarkPointItem = NonNullable<
+    type LineMarkPointItem = NonNullable<
         NonNullable<
-            Extract<SeriesOption, { type?: 'bar' }>['markPoint']
+            Extract<SeriesOption, { type?: 'line' }>['markPoint']
         >['data']
     >[number];
-    const pcEventMarks: BarMarkPointItem[] = [];
+    const pcEventMarks: LineMarkPointItem[] = [];
     const pcEvents = (props.events ?? []).filter(
         (e) =>
             e.type === 'performance_condition' &&
@@ -1755,16 +2115,23 @@ function buildPerformanceConditionOption(
     );
 
     for (const ev of pcEvents) {
-        const idx = findNearestSeriesIndexByTime(props.series, ev.time, 60);
+        const xCoord = proj.xForElapsedTime(ev.time, 60);
 
-        if (idx === null) {
+        if (xCoord === null) {
             continue;
         }
 
+        const nearestIdx = findNearestSeriesIndexByTime(
+            props.series,
+            ev.time,
+            60,
+        );
         const evVal =
             typeof ev.value === 'number' && Number.isFinite(ev.value)
                 ? ev.value
-                : (props.series[idx]?.performance_condition ?? null);
+                : nearestIdx !== null
+                  ? (props.series[nearestIdx]?.performance_condition ?? null)
+                  : null;
 
         if (evVal === null) {
             continue;
@@ -1772,7 +2139,7 @@ function buildPerformanceConditionOption(
 
         pcEventMarks.push({
             name: 'Performance Condition',
-            coord: [idx, evVal],
+            coord: [xCoord, evVal],
             symbol: 'diamond',
             symbolSize: 7,
             itemStyle: {
@@ -1790,6 +2157,70 @@ function buildPerformanceConditionOption(
             },
         });
     }
+
+    // Build contiguous constant-value blocks (breaking across pauses and nulls)
+    const pcBlocks: Array<{
+        startX: number;
+        endX: number;
+        value: number;
+        color: string;
+    }> = [];
+    const n = props.series.length;
+
+    let runStartIdx: number | null = null;
+    let runVal: number | null = null;
+
+    const flushPcRun = (endIdx: number): void => {
+        if (runStartIdx === null || runVal === null || runVal === 0) {
+            runStartIdx = null;
+            runVal = null;
+
+            return;
+        }
+
+        const startX = proj.xValues[runStartIdx];
+        const nextIdx = endIdx + 1;
+        const canExtendToNext =
+            nextIdx < n && !proj.pauseBreakAfterIndices.has(endIdx);
+        const endX = canExtendToNext
+            ? proj.xValues[nextIdx]
+            : proj.xValues[endIdx];
+
+        pcBlocks.push({
+            startX: Math.min(startX, endX),
+            endX: Math.max(startX, endX),
+            value: runVal,
+            color: runVal < 0 ? '#f43f5e' : '#10b981',
+        });
+
+        runStartIdx = null;
+        runVal = null;
+    };
+
+    for (let i = 0; i < n; i += 1) {
+        const v = rawValues[i];
+        const isValid = typeof v === 'number' && Number.isFinite(v);
+
+        if (!isValid) {
+            flushPcRun(i - 1);
+            continue;
+        }
+
+        if (runStartIdx === null) {
+            runStartIdx = i;
+            runVal = v;
+        } else if (v !== runVal) {
+            flushPcRun(i - 1);
+            runStartIdx = i;
+            runVal = v;
+        }
+
+        if (proj.pauseBreakAfterIndices.has(i)) {
+            flushPcRun(i);
+        }
+    }
+
+    flushPcRun(n - 1);
 
     return {
         animation: false,
@@ -1811,40 +2242,42 @@ function buildPerformanceConditionOption(
                 },
             },
             formatter: (params: unknown) => {
-                const list = Array.isArray(params) ? params : [params];
-                const first = list[0] as
-                    | { axisValueLabel?: string; value?: number | null }
-                    | undefined;
+                const list = (
+                    Array.isArray(params) ? params : [params]
+                ) as Array<{ axisValue?: unknown; value?: unknown }>;
+                const first = list[0];
 
                 if (!first) {
                     return '';
                 }
 
-                const val =
-                    typeof first.value === 'number'
-                        ? `${first.value > 0 ? '+' : ''}${first.value}`
-                        : '—';
+                const xVal = extractEChartsXValue(first);
 
-                return `<div><div style="opacity:0.65;margin-bottom:2px">${first.axisValueLabel ?? ''}</div><strong>Performance Condition:</strong> ${val}</div>`;
+                if (xVal !== null) {
+                    const activePause = proj.findPauseAtX(xVal);
+
+                    if (activePause) {
+                        return formatPauseTooltipHtml(activePause);
+                    }
+                }
+
+                const sampleIdx =
+                    xVal !== null ? proj.resolveIndexForX(xVal) : null;
+                const yVal =
+                    sampleIdx !== null
+                        ? (rawValues[sampleIdx] ?? null)
+                        : extractEChartsYValue(first.value);
+                const val =
+                    yVal !== null ? `${yVal > 0 ? '+' : ''}${yVal}` : '—';
+                const header =
+                    xVal !== null
+                        ? proj.formatTooltipHeader(xVal, sampleIdx)
+                        : '';
+
+                return `<div><div style="opacity:0.65;margin-bottom:2px">${header}</div><strong>Performance Condition:</strong> ${val}</div>`;
             },
         },
-        xAxis: {
-            type: 'category',
-            data: streamXAxisLabels.value,
-            boundaryGap: false,
-            axisLine: { lineStyle: { color: theme.gridLineColor.value } },
-            axisTick: { show: false },
-            axisLabel: showXAxisLabels
-                ? {
-                      ...axisLabelStyle,
-                      hideOverlap: true,
-                      interval: Math.max(
-                          0,
-                          Math.floor(streamXAxisLabels.value.length / 6) - 1,
-                      ),
-                  }
-                : { show: false },
-        },
+        xAxis: buildSharedXAxisOption(showXAxisLabels),
         yAxis: {
             type: 'value',
             min: -maxAbs,
@@ -1859,18 +2292,12 @@ function buildPerformanceConditionOption(
         series: [
             {
                 name: 'Performance Condition',
-                type: 'bar',
-                barWidth: '100%',
-                data: props.series.map((p) => {
-                    const v = p.performance_condition ?? null;
-
-                    return {
-                        value: v,
-                        itemStyle: {
-                            color: v !== null && v < 0 ? '#f43f5e' : '#10b981',
-                        },
-                    };
-                }),
+                type: 'line',
+                showSymbol: false,
+                connectNulls: false,
+                lineStyle: { opacity: 0, width: 0 },
+                itemStyle: { opacity: 0 },
+                data: proj.toLineData(rawValues, { keepInternalNulls: true }),
                 ...(pcEventMarks.length > 0
                     ? {
                           markPoint: {
@@ -1879,6 +2306,56 @@ function buildPerformanceConditionOption(
                           },
                       }
                     : {}),
+                ...(pauseLines.length > 0
+                    ? {
+                          markLine: {
+                              silent: true,
+                              symbol: ['none', 'none'],
+                              data: pauseLines,
+                          },
+                      }
+                    : {}),
+                ...(pauseAreas.length > 0
+                    ? {
+                          markArea: {
+                              silent: true,
+                              data: pauseAreas,
+                          },
+                      }
+                    : {}),
+            },
+            {
+                name: 'Performance Condition Blocks',
+                type: 'custom',
+                silent: true,
+                tooltip: { show: false },
+                z: 2,
+                renderItem: (_params, api) => {
+                    const startX = Number(api.value(0));
+                    const endX = Number(api.value(1));
+                    const val = Number(api.value(2));
+                    const color = String(api.value(3));
+                    const yTop = Math.max(0, val);
+                    const yBottom = Math.min(0, val);
+                    const topLeft = api.coord([startX, yTop]);
+                    const bottomRight = api.coord([endX, yBottom]);
+                    const width = Math.max(1.5, bottomRight[0] - topLeft[0]);
+                    const height = Math.max(1, bottomRight[1] - topLeft[1]);
+
+                    return {
+                        type: 'rect',
+                        shape: {
+                            x: topLeft[0],
+                            y: topLeft[1],
+                            width,
+                            height,
+                        },
+                        style: {
+                            fill: color,
+                        },
+                    };
+                },
+                data: pcBlocks.map((b) => [b.startX, b.endX, b.value, b.color]),
             },
         ],
     };
@@ -1889,6 +2366,7 @@ function buildDualPercentOption(config: {
     rightName: string;
     leftData: Array<number | null>;
     rightData: Array<number | null>;
+    showPauseLabels?: boolean;
     showXAxisLabels: boolean;
 }): EChartsOption {
     const monoFont = theme.fontFamilyMono;
@@ -1897,6 +2375,9 @@ function buildDualPercentOption(config: {
         fontFamily: monoFont,
         fontSize: 10,
     };
+    const proj = axisProjection.value;
+    const pauseAreas = buildPauseMarkAreas(Boolean(config.showPauseLabels));
+    const pauseLines = buildPauseMarkLines(Boolean(config.showPauseLabels));
 
     return {
         animation: false,
@@ -1929,46 +2410,48 @@ function buildDualPercentOption(config: {
                 },
             },
             formatter: (params: unknown) => {
-                const list = Array.isArray(params) ? params : [params];
+                const list = (
+                    Array.isArray(params) ? params : [params]
+                ) as Array<{
+                    axisValue?: unknown;
+                    seriesName?: string;
+                    value?: unknown;
+                }>;
+                const first = list[0];
+
+                if (!first) {
+                    return '';
+                }
+
+                const xVal = extractEChartsXValue(first);
+
+                if (xVal !== null) {
+                    const activePause = proj.findPauseAtX(xVal);
+
+                    if (activePause) {
+                        return formatPauseTooltipHtml(activePause);
+                    }
+                }
+
+                const sampleIdx =
+                    xVal !== null ? proj.resolveIndexForX(xVal) : null;
                 const header =
-                    (list[0] as { axisValueLabel?: string } | undefined)
-                        ?.axisValueLabel ?? '';
+                    xVal !== null
+                        ? proj.formatTooltipHeader(xVal, sampleIdx)
+                        : '';
                 const lines = list
                     .map((item) => {
-                        const p = item as {
-                            seriesName?: string;
-                            value?: number | null;
-                        };
-                        const val =
-                            typeof p.value === 'number' &&
-                            Number.isFinite(p.value)
-                                ? `${p.value.toFixed(1)}%`
-                                : '—';
+                        const yVal = extractEChartsYValue(item.value);
+                        const val = yVal !== null ? `${yVal.toFixed(1)}%` : '—';
 
-                        return `<strong>${p.seriesName}:</strong> ${val}`;
+                        return `<strong>${item.seriesName}:</strong> ${val}`;
                     })
                     .join('<br/>');
 
                 return `<div><div style="opacity:0.65;margin-bottom:2px">${header}</div>${lines}</div>`;
             },
         },
-        xAxis: {
-            type: 'category',
-            data: streamXAxisLabels.value,
-            boundaryGap: false,
-            axisLine: { lineStyle: { color: theme.gridLineColor.value } },
-            axisTick: { show: false },
-            axisLabel: config.showXAxisLabels
-                ? {
-                      ...axisLabelStyle,
-                      hideOverlap: true,
-                      interval: Math.max(
-                          0,
-                          Math.floor(streamXAxisLabels.value.length / 6) - 1,
-                      ),
-                  }
-                : { show: false },
-        },
+        xAxis: buildSharedXAxisOption(config.showXAxisLabels),
         yAxis: {
             type: 'value',
             scale: true,
@@ -1983,20 +2466,37 @@ function buildDualPercentOption(config: {
             {
                 name: config.leftName,
                 type: 'line',
-                data: config.leftData,
+                data: proj.toLineData(config.leftData),
                 showSymbol: false,
                 smooth: 0.2,
-                connectNulls: true,
+                connectNulls: false,
                 lineStyle: { color: '#0ea5e9', width: 1.75 },
                 itemStyle: { color: '#0ea5e9' },
+                ...(pauseLines.length > 0
+                    ? {
+                          markLine: {
+                              silent: true,
+                              symbol: ['none', 'none'],
+                              data: pauseLines,
+                          },
+                      }
+                    : {}),
+                ...(pauseAreas.length > 0
+                    ? {
+                          markArea: {
+                              silent: true,
+                              data: pauseAreas,
+                          },
+                      }
+                    : {}),
             },
             {
                 name: config.rightName,
                 type: 'line',
-                data: config.rightData,
+                data: proj.toLineData(config.rightData),
                 showSymbol: false,
                 smooth: 0.2,
-                connectNulls: true,
+                connectNulls: false,
                 lineStyle: { color: '#10b981', width: 1.75 },
                 itemStyle: { color: '#10b981' },
             },
@@ -2021,27 +2521,30 @@ const thresholdPowerRef = computed<number | null>(
     () => props.activity.ftp ?? props.activity.threshold_power ?? null,
 );
 
-const telemetryPanels = computed<TelemetryPanel[]>(() => {
+interface TelemetryPanelDef {
+    key: string;
+    title: string;
+    unit: string;
+    dotClass: string;
+    height: number;
+    hasVerticalToggle?: boolean;
+    hasPowerToggle?: boolean;
+    hasTargetZones?: boolean;
+    infoTopic?: MetricGlossaryTopic;
+    build: (isFirst: boolean, isLast: boolean) => EChartsOption;
+}
+
+const telemetryPanelDefs = computed<TelemetryPanelDef[]>(() => {
     if (props.series.length === 0) {
         return [];
     }
 
     const available = availableStreams.value;
     const panelKeys = telemetryPanelKeys(props.series, props.runWalkSegments);
-    const streamTimes = props.series.map((p) => p.time);
+    const streamTimes = pauseAnalysis.value.recordedTimes;
+    const pauseBreaks = pauseAnalysis.value.pauseBreakAfterIndices;
 
-    const activePanels: Array<{
-        key: string;
-        title: string;
-        unit: string;
-        dotClass: string;
-        height: number;
-        hasVerticalToggle?: boolean;
-        hasPowerToggle?: boolean;
-        hasTargetZones?: boolean;
-        infoTopic?: MetricGlossaryTopic;
-        build: (isLast: boolean) => EChartsOption;
-    }> = [];
+    const activePanels: TelemetryPanelDef[] = [];
 
     if (panelKeys.has('altitude')) {
         const elevUnitLabel = elevationUnit.value;
@@ -2052,7 +2555,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
             unit: elevUnitLabel,
             dotClass: 'bg-emerald-500',
             height: 140,
-            build: (isLast) =>
+            build: (isFirst, isLast) =>
                 buildTelemetryChartOption({
                     seriesName: 'Elevation',
                     data: props.series.map((p) =>
@@ -2067,6 +2570,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
                     unit: elevUnitLabel,
                     valueFormatter: (v) => `${Math.round(v)} ${elevUnitLabel}`,
                     axisValueFormatter: (v) => `${Math.round(v)}`,
+                    showPauseLabels: isFirst,
                     showXAxisLabels: isLast,
                 }),
         });
@@ -2106,6 +2610,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
                     v !== null ? Math.max(yMin, Math.min(yMax, v)) : null,
                 ),
                 3,
+                pauseBreaks,
             );
             const avgSwimSec =
                 props.activity.avg_speed && props.activity.avg_speed > 0
@@ -2128,7 +2633,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
                 dotClass: 'bg-sky-500',
                 height: 155,
                 hasTargetZones: swimTargetBands.length > 0,
-                build: (isLast) =>
+                build: (isFirst, isLast) =>
                     buildTelemetryChartOption({
                         seriesName: 'Pace',
                         data: smoothedSwim,
@@ -2165,6 +2670,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
 
                             return `${mins}:${String(secs).padStart(2, '0')}`;
                         },
+                        showPauseLabels: isFirst,
                         showXAxisLabels: isLast,
                     }),
             });
@@ -2174,6 +2680,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
                 speeds: props.series.map((p) => p.speed),
                 paceSecondsFromMps,
                 isImperial: isImperial.value,
+                breakAfterIndices: pauseBreaks,
             });
             const paceTargetBands = buildTargetZoneBands('speed', (mps) => {
                 const sec = paceSecondsFromMps(mps);
@@ -2210,7 +2717,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
                 dotClass: 'bg-amber-500',
                 height: 155,
                 hasTargetZones: paceTargetBands.length > 0,
-                build: (isLast) =>
+                build: (isFirst, isLast) =>
                     buildTelemetryChartOption({
                         seriesName: 'Pace',
                         data: paceSeries.solidData,
@@ -2249,6 +2756,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
 
                             return `${mins}:${String(secs).padStart(2, '0')}`;
                         },
+                        showPauseLabels: isFirst,
                         showXAxisLabels: isLast,
                     }),
             });
@@ -2269,7 +2777,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
                 dotClass: 'bg-sky-500',
                 height: 150,
                 hasTargetZones: speedTargetBands.length > 0,
-                build: (isLast) =>
+                build: (isFirst, isLast) =>
                     buildTelemetryChartOption({
                         seriesName: 'Speed',
                         data: props.series.map((p) =>
@@ -2294,6 +2802,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
                         valueFormatter: (v) =>
                             `${v.toFixed(1)} ${speedUnitLabel}`,
                         axisValueFormatter: (v) => `${v.toFixed(1)}`,
+                        showPauseLabels: isFirst,
                         showXAxisLabels: isLast,
                     }),
             });
@@ -2319,8 +2828,13 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
             dotClass: 'bg-rose-500',
             height: hasWristHr ? 155 : 145,
             hasTargetZones: hrTargetBands.length > 0,
-            build: (isLast) =>
-                buildHeartRateOption(isLast, hasWristHr, hrTargetBands),
+            build: (isFirst, isLast) =>
+                buildHeartRateOption(
+                    isFirst,
+                    isLast,
+                    hasWristHr,
+                    hrTargetBands,
+                ),
         });
     }
 
@@ -2331,7 +2845,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
             unit: '%',
             dotClass: 'bg-orange-500',
             height: 140,
-            build: (isLast) => buildStaminaOption(isLast),
+            build: (isFirst, isLast) => buildStaminaOption(isFirst, isLast),
         });
     }
 
@@ -2359,7 +2873,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
             unit: bbUnit,
             dotClass: 'bg-cyan-500',
             height: 135,
-            build: (isLast) =>
+            build: (isFirst, isLast) =>
                 buildTelemetryChartOption({
                     seriesName: 'Body Battery',
                     data: bbData,
@@ -2372,6 +2886,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
                     max: 100,
                     valueFormatter: (v) => `${Math.round(v)} / 100`,
                     axisValueFormatter: (v) => `${Math.round(v)}`,
+                    showPauseLabels: isFirst,
                     showXAxisLabels: isLast,
                 }),
         });
@@ -2384,7 +2899,8 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
             unit: 'score',
             dotClass: 'bg-sky-500',
             height: 120,
-            build: (isLast) => buildPerformanceConditionOption(isLast),
+            build: (isFirst, isLast) =>
+                buildPerformanceConditionOption(isFirst, isLast),
         });
     }
 
@@ -2474,7 +2990,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
             height: 145,
             hasPowerToggle: thresholdPowerRef.value !== null,
             hasTargetZones: powerTargetBands.length > 0,
-            build: (isLast) =>
+            build: (isFirst, isLast) =>
                 buildTelemetryChartOption({
                     seriesName: usePct ? 'Power (% Threshold)' : 'Power',
                     data: runningPowerSeries
@@ -2498,6 +3014,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
                         `${Math.round(v)}${usePct ? '%' : ' W'}`,
                     axisValueFormatter: (v) =>
                         `${Math.round(v)}${usePct ? '%' : ''}`,
+                    showPauseLabels: isFirst,
                     showXAxisLabels: isLast,
                 }),
         });
@@ -2525,7 +3042,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
             dotClass: 'bg-amber-500',
             height: 140,
             infoTopic: 'w_prime_bal',
-            build: (isLast) =>
+            build: (isFirst, isLast) =>
                 buildTelemetryChartOption({
                     seriesName: "W' Balance",
                     data: wPrimeData,
@@ -2554,6 +3071,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
                     },
                     valueFormatter: (v) => `${v.toFixed(1)}%`,
                     axisValueFormatter: (v) => `${Math.round(v)}%`,
+                    showPauseLabels: isFirst,
                     showXAxisLabels: isLast,
                 }),
         });
@@ -2584,7 +3102,11 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
             9,
             Math.min(25, Math.floor(validCount * 0.04) * 2 + 1),
         );
-        const smoothedLeft = rollingAverage(cleanedLeft, smoothWindow);
+        const smoothedLeft = rollingAverage(
+            cleanedLeft,
+            smoothWindow,
+            pauseBreaks,
+        );
         const validSmoothed = smoothedLeft.filter(
             (v): v is number => v !== null && Number.isFinite(v),
         );
@@ -2611,7 +3133,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
             unit: '% Left · Smoothed',
             dotClass: 'bg-cyan-500',
             height: 140,
-            build: (isLast) =>
+            build: (isFirst, isLast) =>
                 buildTelemetryChartOption({
                     seriesName: 'Power Balance (L / R)',
                     data: smoothedLeft,
@@ -2632,6 +3154,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
                     valueFormatter: (v) =>
                         `${v.toFixed(1)}% L / ${(100 - v).toFixed(1)}% R`,
                     axisValueFormatter: (v) => `${Math.round(v)}%`,
+                    showPauseLabels: isFirst,
                     showXAxisLabels: isLast,
                 }),
         });
@@ -2656,7 +3179,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
             unit: 'Nm',
             dotClass: 'bg-indigo-500',
             height: 135,
-            build: (isLast) =>
+            build: (isFirst, isLast) =>
                 buildTelemetryChartOption({
                     seriesName: 'Crank Torque',
                     data: torqueData,
@@ -2675,6 +3198,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
                             : null,
                     valueFormatter: (v) => `${v.toFixed(1)} Nm`,
                     axisValueFormatter: (v) => `${Math.round(v)}`,
+                    showPauseLabels: isFirst,
                     showXAxisLabels: isLast,
                 }),
         });
@@ -2687,12 +3211,13 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
             unit: '%',
             dotClass: 'bg-sky-500',
             height: 135,
-            build: (isLast) =>
+            build: (isFirst, isLast) =>
                 buildDualPercentOption({
                     leftName: 'Left TE',
                     rightName: 'Right TE',
                     leftData: props.series.map((p) => p.left_te ?? null),
                     rightData: props.series.map((p) => p.right_te ?? null),
+                    showPauseLabels: isFirst,
                     showXAxisLabels: isLast,
                 }),
         });
@@ -2705,12 +3230,13 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
             unit: '%',
             dotClass: 'bg-emerald-500',
             height: 135,
-            build: (isLast) =>
+            build: (isFirst, isLast) =>
                 buildDualPercentOption({
                     leftName: 'Left Smoothness',
                     rightName: 'Right Smoothness',
                     leftData: props.series.map((p) => p.left_ps ?? null),
                     rightData: props.series.map((p) => p.right_ps ?? null),
+                    showPauseLabels: isFirst,
                     showXAxisLabels: isLast,
                 }),
         });
@@ -2724,7 +3250,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
             unit: 'grit/s',
             dotClass: 'bg-emerald-500',
             height: 135,
-            build: (isLast) =>
+            build: (isFirst, isLast) =>
                 buildTelemetryChartOption({
                     seriesName: 'Grit',
                     data: gritData,
@@ -2735,6 +3261,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
                     unit: 'grit/s',
                     min: 0,
                     valueFormatter: (v) => `${v.toFixed(1)} grit/s`,
+                    showPauseLabels: isFirst,
                     showXAxisLabels: isLast,
                 }),
         });
@@ -2748,7 +3275,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
             unit: 'flow',
             dotClass: 'bg-teal-500',
             height: 135,
-            build: (isLast) =>
+            build: (isFirst, isLast) =>
                 buildTelemetryChartOption({
                     seriesName: 'Flow',
                     data: flowData,
@@ -2766,6 +3293,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
                               }
                             : null,
                     valueFormatter: (v) => v.toFixed(1),
+                    showPauseLabels: isFirst,
                     showXAxisLabels: isLast,
                 }),
         });
@@ -2781,7 +3309,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
             unit: cadUnit,
             dotClass: 'bg-orange-500',
             height: 135,
-            build: (isLast) =>
+            build: (isFirst, isLast) =>
                 buildTelemetryChartOption({
                     seriesName: props.isRunning ? 'Run Cadence' : 'Cadence',
                     data: props.series.map((p) =>
@@ -2807,6 +3335,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
                             : null,
                     valueFormatter: (v) => `${Math.round(v)} ${cadUnit}`,
                     axisValueFormatter: (v) => `${Math.round(v)}`,
+                    showPauseLabels: isFirst,
                     showXAxisLabels: isLast,
                 }),
         });
@@ -2868,7 +3397,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
             unit: strideUnitLabel,
             dotClass: 'bg-blue-500',
             height: 130,
-            build: (isLast) =>
+            build: (isFirst, isLast) =>
                 buildTelemetryChartOption({
                     seriesName: 'Stride Length',
                     data: strideSeries.solidData,
@@ -2886,6 +3415,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
                         : null,
                     valueFormatter: (v) => `${v.toFixed(2)} ${strideUnitLabel}`,
                     axisValueFormatter: (v) => v.toFixed(2),
+                    showPauseLabels: isFirst,
                     showXAxisLabels: isLast,
                 }),
         });
@@ -2935,7 +3465,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
             dotClass: 'bg-violet-500',
             height: 135,
             hasVerticalToggle: available.verticalRatio && available.verticalOsc,
-            build: (isLast) =>
+            build: (isFirst, isLast) =>
                 buildTelemetryChartOption({
                     seriesName: showOsc
                         ? 'Vertical Oscillation'
@@ -2983,6 +3513,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
                     valueFormatter: (v) =>
                         `${v.toFixed(1)} ${showOsc ? oscUnitLabel : '%'}`,
                     axisValueFormatter: (v) => v.toFixed(1),
+                    showPauseLabels: isFirst,
                     showXAxisLabels: isLast,
                 }),
         });
@@ -3012,7 +3543,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
             unit: 'ms',
             dotClass: 'bg-blue-500',
             height: 135,
-            build: (isLast) =>
+            build: (isFirst, isLast) =>
                 buildTelemetryChartOption({
                     seriesName: 'Ground Contact Time',
                     data: gctSeries.solidData,
@@ -3037,6 +3568,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
                         : null,
                     valueFormatter: (v) => `${Math.round(v)} ms`,
                     axisValueFormatter: (v) => `${Math.round(v)}`,
+                    showPauseLabels: isFirst,
                     showXAxisLabels: isLast,
                 }),
         });
@@ -3087,7 +3619,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
             dotClass: 'bg-violet-500',
             height: 135,
             infoTopic: 'flight_duty_factor',
-            build: (isLast) =>
+            build: (isFirst, isLast) =>
                 buildTelemetryChartOption({
                     seriesName: 'Flight Time',
                     data: flightSeries.solidData,
@@ -3117,6 +3649,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
                         : null,
                     valueFormatter: (v) => `${Math.round(v)} ms`,
                     axisValueFormatter: (v) => `${Math.round(v)}`,
+                    showPauseLabels: isFirst,
                     showXAxisLabels: isLast,
                 }),
         });
@@ -3133,7 +3666,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
             unit: 'brpm',
             dotClass: 'bg-cyan-500',
             height: 130,
-            build: (isLast) =>
+            build: (isFirst, isLast) =>
                 buildTelemetryChartOption({
                     seriesName: 'Respiration Rate',
                     data: respData,
@@ -3151,6 +3684,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
                             : null,
                     valueFormatter: (v) => `${Math.round(v)} brpm`,
                     axisValueFormatter: (v) => `${Math.round(v)}`,
+                    showPauseLabels: isFirst,
                     showXAxisLabels: isLast,
                 }),
         });
@@ -3175,7 +3709,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
             unit: tempUnitLabel,
             dotClass: 'bg-zinc-400',
             height: 125,
-            build: (isLast) =>
+            build: (isFirst, isLast) =>
                 buildTelemetryChartOption({
                     seriesName: props.hasAmbientWeather
                         ? 'Device Temperature'
@@ -3196,6 +3730,7 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
                             : null,
                     valueFormatter: (v) => `${v.toFixed(1)} ${tempUnitLabel}`,
                     axisValueFormatter: (v) => v.toFixed(1),
+                    showPauseLabels: isFirst,
                     showXAxisLabels: isLast,
                 }),
         });
@@ -3219,22 +3754,11 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
             unit: summaryUnit,
             dotClass: 'bg-sky-500',
             height: 110,
-            build: (isLast) => buildRunWalkOption(isLast),
+            build: (isFirst, isLast) => buildRunWalkOption(isFirst, isLast),
         });
     }
 
-    return activePanels.map((panel, index) => ({
-        key: panel.key,
-        title: panel.title,
-        unit: panel.unit,
-        dotClass: panel.dotClass,
-        height: panel.height,
-        hasVerticalToggle: panel.hasVerticalToggle,
-        hasPowerToggle: panel.hasPowerToggle,
-        hasTargetZones: panel.hasTargetZones,
-        infoTopic: panel.infoTopic,
-        option: panel.build(index === activePanels.length - 1),
-    }));
+    return activePanels;
 });
 
 /**
@@ -3243,10 +3767,10 @@ const telemetryPanels = computed<TelemetryPanel[]>(() => {
  */
 function buildSelectionOverlay(
     option: EChartsOption,
-    range: { start: number; end: number } | null,
-    anchorIndex: number | null,
+    range: { startX: number; endX: number } | null,
+    anchorX: number | null,
 ): EChartsOption | null {
-    if (!range && anchorIndex === null) {
+    if (!range && anchorX === null) {
         return null;
     }
 
@@ -3268,10 +3792,10 @@ function buildSelectionOverlay(
         ? existingMarkArea.data
         : [];
     const anchorLineItems =
-        anchorIndex !== null
+        anchorX !== null
             ? [
                   {
-                      xAxis: anchorIndex,
+                      xAxis: anchorX,
                       lineStyle: {
                           color: theme.isDark.value ? '#818cf8' : '#4f46e5',
                           width: 1.5,
@@ -3298,7 +3822,7 @@ function buildSelectionOverlay(
         ? [
               [
                   {
-                      xAxis: range.start,
+                      xAxis: range.startX,
                       itemStyle: {
                           color: theme.isDark.value
                               ? 'rgba(99, 102, 241, 0.20)'
@@ -3310,7 +3834,7 @@ function buildSelectionOverlay(
                           borderType: 'dashed',
                       },
                   },
-                  { xAxis: range.end },
+                  { xAxis: range.endX },
               ],
           ]
         : [];
@@ -3353,28 +3877,41 @@ watch(
     },
 );
 
-const coreTelemetryPanels = computed<TelemetryPanel[]>(() =>
-    telemetryPanels.value.filter((panel) => CORE_STREAM_KEYS.has(panel.key)),
+const coreTelemetryPanels = computed<TelemetryPanelDef[]>(() =>
+    telemetryPanelDefs.value.filter((panel) => CORE_STREAM_KEYS.has(panel.key)),
 );
 
-const extraTelemetryPanels = computed<TelemetryPanel[]>(() =>
-    telemetryPanels.value.filter((panel) => !CORE_STREAM_KEYS.has(panel.key)),
+const extraTelemetryPanels = computed<TelemetryPanelDef[]>(() =>
+    telemetryPanelDefs.value.filter(
+        (panel) => !CORE_STREAM_KEYS.has(panel.key),
+    ),
 );
 
 const visibleTelemetryPanels = computed<TelemetryPanel[]>(() => {
-    if (
+    const defs =
         showExtraStreams.value ||
         coreTelemetryPanels.value.length === 0 ||
         extraTelemetryPanels.value.length === 0
-    ) {
-        return telemetryPanels.value;
-    }
+            ? telemetryPanelDefs.value
+            : coreTelemetryPanels.value;
 
-    return coreTelemetryPanels.value;
+    return defs.map((panel, index) => ({
+        key: panel.key,
+        title: panel.title,
+        unit: panel.unit,
+        dotClass: panel.dotClass,
+        height: panel.height,
+        hasVerticalToggle: panel.hasVerticalToggle,
+        hasPowerToggle: panel.hasPowerToggle,
+        hasTargetZones: panel.hasTargetZones,
+        infoTopic: panel.infoTopic,
+        option: panel.build(index === 0, index === defs.length - 1),
+    }));
 });
 
 const selectionOverlays = computed<Record<string, EChartsOption | null>>(() => {
-    const range =
+    const proj = axisProjection.value;
+    const indexRange =
         hasActiveSelection.value &&
         selectionStartIndex.value !== null &&
         selectionEndIndex.value !== null
@@ -3383,14 +3920,23 @@ const selectionOverlays = computed<Record<string, EChartsOption | null>>(() => {
                   end: selectionEndIndex.value,
               }
             : findSeriesIndexRangeForDistance(props.highlightRange);
-    const anchor = pendingClickStart.value;
+    const range = indexRange
+        ? {
+              startX: proj.xForIndex(indexRange.start),
+              endX: proj.xForIndex(indexRange.end),
+          }
+        : null;
+    const anchorX =
+        pendingClickStart.value !== null
+            ? proj.xForIndex(pendingClickStart.value)
+            : null;
     const overlays: Record<string, EChartsOption | null> = {};
 
     for (const panel of visibleTelemetryPanels.value) {
         overlays[panel.key] = buildSelectionOverlay(
             panel.option,
             range,
-            anchor,
+            anchorX,
         );
     }
 
@@ -3400,16 +3946,16 @@ const selectionOverlays = computed<Record<string, EChartsOption | null>>(() => {
 
 <template>
     <div
-        v-if="telemetryPanels.length > 0 || jumps.length > 0"
+        v-if="telemetryPanelDefs.length > 0 || jumps.length > 0"
         class="space-y-6"
     >
         <!-- Synchronized ECharts Telemetry Panels -->
         <section
-            v-if="telemetryPanels.length > 0"
+            v-if="telemetryPanelDefs.length > 0"
             class="rounded-xl border border-zinc-200/90 bg-white p-4 sm:p-5 dark:border-zinc-800/90 dark:bg-[#141417]"
         >
             <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
-                <div class="flex items-center gap-2.5">
+                <div class="flex flex-wrap items-center gap-2.5">
                     <span class="size-1.5 rounded-full bg-emerald-500" />
                     <span
                         class="font-mono text-[11px] font-medium tracking-wider text-zinc-500 uppercase dark:text-zinc-400"
@@ -3422,9 +3968,50 @@ const selectionOverlays = computed<Record<string, EChartsOption | null>>(() => {
                         {{ formatNumber(series.length, 0) }}
                         {{ series.length === 1 ? 'sample' : 'samples' }}
                     </span>
+                    <button
+                        v-if="pauseSummaryLabel"
+                        type="button"
+                        :title="
+                            effectiveXAxisMode === 'elapsed'
+                                ? 'Showing pauses as true-width gaps'
+                                : 'Switch to Elapsed Time to inspect pause gaps'
+                        "
+                        class="inline-flex cursor-pointer items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[10px] tabular-nums transition-colors"
+                        :class="
+                            effectiveXAxisMode === 'elapsed'
+                                ? 'border-zinc-300 bg-zinc-100 text-zinc-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200'
+                                : 'border-zinc-200/90 bg-[#f7f7f5]/80 text-zinc-500 hover:border-zinc-300 hover:text-zinc-800 dark:border-zinc-800 dark:bg-zinc-900/60 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:text-zinc-200'
+                        "
+                        @click="xAxisMode = 'elapsed'"
+                    >
+                        <span>⏸</span>
+                        <span>{{ pauseSummaryLabel }}</span>
+                    </button>
                 </div>
 
                 <div class="flex flex-wrap items-center gap-2">
+                    <div
+                        role="group"
+                        aria-label="Stream X-axis mode"
+                        class="inline-flex items-center rounded-md border border-zinc-200/90 bg-[#f7f7f5] p-0.5 dark:border-zinc-800 dark:bg-zinc-900/60"
+                    >
+                        <button
+                            v-for="opt in xAxisOptions"
+                            :key="opt.value"
+                            type="button"
+                            :aria-pressed="effectiveXAxisMode === opt.value"
+                            class="cursor-pointer rounded px-2 py-0.5 font-mono text-[11px] font-medium transition-colors"
+                            :class="
+                                effectiveXAxisMode === opt.value
+                                    ? 'bg-white text-zinc-950 shadow-xs dark:bg-zinc-800 dark:text-zinc-100'
+                                    : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
+                            "
+                            @click="xAxisMode = opt.value"
+                        >
+                            {{ opt.label }}
+                        </button>
+                    </div>
+
                     <button
                         v-if="
                             coreTelemetryPanels.length > 0 &&
@@ -3487,6 +4074,8 @@ const selectionOverlays = computed<Record<string, EChartsOption | null>>(() => {
                 :cadence-unit="resolvedCadenceUnit"
                 :threshold-power="thresholdPowerRef"
                 :weather="weather"
+                :x-axis-mode="effectiveXAxisMode"
+                :recorded-times="axisProjection.recordedTimes"
                 @update-range="handleSelectionCardUpdate"
                 @clear="clearSelection"
                 @close="closeInspectPanel"
@@ -3612,7 +4201,9 @@ const selectionOverlays = computed<Record<string, EChartsOption | null>>(() => {
                             "
                             :height="panel.height"
                             group="activity-telemetry"
-                            @hover-index="handleChartHover(panel.key, $event)"
+                            @hover-axis-value="
+                                handleChartHoverAxis(panel.key, $event)
+                            "
                             @point-click="handleChartPointClick"
                         />
                     </div>

@@ -14,6 +14,7 @@ export type ChartPointClickPayload = {
     dataIndex: number;
     name: string;
     seriesName?: string;
+    xValue?: number;
 };
 
 const props = withDefaults(
@@ -34,7 +35,7 @@ const props = withDefaults(
 );
 
 const emit = defineEmits<{
-    hoverIndex: [index: number | null];
+    hoverAxisValue: [value: number | null];
     pointClick: [payload: ChartPointClickPayload];
 }>();
 
@@ -119,16 +120,41 @@ onMounted(() => {
         const firstValue = axesInfo?.[0]?.value;
 
         if (typeof firstValue === 'number' && Number.isFinite(firstValue)) {
-            emit('hoverIndex', firstValue);
+            emit('hoverAxisValue', firstValue);
         }
     });
 
     chart.on('globalout', () => {
-        emit('hoverIndex', null);
+        emit('hoverAxisValue', null);
     });
 
     chart.on('click', (params) => {
         if (typeof params.dataIndex === 'number') {
+            let xValue: number | undefined;
+
+            if (
+                Array.isArray(params.value) &&
+                typeof params.value[0] === 'number' &&
+                Number.isFinite(params.value[0])
+            ) {
+                xValue = params.value[0];
+            } else if (
+                params.data !== null &&
+                typeof params.data === 'object' &&
+                'value' in params.data &&
+                Array.isArray((params.data as { value?: unknown }).value)
+            ) {
+                const candidate = (params.data as { value: unknown[] })
+                    .value[0];
+
+                if (
+                    typeof candidate === 'number' &&
+                    Number.isFinite(candidate)
+                ) {
+                    xValue = candidate;
+                }
+            }
+
             emit('pointClick', {
                 dataIndex: params.dataIndex,
                 name: typeof params.name === 'string' ? params.name : '',
@@ -136,6 +162,7 @@ onMounted(() => {
                     typeof params.seriesName === 'string'
                         ? params.seriesName
                         : undefined,
+                xValue,
             });
         }
     });
