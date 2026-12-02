@@ -67,6 +67,11 @@ import {
     type AllDurationPeakEfforts,
 } from '@/lib/peakEfforts';
 import { useSports } from '@/lib/sports';
+import {
+    analyzeStreamPauses,
+    type StreamPauseGap,
+    type StreamXAxisMode,
+} from '@/lib/streamAxis';
 import { useUnits } from '@/lib/units';
 import {
     computeEffectiveWind,
@@ -163,9 +168,43 @@ const {
 const headerActionsRef = ref<InstanceType<typeof ActivityHeaderActions> | null>(
     null,
 );
+const STREAM_X_AXIS_STORAGE_KEY = 'splitline:streams:x-axis-mode';
+
+function loadSavedStreamXAxisMode(): StreamXAxisMode {
+    if (typeof window === 'undefined') {
+        return 'distance';
+    }
+
+    try {
+        const raw = window.localStorage.getItem(STREAM_X_AXIS_STORAGE_KEY);
+
+        if (raw === 'distance' || raw === 'recorded' || raw === 'elapsed') {
+            return raw;
+        }
+    } catch {
+        // Ignore storage read failures in restricted contexts.
+    }
+
+    return 'distance';
+}
+
 const activeTab = ref<DetailTab>('streams');
 const activeStreamIndex = ref<number | null>(null);
+const hoveredPause = ref<StreamPauseGap | null>(null);
+const streamXAxisMode = ref<StreamXAxisMode>(loadSavedStreamXAxisMode());
 const mapColorMode = ref<MapColorMode>('solid');
+
+watch(streamXAxisMode, (mode) => {
+    if (typeof window === 'undefined') {
+        return;
+    }
+
+    try {
+        window.localStorage.setItem(STREAM_X_AXIS_STORAGE_KEY, mode);
+    } catch {
+        // Ignore storage write failures in restricted contexts.
+    }
+});
 const showWindArrows = ref<boolean>(false);
 const showBrakingHotspots = ref<boolean>(false);
 const highlightedRange = ref<HighlightRange | null>(null);
@@ -202,6 +241,7 @@ watch(
     () => {
         activeTab.value = 'streams';
         activeStreamIndex.value = null;
+        hoveredPause.value = null;
         mapColorMode.value = 'solid';
         showWindArrows.value = false;
         showBrakingHotspots.value = false;
@@ -1002,6 +1042,10 @@ const mapColorOptions = computed<Array<{ value: MapColorMode; label: string }>>(
     },
 );
 
+const streamPauseAnalysis = computed(() =>
+    analyzeStreamPauses(series.value, streamEvents.value),
+);
+
 const hoveredPoint = computed<StreamPoint | null>(() => {
     const idx = activeStreamIndex.value;
 
@@ -1010,6 +1054,28 @@ const hoveredPoint = computed<StreamPoint | null>(() => {
     }
 
     return series.value[idx];
+});
+
+const hoveredTimeDisplay = computed<string | null>(() => {
+    const pt = hoveredPoint.value;
+    const idx = activeStreamIndex.value;
+
+    if (!pt || idx === null) {
+        return null;
+    }
+
+    const rec = streamPauseAnalysis.value.recordedTimes[idx] ?? pt.time;
+    const hasDiff = Math.abs(pt.time - rec) >= 2;
+
+    if (!hasDiff) {
+        return formatDurationClock(pt.time);
+    }
+
+    if (streamXAxisMode.value === 'elapsed') {
+        return `${formatDurationClock(pt.time)} (${formatDurationClock(rec)} rec)`;
+    }
+
+    return `${formatDurationClock(rec)} (elap ${formatDurationClock(pt.time)})`;
 });
 
 function computeLocalRouteBearing(index: number): number | null {
@@ -1832,14 +1898,40 @@ watch(tabs, (availableTabs) => {
                     class="mb-3 flex h-7 items-center overflow-x-auto rounded-md border border-zinc-200/80 bg-[#f7f7f5] px-2.5 font-mono text-[11px] whitespace-nowrap tabular-nums dark:border-zinc-800 dark:bg-zinc-900/70"
                 >
                     <div
-                        v-if="hoveredPoint"
+                        v-if="hoveredPause"
+                        class="flex items-center gap-2 text-zinc-600 dark:text-zinc-300"
+                    >
+                        <span class="font-medium">
+                            ⏸
+                            {{
+                                hoveredPause.source === 'gap' ? 'Gap' : 'Paused'
+                            }}
+                            ·
+                            {{
+                                formatDurationClock(
+                                    hoveredPause.durationSeconds,
+                                )
+                            }}
+                        </span>
+                        <span class="text-zinc-400 dark:text-zinc-500">
+                            {{ formatDurationClock(hoveredPause.startElapsed) }}
+                            –
+                            {{ formatDurationClock(hoveredPause.endElapsed) }}
+                            elapsed
+                        </span>
+                    </div>
+                    <div
+                        v-else-if="hoveredPoint"
                         class="flex items-center gap-2.5 text-zinc-700 dark:text-zinc-300"
                     >
                         <span v-if="hoveredPoint.distance !== null">
                             {{ formatDistance(hoveredPoint.distance, 2) }}
                         </span>
                         <span>
-                            {{ formatDurationClock(hoveredPoint.time) }}
+                            {{
+                                hoveredTimeDisplay ??
+                                formatDurationClock(hoveredPoint.time)
+                            }}
                         </span>
                         <span
                             v-if="hoveredPoint.speed !== null"
@@ -2104,6 +2196,7 @@ watch(tabs, (availableTabs) => {
         <!-- TAB 1: Streams -->
         <div v-if="activeTab === 'streams'" class="space-y-6">
             <ActivityStreamsPanel
+                v-model:x-axis-mode="streamXAxisMode"
                 v-model:vertical-metric-mode="verticalMetricMode"
                 v-model:power-unit-mode="powerUnitMode"
                 :activity="activity"
@@ -2120,7 +2213,9 @@ watch(tabs, (availableTabs) => {
                 :highlight-range="highlightedRange"
                 :workout-execution="workoutExecution"
                 :primary-is-chest-strap="primaryIsChestStrap"
+                :pause-analysis="streamPauseAnalysis"
                 @hover-index="activeStreamIndex = $event"
+                @hover-pause="hoveredPause = $event"
                 @select-range="highlightedRange = $event"
             />
 

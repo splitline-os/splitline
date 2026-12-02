@@ -9,6 +9,7 @@ import {
 } from '@lucide/vue';
 import { computed, ref, watch } from 'vue';
 import { formatDurationClock, formatNumber } from '@/lib/format';
+import type { StreamXAxisMode } from '@/lib/streamAxis';
 import {
     computeStreamSelectionStats,
     findMidpointIndex,
@@ -34,6 +35,8 @@ const props = withDefaults(
         cadenceUnit?: string | null;
         thresholdPower?: number | null;
         weather?: ActivityWeatherPayload | null;
+        xAxisMode?: StreamXAxisMode;
+        recordedTimes?: number[];
     }>(),
     {
         selectionLabel: 'Selected Slice',
@@ -43,6 +46,8 @@ const props = withDefaults(
         cadenceUnit: null,
         thresholdPower: null,
         weather: null,
+        xAxisMode: 'distance',
+        recordedTimes: () => [],
     },
 );
 
@@ -238,6 +243,20 @@ const pendingAnchorPct = computed<number | null>(() => {
     return (props.pendingStartIndex / maxIndex.value) * 100;
 });
 
+function pointTimeForMode(idx: number): number {
+    const pt = props.series[idx];
+
+    if (!pt) {
+        return 0;
+    }
+
+    if (props.xAxisMode === 'recorded' && idx < props.recordedTimes.length) {
+        return props.recordedTimes[idx];
+    }
+
+    return pt.time;
+}
+
 function formatPointMarker(idx: number): string {
     const pt = props.series[idx];
 
@@ -245,11 +264,15 @@ function formatPointMarker(idx: number): string {
         return '—';
     }
 
-    if (hasDistance.value && pt.distance !== null) {
+    if (
+        props.xAxisMode === 'distance' &&
+        hasDistance.value &&
+        pt.distance !== null
+    ) {
         return formatDistance(pt.distance, 2);
     }
 
-    return formatDurationClock(pt.time);
+    return formatDurationClock(pointTimeForMode(idx));
 }
 
 function formatPointFull(idx: number): string {
@@ -259,11 +282,15 @@ function formatPointFull(idx: number): string {
         return '—';
     }
 
+    const timeText = formatDurationClock(pointTimeForMode(idx));
+
     if (hasDistance.value && pt.distance !== null) {
-        return `${formatDistance(pt.distance, 2)} · ${formatDurationClock(pt.time)}`;
+        return props.xAxisMode === 'distance'
+            ? `${formatDistance(pt.distance, 2)} · ${timeText}`
+            : `${timeText} · ${formatDistance(pt.distance, 2)}`;
     }
 
-    return formatDurationClock(pt.time);
+    return timeText;
 }
 
 function formatPrimaryOutput(speedMps: number | null): string {

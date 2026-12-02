@@ -32,6 +32,7 @@ export function percentileOf(sorted: number[], p: number): number {
 export function rollingAverage(
     values: Array<number | null>,
     windowSize: number,
+    breakAfterIndices?: ReadonlySet<number>,
 ): Array<number | null> {
     const half = Math.floor(windowSize / 2);
     const out: Array<number | null> = [];
@@ -45,8 +46,24 @@ export function rollingAverage(
 
         let sum = 0;
         let count = 0;
-        const start = Math.max(0, i - half);
-        const end = Math.min(values.length - 1, i + half);
+        let start = Math.max(0, i - half);
+        let end = Math.min(values.length - 1, i + half);
+
+        if (breakAfterIndices && breakAfterIndices.size > 0) {
+            for (let k = i - 1; k >= start; k -= 1) {
+                if (breakAfterIndices.has(k)) {
+                    start = k + 1;
+                    break;
+                }
+            }
+
+            for (let k = i; k < end; k += 1) {
+                if (breakAfterIndices.has(k)) {
+                    end = k;
+                    break;
+                }
+            }
+        }
 
         for (let j = start; j <= end; j += 1) {
             const v = values[j];
@@ -110,6 +127,7 @@ export function buildPaceTelemetrySeries(params: {
     isImperial: boolean;
     startupWindowSeconds?: number;
     minDurationSeconds?: number;
+    breakAfterIndices?: ReadonlySet<number>;
 }): PaceTelemetrySeriesResult {
     const {
         times,
@@ -118,6 +136,7 @@ export function buildPaceTelemetrySeries(params: {
         isImperial,
         startupWindowSeconds = 15,
         minDurationSeconds = 90,
+        breakAfterIndices,
     } = params;
 
     const minPaceBound = isImperial ? 190 : 120;
@@ -215,7 +234,7 @@ export function buildPaceTelemetrySeries(params: {
 
         return Math.max(yMin, Math.min(yMax, val));
     });
-    const smoothedSolid = rollingAverage(cleanedSolid, 3);
+    const smoothedSolid = rollingAverage(cleanedSolid, 3, breakAfterIndices);
 
     if (lastStartupOutlierIdx >= 0) {
         const bridgeIdx = smoothedSolid.findIndex(
@@ -260,6 +279,7 @@ export function buildPaceTelemetrySeries(params: {
             val !== null ? Math.max(yMin, Math.min(yMax, val)) : null,
         ),
         3,
+        breakAfterIndices,
     );
 
     return {
