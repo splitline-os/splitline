@@ -8,12 +8,16 @@ use App\Jobs\SyncActivityWeatherJob;
 use App\Support\AppSettings;
 use App\Support\AppVersion;
 use App\Support\HealthSourceRegistry;
+use App\Support\McpSettings;
 use App\Support\SportRegistry;
 use Carbon\CarbonImmutable;
+use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Contracts\Foundation\Application;
 use Illuminate\Foundation\DevCommands;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\RateLimiter as HttpRateLimiter;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Rules\Password;
 use Splitline\Core\Analytics\ActivityClassifier;
@@ -128,6 +132,12 @@ class AppServiceProvider extends ServiceProvider
     public function boot(): void
     {
         $this->configureDefaults();
+
+        HttpRateLimiter::for('mcp', static function (Request $request): Limit {
+            $limit = app(McpSettings::class)->rateLimitPerMinute();
+
+            return Limit::perMinute($limit)->by((string) $request->ip());
+        });
 
         $connection = (string) config('queue.default', 'database');
         $primaryQueue = trim((string) config("queue.connections.{$connection}.queue", 'default'));

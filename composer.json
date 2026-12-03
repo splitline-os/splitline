@@ -18,6 +18,7 @@
         "php": "^8.5",
         "inertiajs/inertia-laravel": "^3.0",
         "laravel/framework": "^13.17",
+        "laravel/mcp": "^1.3",
         "laravel/wayfinder": "^0.1.14",
         "splitline/core": "^0.2",
         "splitline/laravel": "^0.2",
