@@ -18,6 +18,7 @@ Supports syncing from the **Garmin Connect Personal API** (`GARMIN_KEY`) and imp
 - **Historical Weather & Wind**: Route-sampled Open-Meteo weather with headwind/crosswind/tailwind breakdowns, wind-colored routes, and wind arrows.
 - **Sports & Disciplines**: Hubs for Running, Cycling, Hiking, Walking, Swimming, and Strength & Cardio, discipline reclassification, Eddington numbers, and activity exclusion.
 - **Gear, Goals & Exports**: Equipment mileage tracking, goals with streaks, `.fit`/`.zip` folder auto-import, GPX/CSV/JSON/FIT exports, and live SQLite backups.
+- **Read-Only MCP Server**: Built-in Model Context Protocol server (Streamable HTTP `/mcp` + stdio) with 13 read tools, 4 data resources, and 6 guided coaching prompts for external AI clients.
 - **Units & Themes**: Metric/Imperial units and Light, Dark, or System themes.
 
 ## Quick Start
@@ -87,6 +88,123 @@ docker exec splitline rm -f /data/splitline-backup.sqlite
 
 Back up `splitline_fits` as well to keep cached FIT archives.
 
+## MCP Server (AI Clients)
+
+Splitline includes a built-in **read-only Model Context Protocol (MCP) server** exposing your local endurance, recovery, body-composition, and training-load telemetry to external AI assistants. It runs 100% locally against SQLite with zero mutations and zero external network calls, automatically omits excluded activities, and returns canonical metric/SI units alongside your preferred `unit_system`.
+
+- **Primitives:** 13 read tools, 4 data resources/templates (`splitline://overview`, `splitline://athlete/profile`, `splitline://glossary`, `splitline://activities/{activityId}`), and 6 guided prompts (`correlate-lab-results`, `analyze-lifestyle-experiment`, `build-race-plan`, `review-activity`, `daily-training-guidance`, `weekly-training-brief`) with argument autocompletion.
+- **Transports:**
+    - **Streamable HTTP (`/mcp`):** Authenticated via `Authorization: Bearer <token>`. Fails closed (`401`) until you set `MCP_TOKEN` in `.env` or generate a token in **Settings → MCP Server**.
+    - **Stdio (`mcp:start`):** Runs directly over standard input/output with `docker exec -i splitline php artisan mcp:start splitline` (Docker) or `php artisan mcp:start splitline` (local development).
+        - **Local Stdio outside Docker:** When running `php artisan mcp:start splitline` directly on a host (outside the Docker image), set `APP_DEBUG=false` and `LOG_CHANNEL=stderr` so unhandled exceptions do not terminate long-lived stdio sessions and Laravel logs never corrupt `stdout` JSON-RPC frames.
+- **Operational notes:**
+    - **Rate-limit bookkeeping (`CACHE_STORE=database`):** Under the default SQLite `database` cache store, `throttle:mcp` writes lightweight rate-limit counter rows to the `cache` table on HTTP `/mcp` requests, while all domain telemetry tables remain strictly read-only.
+    - **Browser clients & CORS:** `/mcp` includes narrow CORS headers (`config/cors.php`) aligned with `APP_URL`, loopback origins (`localhost`, `127.0.0.1`, `[::1]`), and `MCP_ALLOWED_ORIGINS` (no wildcard `*`, credentials disabled), and exposes `MCP-Session-Id`. MCP Inspector's local proxy also works out of the box.
+
+### Hard-Ceiling Environment Variables
+
+Environment flags act as **hard ceilings** that the unauthenticated `/settings` UI can only restrict further, never loosen:
+
+```dotenv
+MCP_ENABLED=true          # Set false to disable all MCP tools, resources, prompts, HTTP, and stdio
+MCP_WEB_ENABLED=true      # Set false to lock the /mcp HTTP endpoint OFF (stdio still works)
+MCP_TOKEN=                # Optional static Bearer token (locks token rotation/revocation in Settings)
+MCP_ALLOWED_ORIGINS=      # Optional comma-separated trusted Origin values (never use *)
+MCP_RATE_LIMIT=120        # Max HTTP /mcp requests per minute per client IP
+```
+
+Copy-pasteable client JSON snippets and one-time Bearer token generation are available in **Settings → MCP Server**.
+
+### Client Support Matrix
+
+| Client             | Recommended Transport  | Setup Notes                                                                                                                                                                                                                  |
+| :----------------- | :--------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Claude Code**    | Streamable HTTP `/mcp` | Configure `mcpServers.splitline` with `"type": "http"`, `url`, and `Authorization: Bearer <TOKEN>` (or use stdio).                                                                                                           |
+| **Cursor**         | Streamable HTTP `/mcp` | Configure `mcpServers.splitline` in `.cursor/mcp.json` with `"type": "http"`, `url`, and `Authorization: Bearer <TOKEN>`.                                                                                                    |
+| **OpenCode**       | Streamable HTTP `/mcp` | Configure `mcp.splitline` in `opencode.json` with `"type": "remote"`, `url`, `"oauth": false`, and `headers.Authorization`.                                                                                                  |
+| **VS Code**        | Streamable HTTP `/mcp` | Configure `servers.splitline` in `.vscode/mcp.json` with `"type": "http"`, `url`, and `headers.Authorization`.                                                                                                               |
+| **Claude Desktop** | Docker Stdio / Bridge  | Use `docker exec -i splitline php artisan mcp:start splitline` (Claude Desktop does not support fixed Bearer headers on remote HTTP; alternatively bridge via `mcp-remote` with `--header "Authorization: Bearer <TOKEN>"`). |
+| **ChatGPT Web**    | _(Not supported)_      | ChatGPT web connectors require OAuth 2.1 over public HTTPS and are intentionally out of scope.                                                                                                                               |
+
+### Reverse-Proxy Setup for `/mcp`
+
+Splitline's web UI has no built-in login, so `/settings` is only as protected as your reverse proxy or private network. The MCP Bearer token lets `/mcp` bypass interactive forward-auth login flows (Authelia, Authentik, Cloudflare Access, etc.) that MCP clients cannot complete, while keeping `/mcp` authenticated independently over HTTPS.
+
+> **Warning — Isolate Port `8080` in Docker Compose:** Forward-auth does **not** protect `/settings` if Docker still publishes `8080:8080` on all host interfaces (`0.0.0.0`), because any client reaching the host on port `8080` directly bypasses your reverse proxy. Adjust `deploy/docker/compose.yaml` before exposing Splitline behind a proxy:
+>
+> - **Host-local proxy (Caddy/Nginx running on the host):** bind loopback only:
+>     ```yaml
+>     ports:
+>         - '127.0.0.1:8080:8080'
+>     ```
+> - **Containerized proxy on a shared internal Docker network:** remove `ports:` entirely from the `splitline` service and proxy directly to `http://splitline:8080`.
+
+> **Warning — Do Not Place HTTP Basic Auth in Front of `/mcp`:** Basic Auth consumes the HTTP `Authorization` header and breaks `Authorization: Bearer <token>`. Exempt **only `/mcp`** from upstream proxy auth over HTTPS while keeping `/*` (including `/settings`) protected.
+
+Also configure these `.env` variables carefully when serving behind a reverse proxy:
+
+- `APP_URL`: Set to your real public URL (e.g. `https://splitline.example.com`) so Laravel MCP's `ValidateOrigin` middleware matches incoming origins and generates accurate endpoint snippets.
+- `TRUSTED_PROXIES`: Set to your reverse proxy IP/CIDR so per-IP `throttle:mcp` rate limiting tracks real client IPs instead of lumping every client into one shared proxy bucket. **Security warning:** `TRUSTED_PROXIES=*` should **only** be used when the Splitline container is network-isolated behind your reverse proxy; otherwise clients hitting port `8080` directly can spoof `X-Forwarded-For` headers to bypass `throttle:mcp`.
+- `MCP_ALLOWED_ORIGINS`: Only list specific trusted origins (comma-separated, e.g. `https://inspector.example.com`). **Security warning:** Setting `MCP_ALLOWED_ORIGINS=*` disables `ValidateOrigin` origin validation completely — never use `*`.
+
+**Caddy example (forward-auth on `/*`, `/mcp` exempted over HTTPS):**
+
+```caddyfile
+splitline.example.com {
+    @mcp path /mcp
+    handle @mcp {
+        reverse_proxy splitline:8080
+    }
+
+    handle {
+        forward_auth authelia:9091 {
+            uri /api/authz/forward-auth
+            copy_headers Remote-User Remote-Groups
+        }
+        reverse_proxy splitline:8080
+    }
+}
+```
+
+**Nginx example (auth_request on `/`, `/mcp` exempted over HTTPS):**
+
+```nginx
+server {
+    listen 443 ssl http2;
+    server_name splitline.example.com;
+
+    # Internal forward-auth subrequest (replace proxy_pass with your Authelia/Authentik endpoint)
+    location = /_auth {
+        internal;
+        proxy_pass http://authelia:9091/api/authz/auth-request;
+        proxy_pass_request_body off;
+        proxy_set_header Content-Length "";
+        proxy_set_header X-Original-Method $request_method;
+        proxy_set_header X-Original-URL $scheme://$http_host$request_uri;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-Host $http_host;
+    }
+
+    location = /mcp {
+        auth_request off;
+        proxy_pass http://splitline:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_buffering off;
+    }
+
+    location / {
+        auth_request /_auth;
+        proxy_pass http://splitline:8080;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+}
+```
+
 ## Artisan Commands
 
 Prefix commands with `docker exec -it splitline` when running in Docker.
@@ -105,6 +223,7 @@ Prefix commands with `docker exec -it splitline` when running in Docker.
 | `php artisan geocode:sync [--queue] [--limit=50] [--force]`                                       | Reverse-geocode routes, segments, and activities missing place names (runs hourly). |
 | `php artisan import:fit <paths...>`                                                               | Import standalone `.fit` or `.zip` files or directories.                            |
 | `php artisan import:scan [--dir=PATH] [--mode=keep\|archive] [--no-age-check]`                    | Scan `AUTO_IMPORT_DIR` for new `.fit` and `.zip` files (runs every 5 min).          |
+| `php artisan mcp:start splitline`                                                                 | Start the read-only Splitline MCP server over stdio (use `docker exec -i`).         |
 | `php artisan demo:seed [--database=PATH] [--force] [--days=730]`                                  | Build an isolated synthetic SQLite demo database.                                   |
 
 ## Configuration
@@ -120,7 +239,7 @@ All variables are optional unless you want to override defaults. Set `GARMIN_KEY
 | `DEFAULT_SPORTS_MODE`              | `auto`                                | Initial Sports & Disciplines navigation mode (`auto` or `custom`).                                                 |
 | `GARMIN_KEY`                       | _(empty)_                             | Garmin Connect Personal API key.                                                                                   |
 | `GARMIN_AUTO_SYNC_STREAMS`         | `true`                                | Auto-queue FIT stream downloads for newly synced activities (caches archives in `splitline_fits`).                 |
-| `TRUSTED_PROXIES`                  | _(empty)_                             | Reverse proxy IP/CIDR list or `*` for forwarded HTTPS headers.                                                     |
+| `TRUSTED_PROXIES`                  | _(empty)_                             | Reverse proxy IP/CIDR list for forwarded headers (only use `*` when port `8080` is network-isolated).              |
 | `SESSION_SECURE_COOKIE`            | `false`                               | Set to `true` when serving over HTTPS.                                                                             |
 | `LOG_CHANNEL`                      | `stderr` _(Docker)_ / `stack` _(dev)_ | Log destination (`stderr` for `docker logs`).                                                                      |
 | `DB_DATABASE`                      | `/data/database.sqlite` _(Docker)_    | SQLite database file path.                                                                                         |
@@ -148,6 +267,11 @@ All variables are optional unless you want to override defaults. Set `GARMIN_KEY
 | `AUTO_IMPORT_DIR`                  | _(empty)_                             | Drop folder scanned every 5 minutes for `.fit` and `.zip` files (e.g., `/data/imports`).                           |
 | `AUTO_IMPORT_MODE`                 | `keep`                                | `keep` (deduplicates via inner-FIT SHA-256) or `archive` (moves to `processed/` or `failed/`).                     |
 | `AUTO_IMPORT_MIN_FILE_AGE_SECONDS` | `5`                                   | Minimum file age in seconds before importing; files must also be unchanged across scans, and symlinks are skipped. |
+| `MCP_ENABLED`                      | `true`                                | Hard-ceiling master switch for the read-only MCP server (tools, resources, prompts, HTTP, and stdio).              |
+| `MCP_WEB_ENABLED`                  | `true`                                | Hard-ceiling switch for the Streamable HTTP `/mcp` endpoint (`false` locks it OFF in Settings; stdio unaffected).  |
+| `MCP_TOKEN`                        | _(empty)_                             | Optional static Bearer token for `/mcp` (overrides and locks token management in Settings; recommend >= 32 chars). |
+| `MCP_ALLOWED_ORIGINS`              | _(empty)_                             | Comma-separated extra `Origin` values allowed by `ValidateOrigin` (never `*`, which disables origin validation).   |
+| `MCP_RATE_LIMIT`                   | `120`                                 | Maximum `/mcp` HTTP requests per minute per client IP (`throttle:mcp`).                                            |
 
 ### Purely Offline Mode
 

@@ -15,6 +15,13 @@ services:
         image: ghcr.io/splitline-php/splitline:latest
         container_name: splitline
         restart: unless-stopped
+        # Quick-start host binding (local/private network only).
+        # Behind a reverse proxy with forward-auth, isolate port 8080 so clients
+        # cannot bypass proxy authentication by connecting to the host directly:
+        #   - Host-local proxy (Caddy/Nginx on host): bind loopback only:
+        #       - '127.0.0.1:8080:8080'
+        #   - Containerized proxy on a shared internal Docker network: remove
+        #     `ports:` entirely and proxy to `http://splitline:8080`.
         ports:
             - '8080:8080'
         environment:
@@ -63,8 +70,17 @@ services:
             AUTO_IMPORT_MODE: ${AUTO_IMPORT_MODE:-keep}
             AUTO_IMPORT_MIN_FILE_AGE_SECONDS: ${AUTO_IMPORT_MIN_FILE_AGE_SECONDS:-5}
 
+            # Optional: Read-only Model Context Protocol (MCP) server for external AI clients
+            MCP_ENABLED: ${MCP_ENABLED:-true}
+            MCP_WEB_ENABLED: ${MCP_WEB_ENABLED:-true}
+            MCP_TOKEN: ${MCP_TOKEN:-}
+            # Never set MCP_ALLOWED_ORIGINS=* (disables ValidateOrigin checks); list exact trusted origins only
+            MCP_ALLOWED_ORIGINS: ${MCP_ALLOWED_ORIGINS:-}
+            MCP_RATE_LIMIT: ${MCP_RATE_LIMIT:-120}
+
             # Reverse proxy & HTTPS settings (uncomment/configure behind Caddy, Traefik,
-            # Nginx, Tailscale Serve, or Cloudflare Tunnels)
+            # Nginx, Tailscale Serve, or Cloudflare Tunnels).
+            # Prefer your proxy IP/CIDR; only use TRUSTED_PROXIES=* when port 8080 is network-isolated.
             TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
             SESSION_SECURE_COOKIE: ${SESSION_SECURE_COOKIE:-false}
 
