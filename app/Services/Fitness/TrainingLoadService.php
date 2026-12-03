@@ -177,6 +177,8 @@ class TrainingLoadService
 
     private const int MAX_PROJECTION_DAYS = 21;
 
+    public const int MAX_FORWARD_PROJECTION_DAYS = 120;
+
     private const int RECENT_SESSIONS_LIMIT = 10;
 
     /** @var list<string> */
@@ -764,22 +766,31 @@ class TrainingLoadService
     }
 
     /**
-     * Project forward CTL/ATL/TSB/ACWR from the window end date under a constant daily load scenario.
+     * Project forward CTL/ATL/TSB/ACWR from an anchor date under a constant daily load scenario.
+     *
+     * Supports horizons up to MAX_FORWARD_PROJECTION_DAYS (120 days) for race/taper projections
+     * beyond the UI's 7–21 day clamp.
      *
      * @return list<ProjectionPoint>
      */
-    private function buildProjection(
+    public function projectForward(
         CarbonImmutable $fromDate,
         float $startingCtl,
         float $startingAtl,
         float $dailyScenarioLoad,
         int $days,
     ): array {
+        $clampedDays = max(0, min(self::MAX_FORWARD_PROJECTION_DAYS, $days));
+
+        if ($clampedDays === 0) {
+            return [];
+        }
+
         $ctl = $startingCtl;
         $atl = $startingAtl;
         $points = [];
 
-        for ($offset = 1; $offset <= $days; $offset++) {
+        for ($offset = 1; $offset <= $clampedDays; $offset++) {
             $dateStr = $fromDate->addDays($offset)->format('Y-m-d');
             $tsb = $ctl - $atl;
 
@@ -801,12 +812,27 @@ class TrainingLoadService
     }
 
     /**
+     * Project forward CTL/ATL/TSB/ACWR from the window end date under a constant daily load scenario.
+     *
+     * @return list<ProjectionPoint>
+     */
+    private function buildProjection(
+        CarbonImmutable $fromDate,
+        float $startingCtl,
+        float $startingAtl,
+        float $dailyScenarioLoad,
+        int $days,
+    ): array {
+        return $this->projectForward($fromDate, $startingCtl, $startingAtl, $dailyScenarioLoad, $days);
+    }
+
+    /**
      * Date of the highest projected TSB within the horizon (earliest on ties), or null when form
      * never reaches the fresh threshold.
      *
      * @param  list<ProjectionPoint>  $projection
      */
-    private function findProjectedPeakDate(array $projection): ?string
+    public function findProjectedPeakDate(array $projection): ?string
     {
         $peak = null;
 
@@ -824,7 +850,7 @@ class TrainingLoadService
      *
      * @return StatusBadge
      */
-    private function classifyFormZone(float $tsb): array
+    public function classifyFormZone(float $tsb): array
     {
         if ($tsb < -30.0) {
             return [
@@ -875,7 +901,7 @@ class TrainingLoadService
      *
      * @return StatusBadge
      */
-    private function classifyAcwrStatus(?float $acwr): array
+    public function classifyAcwrStatus(?float $acwr): array
     {
         if ($acwr === null) {
             return [

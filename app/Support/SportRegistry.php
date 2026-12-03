@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Models\Activity;
+use App\Models\BestEffort;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -824,10 +825,9 @@ class SportRegistry
         }
 
         if ($activity->sport_category === 'biking') {
-            $allowed = $config['best_efforts']['cycling_disciplines'];
             $effective = $discipline ?? 'other';
 
-            if (! in_array($effective, $allowed, true)) {
+            if (! in_array($effective, $this->enabledBestEffortCyclingDisciplines(), true)) {
                 return null;
             }
 
@@ -841,6 +841,165 @@ class SportRegistry
         }
 
         return null;
+    }
+
+    /**
+     * Resolve which stored `best_efforts.sport` keys belong to a sport filter, honoring the user's
+     * trail-in-running-PRs and enabled cycling disciplines settings. Pair with applyBestEffortScope()
+     * on the effort's activity so efforts stored under a shared or legacy key only appear for
+     * currently qualifying activities.
+     *
+     * @return list<string>
+     */
+    public function bestEffortSportsFor(string $sportKey): array
+    {
+        $key = $this->normalizeKey($sportKey);
+        $profile = $this->get($key)['best_effort_profile'] ?? null;
+        $config = $this->resolvedConfig();
+        $beConfig = $config['best_efforts'];
+        $rollups = $config['rollups'];
+
+        if ($profile === 'running') {
+            return match (true) {
+                $key === 'trail_running' => ['trail_running', 'running'],
+                $key === 'running' && $beConfig['trail_in_running_prs'] => ['running', 'trail_running'],
+                $key === 'road_running' && $beConfig['trail_in_running_prs'] && $rollups['trail_running'] === 'running' => ['running', 'trail_running'],
+                default => ['running'],
+            };
+        }
+
+        if ($profile === 'cycling') {
+            $enabledDisciplines = $this->enabledBestEffortCyclingDisciplines();
+
+            if ($key === 'cycling') {
+                $sports = [];
+
+                foreach ($enabledDisciplines as $discipline) {
+                    if ($discipline === 'ebike' && $rollups['ebike_cycling'] === 'exclude') {
+                        continue;
+                    }
+
+                    foreach ($this->storedBestEffortSportsForCyclingDiscipline($discipline) as $storedSport) {
+                        $sports[] = $storedSport;
+                    }
+                }
+
+                return array_values(array_unique($sports));
+            }
+
+            $discipline = $this->get($key)['discipline'] ?? null;
+
+            if ($discipline === null || ! in_array($discipline, $enabledDisciplines, true)) {
+                return [];
+            }
+
+            return $this->storedBestEffortSportsForCyclingDiscipline($discipline);
+        }
+
+        return [];
+    }
+
+    /**
+     * Apply authoritative Activity scoping for a Best Effort board, enforcing outdoor-only eligibility
+     * alongside the user's trail-in-running-PRs and enabled cycling discipline settings.
+     *
+     * @param  Builder<Activity>  $query
+     * @return Builder<Activity>
+     */
+    public function applyBestEffortScope(
+        Builder $query,
+        string $sportKey,
+        ?string $environment = null,
+        ?string $terrain = null,
+    ): Builder {
+        $key = $this->normalizeKey($sportKey);
+        $profile = $this->get($key)['best_effort_profile'] ?? null;
+
+        if ($profile === null) {
+            return $query->whereRaw('1 = 0');
+        }
+
+        $this->applyScope($query, $key, $environment, $terrain);
+        $query->where('is_indoor', false);
+
+        $effectiveExpr = 'COALESCE(discipline_override, sport_discipline)';
+        $config = $this->resolvedConfig();
+
+        if ($profile === 'running') {
+            if (in_array($key, ['running', 'road_running'], true) && ! $config['best_efforts']['trail_in_running_prs']) {
+                $query->whereRaw("COALESCE(discipline_override, sport_discipline, '') != ?", ['trail']);
+            }
+
+            return $query;
+        }
+
+        $enabledDisciplines = $this->enabledBestEffortCyclingDisciplines();
+
+        if ($key === 'cycling') {
+            if ($config['rollups']['ebike_cycling'] === 'exclude') {
+                $enabledDisciplines = array_values(array_filter(
+                    $enabledDisciplines,
+                    static fn (string $discipline): bool => $discipline !== 'ebike',
+                ));
+            }
+
+            if ($enabledDisciplines === []) {
+                return $query->whereRaw('1 = 0');
+            }
+
+            $placeholders = implode(', ', array_fill(0, count($enabledDisciplines), '?'));
+
+            return $query->whereRaw("{$effectiveExpr} IN ({$placeholders})", $enabledDisciplines);
+        }
+
+        $requiredDiscipline = $this->get($key)['discipline'] ?? null;
+
+        if ($requiredDiscipline === null || ! in_array($requiredDiscipline, $enabledDisciplines, true)) {
+            return $query->whereRaw('1 = 0');
+        }
+
+        return $query->whereRaw("{$effectiveExpr} = ?", [$requiredDiscipline]);
+    }
+
+    /**
+     * Deduplicate BestEffort rows by (activity_id, distance_key), preferring the canonical sport key
+     * for the board/activity, then sport preference order, non-excluded status, fastest effective time, and ID.
+     *
+     * @param  iterable<BestEffort>  $efforts
+     * @param  list<string>  $bestEffortSports
+     * @return list<BestEffort>
+     */
+    public function deduplicateBestEfforts(iterable $efforts, string $sportKey, array $bestEffortSports): array
+    {
+        $normalizedBoardKey = $this->normalizeKey($sportKey);
+        /** @var array<string, int> $preferredSportOrder */
+        $preferredSportOrder = array_flip($bestEffortSports);
+        $fallbackSport = $bestEffortSports[0] ?? null;
+
+        /** @var array<string, BestEffort> $selected */
+        $selected = [];
+
+        foreach ($efforts as $effort) {
+            $dedupeKey = "{$effort->activity_id}:{$effort->distance_key}";
+
+            if (! isset($selected[$dedupeKey])) {
+                $selected[$dedupeKey] = $effort;
+
+                continue;
+            }
+
+            if ($this->compareDuplicateBestEfforts(
+                $effort,
+                $selected[$dedupeKey],
+                $normalizedBoardKey,
+                $preferredSportOrder,
+                $fallbackSport,
+            ) < 0) {
+                $selected[$dedupeKey] = $effort;
+            }
+        }
+
+        return array_values($selected);
     }
 
     /**
@@ -901,6 +1060,132 @@ class SportRegistry
             static fn (array $item): string => $item['value'],
             $this->disciplinesForCategory($sportCategory),
         );
+    }
+
+    /**
+     * Cycling disciplines that are both enabled in best-effort settings and marked with the
+     * `cycling` best-effort profile in `config/sports.php`.
+     *
+     * @return list<string>
+     */
+    private function enabledBestEffortCyclingDisciplines(): array
+    {
+        $enabled = [];
+
+        foreach ($this->resolvedConfig()['best_efforts']['cycling_disciplines'] as $discipline) {
+            $catalogKey = $this->cyclingDisciplineCatalogKey($discipline);
+
+            if ($catalogKey === null) {
+                continue;
+            }
+
+            if (($this->get($catalogKey)['best_effort_profile'] ?? null) !== 'cycling') {
+                continue;
+            }
+
+            $enabled[] = $discipline;
+        }
+
+        return array_values(array_unique($enabled));
+    }
+
+    private function cyclingDisciplineCatalogKey(string $discipline): ?string
+    {
+        return match ($discipline) {
+            'road' => 'road_cycling',
+            'gravel' => 'gravel_cycling',
+            'mtb' => 'mtb_cycling',
+            'ebike' => 'ebike_cycling',
+            default => null,
+        };
+    }
+
+    /**
+     * Stored `best_efforts.sport` keys accepted for one cycling discipline, canonical key first.
+     *
+     * @return list<string>
+     */
+    private function storedBestEffortSportsForCyclingDiscipline(string $discipline): array
+    {
+        return match ($discipline) {
+            'road' => ['road_biking', 'road_cycling'],
+            'gravel' => ['gravel_cycling'],
+            'mtb' => ['mtb_cycling'],
+            'ebike' => ['ebike_cycling'],
+            default => [],
+        };
+    }
+
+    private function canonicalBestEffortSportForBoard(
+        BestEffort $effort,
+        string $normalizedBoardKey,
+        ?string $fallbackSport,
+    ): ?string {
+        if ($normalizedBoardKey === 'trail_running') {
+            return 'trail_running';
+        }
+
+        if ($effort->relationLoaded('activity')) {
+            return $this->resolveBestEffortSport($effort->activity);
+        }
+
+        return $fallbackSport;
+    }
+
+    /**
+     * Compare two duplicate BestEffort rows for the same (activity_id, distance_key).
+     * Returns < 0 when `$candidate` should replace `$incumbent`.
+     *
+     * @param  array<string, int>  $preferredSportOrder
+     */
+    private function compareDuplicateBestEfforts(
+        BestEffort $candidate,
+        BestEffort $incumbent,
+        string $normalizedBoardKey,
+        array $preferredSportOrder,
+        ?string $fallbackSport,
+    ): int {
+        $canonicalSport = $this->canonicalBestEffortSportForBoard($candidate, $normalizedBoardKey, $fallbackSport);
+
+        if ($canonicalSport !== null) {
+            $candidateCanonical = $candidate->sport === $canonicalSport ? 0 : 1;
+            $incumbentCanonical = $incumbent->sport === $canonicalSport ? 0 : 1;
+
+            if ($candidateCanonical !== $incumbentCanonical) {
+                return $candidateCanonical <=> $incumbentCanonical;
+            }
+        }
+
+        $candidateSportRank = $preferredSportOrder[$candidate->sport] ?? PHP_INT_MAX;
+        $incumbentSportRank = $preferredSportOrder[$incumbent->sport] ?? PHP_INT_MAX;
+
+        if ($candidateSportRank !== $incumbentSportRank) {
+            return $candidateSportRank <=> $incumbentSportRank;
+        }
+
+        $candidateExcludedRank = $candidate->is_excluded ? 1 : 0;
+        $incumbentExcludedRank = $incumbent->is_excluded ? 1 : 0;
+
+        if ($candidateExcludedRank !== $incumbentExcludedRank) {
+            return $candidateExcludedRank <=> $incumbentExcludedRank;
+        }
+
+        $candidateSeconds = $candidate->effectiveSeconds();
+        $incumbentSeconds = $incumbent->effectiveSeconds();
+        $candidatePositiveRank = $candidateSeconds > 0.0 ? 0 : 1;
+        $incumbentPositiveRank = $incumbentSeconds > 0.0 ? 0 : 1;
+
+        if ($candidatePositiveRank !== $incumbentPositiveRank) {
+            return $candidatePositiveRank <=> $incumbentPositiveRank;
+        }
+
+        $timeCmp = $candidateSeconds <=> $incumbentSeconds;
+
+        if ($timeCmp !== 0) {
+            return $timeCmp;
+        }
+
+        return $candidate->id <=> $incumbent->id;
     }
 
     /**

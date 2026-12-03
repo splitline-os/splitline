@@ -79,6 +79,10 @@ export type SharedSportsMeta = {
 
 declare module '@inertiajs/core' {
     export interface InertiaConfig {
+        flashDataType: {
+            mcp_new_token?: string | null;
+            [key: string]: unknown;
+        };
         sharedPageProps: {
             name: string;
             appVersion: string;

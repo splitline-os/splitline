@@ -8,15 +8,27 @@ Report security vulnerabilities privately via [GitHub Security Advisories](https
 
 Splitline stores sensitive biometrics and GNSS routes that can reveal home and workplace locations. When self-hosting, you are responsible for securing access to your instance:
 
-- **Authentication & TLS**: Splitline has no built-in login and serves plain HTTP on port `8080`. Never expose port `8080` directly to the public internet; restrict access and terminate HTTPS upstream.
-- **Reverse proxy headers**: When serving behind HTTPS termination, set the following in `.env` (prefer your proxy's specific IP/CIDR over `*` for `TRUSTED_PROXIES` where known):
+- **Authentication & TLS**: Splitline has no built-in login and serves plain HTTP on port `8080`. Never expose port `8080` directly to the public internet; restrict access and terminate HTTPS upstream. When placing a reverse proxy with forward-auth in front of Splitline, isolate port `8080` so clients cannot bypass proxy auth via direct host access: bind `'127.0.0.1:8080:8080'` for a host-local proxy, or remove `ports:` entirely and place Splitline and your proxy on a shared internal Docker network (`http://splitline:8080`).
+- **Reverse proxy headers**: When serving behind HTTPS termination, set `APP_URL`, `TRUSTED_PROXIES`, and `SESSION_SECURE_COOKIE=true` in `.env`. Prefer your proxy's specific IP/CIDR for `TRUSTED_PROXIES`; **only** use `TRUSTED_PROXIES=*` when the Splitline container is network-isolated behind your reverse proxy (otherwise clients able to reach port `8080` directly can spoof `X-Forwarded-For` headers to bypass `throttle:mcp`):
 
 ```dotenv
 APP_URL=https://splitline.example.com
-TRUSTED_PROXIES=*
+# Prefer your proxy IP/CIDR (e.g. 172.18.0.0/16 or 127.0.0.1); only use * when port 8080 is network-isolated
+TRUSTED_PROXIES=127.0.0.1
 SESSION_SECURE_COOKIE=true
 ```
 
 - **Secrets**: Keep `GARMIN_KEY` in a host `.env` (`chmod 600 .env`) or secret manager; never commit it or bake it into an image. Keep `/data/.app_key` (`0600`) private and back it up alongside your database.
 - **Backups**: Encrypt offsite backups of `splitline_data` (`/data/database.sqlite`) and `splitline_fits` (`/var/www/html/storage/app/private`).
 - **Updates**: Keep your container image updated for OS, runtime, and dependency security patches.
+
+## MCP Server Security
+
+Splitline's built-in MCP server is strictly **read-only** (zero data mutations and zero outbound network calls), but exposes sensitive health and activity telemetry and follows a defense-in-depth model:
+
+- **Web UI vs. `/mcp` Boundary & Port Isolation**: Because Splitline's web UI has no built-in login, `/settings` (including UI token management) is only as protected as the upstream reverse proxy or private network in front of Splitline. Never expose the web UI without upstream authentication. Forward-auth does **not** protect `/settings` if Docker still publishes `8080:8080` on `0.0.0.0` — bind `127.0.0.1:8080:8080` for a host-local reverse proxy, or remove `ports:` entirely and place Splitline on a shared internal Docker network with your proxy. In contrast, the Streamable HTTP `/mcp` endpoint enforces its own Bearer token authentication (`Authorization: Bearer <token>`) and **fails closed** (`401 Unauthorized`) whenever no token is configured (and returns `404` when disabled).
+- **SHA-256 Token Hashing & One-Time Reveal**: Stored tokens generated in Settings (`spl_...`) are persisted in `app_settings` **only** as a SHA-256 hash plus a masked last-4 preview (`spl_••••xxxx`), so database read access does not reveal plaintext tokens and rotating `APP_KEY` never invalidates tokens. On generation or rotation, the one-time plaintext reveal is delivered via an encrypted, short-lived session payload consumed only on `/settings` with `Cache-Control: no-store` response headers. When `MCP_TOKEN` is set in `.env`, it takes precedence, locks UI token rotation/revocation, and is compared using constant-time SHA-256 `hash_equals` (use a high-entropy secret of at least 32 characters).
+- **Environment Hard Ceilings**: `MCP_ENABLED` and `MCP_WEB_ENABLED` act as hard ceilings. Setting `MCP_ENABLED=false` or `MCP_WEB_ENABLED=false` in `.env` cannot be overridden or loosened from `/settings`.
+- **Origin Validation (`ValidateOrigin`)**: `/mcp` validates browser `Origin` headers against `localhost`, `127.0.0.1`, `[::1]`, `APP_URL`, and any comma-separated origins listed in `MCP_ALLOWED_ORIGINS`. Set `APP_URL` to your real HTTPS origin and only list specific trusted origins. **Never set `MCP_ALLOWED_ORIGINS=*`** — a wildcard disables `ValidateOrigin` origin validation completely.
+- **Rate Limiting**: `/mcp` is protected by the `throttle:mcp` rate limiter (`MCP_RATE_LIMIT`, default `120` requests/minute per IP). Configure `TRUSTED_PROXIES` behind a reverse proxy so each client receives its own IP bucket. **Warning:** Only set `TRUSTED_PROXIES=*` when the Splitline container is network-isolated behind your reverse proxy; if clients can reach port `8080` directly, they can spoof `X-Forwarded-For` headers to bypass `throttle:mcp`.
+- **Do Not Place HTTP Basic Auth in Front of `/mcp`**: HTTP Basic Auth consumes the `Authorization` header and breaks `Authorization: Bearer <token>`. When using a reverse proxy with forward-auth (Authelia, Authentik, Cloudflare Access, etc.), isolate port `8080` (loopback or internal Docker network without published `ports:`), protect `/*` (including `/settings`), and exempt **only `/mcp`** over HTTPS.

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Requests\UpdateHealthSourcesRequest;
+use App\Http\Requests\UpdateMcpSettingsRequest;
 use App\Http\Requests\UpdateSegmentsSettingsRequest;
 use App\Http\Requests\UpdateSportsSettingsRequest;
 use App\Http\Requests\UpdateUnitsRequest;
@@ -18,16 +19,26 @@ use App\Services\Sync\QueueStatusService;
 use App\Support\AppSettings;
 use App\Support\HealthSourceRegistry;
 use App\Support\MapConfig;
+use App\Support\McpSettings;
 use App\Support\SportRegistry;
+use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Schema;
 use Inertia\Inertia;
-use Inertia\Response;
+use JsonException;
 use Splitline\Weather\OpenMeteoConfig;
+use Symfony\Component\HttpFoundation\Response;
 
 class SettingsController extends Controller
 {
+    public const string MCP_PENDING_TOKEN_REVEAL_SESSION_KEY = 'mcp_pending_token_reveal';
+
+    private const int MCP_TOKEN_REVEAL_TTL_SECONDS = 60;
+
     public function index(
+        Request $request,
         AppSettings $settings,
         SportRegistry $sports,
         QueueStatusService $queueStatus,
@@ -36,8 +47,15 @@ class SettingsController extends Controller
         MapConfig $maps,
         AutoImportService $autoImport,
         DataExportService $dataExport,
+        McpSettings $mcpSettings,
     ): Response {
-        return Inertia::render('settings/Index', [
+        $revealedToken = $this->consumePendingMcpTokenReveal($request);
+
+        if ($revealedToken !== null) {
+            Inertia::flash('mcp_new_token', $revealedToken);
+        }
+
+        $response = Inertia::render('settings/Index', [
             'unit_system' => $settings->unitSystem(),
             'timezone' => $settings->displayTimezone(),
             'provider' => [
@@ -60,7 +78,12 @@ class SettingsController extends Controller
             'sports_settings' => $sports->settingsPayload(),
             'health_sources' => $healthSources->settingsPayload(),
             'segments_settings' => $this->segmentsSettingsSummary($settings),
-        ]);
+            'mcp' => $mcpSettings->settingsPayload(),
+        ])->toResponse($request);
+
+        $response->headers->set('Cache-Control', 'no-store');
+
+        return $response;
     }
 
     public function updateUnits(UpdateUnitsRequest $request, AppSettings $settings): RedirectResponse
@@ -137,6 +160,98 @@ class SettingsController extends Controller
             'status',
             "Auto-detected climb threshold updated to {$minEfforts} ".($minEfforts === 1 ? 'effort' : 'efforts').'.',
         );
+    }
+
+    public function updateMcp(
+        UpdateMcpSettingsRequest $request,
+        McpSettings $mcpSettings,
+    ): RedirectResponse {
+        $webEnabled = (bool) $request->validated('web_enabled');
+
+        if ($webEnabled && ! $mcpSettings->isWebCeilingOpen()) {
+            return back()->withErrors([
+                'web_enabled' => 'MCP HTTP endpoint is locked off by server environment configuration.',
+            ]);
+        }
+
+        $mcpSettings->setWebEnabled($webEnabled);
+
+        return back()->with(
+            'status',
+            $webEnabled ? 'MCP HTTP endpoint enabled.' : 'MCP HTTP endpoint disabled.',
+        );
+    }
+
+    public function rotateMcpToken(McpSettings $mcpSettings): RedirectResponse
+    {
+        if ($mcpSettings->isTokenManagedByEnv()) {
+            return to_route('settings.index')->withErrors([
+                'mcp_token' => 'MCP bearer token is managed via the MCP_TOKEN environment variable and cannot be rotated here.',
+            ]);
+        }
+
+        $hadToken = $mcpSettings->hasToken();
+        $token = $mcpSettings->generateToken();
+
+        $payload = json_encode([
+            'token' => $token,
+            'expires_at' => now()->addSeconds(self::MCP_TOKEN_REVEAL_TTL_SECONDS)->timestamp,
+        ], JSON_THROW_ON_ERROR);
+
+        session()->put(self::MCP_PENDING_TOKEN_REVEAL_SESSION_KEY, Crypt::encryptString($payload));
+
+        return to_route('settings.index')->with('status', $hadToken ? 'MCP bearer token rotated.' : 'MCP bearer token generated.');
+    }
+
+    public function revokeMcpToken(McpSettings $mcpSettings): RedirectResponse
+    {
+        if ($mcpSettings->isTokenManagedByEnv()) {
+            return back()->withErrors([
+                'mcp_token' => 'MCP bearer token is managed via the MCP_TOKEN environment variable and cannot be revoked here.',
+            ]);
+        }
+
+        $mcpSettings->revokeToken();
+        session()->forget(self::MCP_PENDING_TOKEN_REVEAL_SESSION_KEY);
+
+        return back()->with('status', 'MCP bearer token revoked.');
+    }
+
+    private function consumePendingMcpTokenReveal(Request $request): ?string
+    {
+        if (! $request->hasSession()) {
+            return null;
+        }
+
+        $encrypted = $request->session()->pull(self::MCP_PENDING_TOKEN_REVEAL_SESSION_KEY);
+
+        if (! is_string($encrypted) || $encrypted === '') {
+            return null;
+        }
+
+        try {
+            $decrypted = Crypt::decryptString($encrypted);
+            $decoded = json_decode($decrypted, true, 512, JSON_THROW_ON_ERROR);
+        } catch (DecryptException|JsonException) {
+            return null;
+        }
+
+        if (! is_array($decoded)) {
+            return null;
+        }
+
+        $token = $decoded['token'] ?? null;
+        $expiresAt = $decoded['expires_at'] ?? null;
+
+        if (! is_string($token) || $token === '' || ! is_int($expiresAt)) {
+            return null;
+        }
+
+        if (now()->timestamp > $expiresAt) {
+            return null;
+        }
+
+        return $token;
     }
 
     /**

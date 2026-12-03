@@ -44,16 +44,27 @@ class ActivityDerivedMetricsService
     private const float POSITIVE_SPLIT_THRESHOLD = 0.985;
 
     /**
-     * Compute and persist all derived metrics for an activity.
+     * Compute derived aerobic and pacing metrics in memory without writing to the database.
      *
-     * @param  array<string, mixed>|null  $sensorAnalytics
+     * @return array{
+     *     decoupling_pct: ?float,
+     *     decoupling_metric: ?string,
+     *     decoupling_rating: ?string,
+     *     efficiency_factor: ?float,
+     *     first_half_ef: ?float,
+     *     second_half_ef: ?float,
+     *     pacing_strategy: ?string,
+     *     split_ratio: ?float,
+     *     pace_cv_pct: ?float
+     * }
      */
-    public function computeAndStore(
+    public function compute(
         Activity $activity,
         ?ActivityStream $stream = null,
-        ?array $sensorAnalytics = null,
-    ): ActivityDerivedMetric {
-        $resolvedStream = $stream ?? ($activity->relationLoaded('stream') ? $activity->stream : $activity->stream()->first());
+    ): array {
+        $resolvedStream = $stream ?? ($activity->relationLoaded('stream')
+            ? $activity->stream
+            : $activity->stream()->first(['id', 'activity_id', 'series', 'km_splits']));
 
         $series = is_array($resolvedStream?->series) ? $resolvedStream->series : [];
         $kmSplits = is_array($resolvedStream?->km_splits) ? $resolvedStream->km_splits : [];
@@ -61,7 +72,7 @@ class ActivityDerivedMetricsService
         $aerobic = $this->computeAerobicDecoupling($series);
         $pacing = $this->computePacingStrategy($kmSplits);
 
-        $attributes = [
+        return [
             'decoupling_pct' => $aerobic['decoupling_pct'],
             'decoupling_metric' => $aerobic['decoupling_metric'],
             'decoupling_rating' => $aerobic['decoupling_rating'],
@@ -71,6 +82,23 @@ class ActivityDerivedMetricsService
             'pacing_strategy' => $pacing['pacing_strategy'],
             'split_ratio' => $pacing['split_ratio'],
             'pace_cv_pct' => $pacing['pace_cv_pct'],
+        ];
+    }
+
+    /**
+     * Compute and persist all derived metrics for an activity.
+     *
+     * @param  array<string, mixed>|null  $sensorAnalytics
+     */
+    public function computeAndStore(
+        Activity $activity,
+        ?ActivityStream $stream = null,
+        ?array $sensorAnalytics = null,
+    ): ActivityDerivedMetric {
+        $computed = $this->compute($activity, $stream);
+
+        $attributes = [
+            ...$computed,
             'computed_at' => CarbonImmutable::now('UTC'),
         ];
 

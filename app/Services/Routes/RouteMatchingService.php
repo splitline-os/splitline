@@ -512,6 +512,62 @@ class RouteMatchingService
     }
 
     /**
+     * Mean waypoint offset in meters when a candidate geometry matches a reference route under the
+     * matcher's endpoint, relative-distance and waypoint thresholds (scaled by the reference distance),
+     * or null when it is a different route. Waypoints are compared in order, so reversed routes fail.
+     *
+     * @param  array{start_lat: float, start_lng: float, end_lat: float, end_lng: float, distance_meters: float, waypoints: list<array{0: float, 1: float}>}  $reference
+     * @param  array{start_lat: float, start_lng: float, end_lat: float, end_lng: float, distance_meters: float, waypoints: list<array{0: float, 1: float}>}  $candidate
+     */
+    public static function geometryMatchOffset(array $reference, array $candidate): ?float
+    {
+        if (self::haversineMeters($reference['start_lat'], $reference['start_lng'], $candidate['start_lat'], $candidate['start_lng']) > self::ENDPOINT_MAX_METERS) {
+            return null;
+        }
+
+        if (self::haversineMeters($reference['end_lat'], $reference['end_lng'], $candidate['end_lat'], $candidate['end_lng']) > self::ENDPOINT_MAX_METERS) {
+            return null;
+        }
+
+        $maxDistance = max($reference['distance_meters'], $candidate['distance_meters']);
+
+        if ($maxDistance <= 0.0) {
+            return null;
+        }
+
+        if (abs($reference['distance_meters'] - $candidate['distance_meters']) / $maxDistance > self::MAX_RELATIVE_DISTANCE_DIFF) {
+            return null;
+        }
+
+        if (count($reference['waypoints']) !== self::WAYPOINT_COUNT || count($candidate['waypoints']) !== self::WAYPOINT_COUNT) {
+            return null;
+        }
+
+        $meanLimit = min(120.0, max(45.0, $reference['distance_meters'] * 0.04));
+        $maxLimit = min(450.0, max(150.0, $reference['distance_meters'] * 0.12));
+        $sumDistance = 0.0;
+
+        for ($i = 0; $i < self::WAYPOINT_COUNT; $i++) {
+            $distance = self::haversineMeters(
+                $reference['waypoints'][$i][0],
+                $reference['waypoints'][$i][1],
+                $candidate['waypoints'][$i][0],
+                $candidate['waypoints'][$i][1],
+            );
+
+            if ($distance > $maxLimit) {
+                return null;
+            }
+
+            $sumDistance += $distance;
+        }
+
+        $meanDistance = $sumDistance / self::WAYPOINT_COUNT;
+
+        return $meanDistance <= $meanLimit ? $meanDistance : null;
+    }
+
+    /**
      * @param  list<float>  $values
      */
     public static function median(array $values): float
@@ -820,15 +876,10 @@ class RouteMatchingService
         array $fingerprint,
     ): ?RouteCluster {
         [
-            'start_lat' => $startLat,
-            'start_lng' => $startLng,
-            'end_lat' => $endLat,
-            'end_lng' => $endLng,
             'bbox_min_lat' => $bboxMinLat,
             'bbox_max_lat' => $bboxMaxLat,
             'bbox_min_lng' => $bboxMinLng,
             'bbox_max_lng' => $bboxMaxLng,
-            'waypoints' => $waypoints,
         ] = $fingerprint;
 
         $minDistance = $distanceMeters * (1.0 - self::CANDIDATE_DISTANCE_TOLERANCE);
@@ -844,63 +895,21 @@ class RouteMatchingService
             ->orderBy('id')
             ->get();
 
-        $meanLimit = min(120.0, max(45.0, $distanceMeters * 0.04));
-        $maxLimit = min(450.0, max(150.0, $distanceMeters * 0.12));
-
+        $reference = [...$fingerprint, 'distance_meters' => $distanceMeters];
         $bestCluster = null;
         $bestMeanDistance = INF;
 
         foreach ($candidates as $candidate) {
-            $startDist = self::haversineMeters($startLat, $startLng, $candidate->start_lat, $candidate->start_lng);
+            $meanDist = self::geometryMatchOffset($reference, [
+                'start_lat' => $candidate->start_lat,
+                'start_lng' => $candidate->start_lng,
+                'end_lat' => $candidate->end_lat,
+                'end_lng' => $candidate->end_lng,
+                'distance_meters' => $candidate->distance_meters,
+                'waypoints' => $candidate->waypoints,
+            ]);
 
-            if ($startDist > self::ENDPOINT_MAX_METERS) {
-                continue;
-            }
-
-            $endDist = self::haversineMeters($endLat, $endLng, $candidate->end_lat, $candidate->end_lng);
-
-            if ($endDist > self::ENDPOINT_MAX_METERS) {
-                continue;
-            }
-
-            $maxDistPair = max($distanceMeters, $candidate->distance_meters);
-
-            if ($maxDistPair <= 0.0) {
-                continue;
-            }
-
-            $relativeDiff = abs($distanceMeters - $candidate->distance_meters) / $maxDistPair;
-
-            if ($relativeDiff > self::MAX_RELATIVE_DISTANCE_DIFF) {
-                continue;
-            }
-
-            $candidateWaypoints = $candidate->waypoints;
-
-            if (count($candidateWaypoints) !== self::WAYPOINT_COUNT) {
-                continue;
-            }
-
-            $sumDist = 0.0;
-            $maxWaypointDist = 0.0;
-
-            for ($i = 0; $i < self::WAYPOINT_COUNT; $i++) {
-                $d = self::haversineMeters(
-                    $waypoints[$i][0],
-                    $waypoints[$i][1],
-                    $candidateWaypoints[$i][0],
-                    $candidateWaypoints[$i][1],
-                );
-                $sumDist += $d;
-
-                if ($d > $maxWaypointDist) {
-                    $maxWaypointDist = $d;
-                }
-            }
-
-            $meanDist = $sumDist / self::WAYPOINT_COUNT;
-
-            if ($meanDist <= $meanLimit && $maxWaypointDist <= $maxLimit && $meanDist < $bestMeanDistance) {
+            if ($meanDist !== null && $meanDist < $bestMeanDistance) {
                 $bestMeanDistance = $meanDist;
                 $bestCluster = $candidate;
             }

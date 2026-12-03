@@ -63,38 +63,63 @@ class TrainingReadinessService
         ?SleepRecord $sleepRecord,
         ?HrvRecord $hrvRecord,
         string $timezone,
+        ?CarbonImmutable $asOf = null,
     ): array {
         $selectedDateStr = $selectedDate->format('Y-m-d');
         $isToday = $selectedDateStr === $today->format('Y-m-d');
 
-        $sleepFactor = $this->evaluateLastNightSleep($sleepRecord);
-        $recentSleepResult = $this->evaluateRecentSleep($selectedDate, $sleepRecord, $sleepFactor['score'], $timezone);
-        $recentStressFactor = $this->evaluateRecentStress($selectedDate, $dailyMetric);
+        $effectiveSleepRecord = $sleepRecord;
+
+        if ($asOf !== null && $sleepRecord?->sleep_end_local !== null) {
+            $sleepEnd = CarbonImmutable::parse($sleepRecord->sleep_end_local->format('Y-m-d H:i:s'), $timezone);
+
+            if ($sleepEnd->greaterThan($asOf)) {
+                $effectiveSleepRecord = null;
+            }
+        }
+
+        $sleepFactor = $this->evaluateLastNightSleep($effectiveSleepRecord);
+        $recentSleepResult = $this->evaluateRecentSleep($selectedDate, $effectiveSleepRecord, $sleepFactor['score'], $timezone, $asOf);
+        $recentStressFactor = $this->evaluateRecentStress($selectedDate, $dailyMetric, $asOf);
         $hrvFactor = $this->evaluateHrvStatus($selectedDate, $hrvRecord);
 
-        $windowActivities = Activity::query()
-            ->whereBetween('started_at_local', [
-                $selectedDate->subDays(27)->format('Y-m-d').' 00:00:00',
-                $selectedDateStr.' 23:59:59',
-            ])
-            ->orderBy('started_at_local')
-            ->get([
-                'started_at_local',
-                'duration_seconds',
-                'training_load',
-                'aerobic_te',
-                'anaerobic_te',
-            ]);
+        $windowActivitiesQuery = Activity::query()
+            ->where('started_at_local', '>=', $selectedDate->subDays(27)->format('Y-m-d').' 00:00:00')
+            ->orderBy('started_at_local');
+
+        if ($asOf !== null) {
+            $windowActivitiesQuery->where('started_at_local', '<', $asOf->format('Y-m-d H:i:s'));
+        } else {
+            $windowActivitiesQuery->where('started_at_local', '<=', $selectedDateStr.' 23:59:59');
+        }
+
+        $windowActivities = $windowActivitiesQuery->get([
+            'started_at_local',
+            'duration_seconds',
+            'training_load',
+            'aerobic_te',
+            'anaerobic_te',
+        ]);
+
+        if ($asOf !== null) {
+            $windowActivities = $windowActivities->filter(static function (Activity $activity) use ($asOf, $timezone): bool {
+                $start = CarbonImmutable::parse($activity->started_at_local->format('Y-m-d H:i:s'), $timezone);
+                $end = $start->addSeconds((int) round(max(0.0, $activity->duration_seconds)));
+
+                return $end->lessThanOrEqualTo($asOf);
+            })->values();
+        }
 
         $acuteLoadFactor = $this->evaluateAcuteLoad($selectedDate, $windowActivities, $timezone);
         $recoveryFactor = $this->evaluateRecoveryTime(
             selectedDate: $selectedDate,
             isToday: $isToday,
-            sleepRecord: $sleepRecord,
+            sleepRecord: $effectiveSleepRecord,
             sleepScore: $sleepFactor['score'],
             stressScore: $recentStressFactor['score'],
             activities: $windowActivities,
             timezone: $timezone,
+            asOf: $asOf,
         );
 
         $hasCoreSignal = $sleepFactor['score'] !== null
@@ -225,6 +250,7 @@ class TrainingReadinessService
         ?SleepRecord $lastNight,
         ?int $lastNightScore,
         string $timezone,
+        ?CarbonImmutable $asOf = null,
     ): array {
         $priorRecords = $this->healthSources()->applyScope(SleepRecord::query(), 'sleep')
             ->whereBetween('calendar_date', [
@@ -233,6 +259,17 @@ class TrainingReadinessService
             ])
             ->orderBy('calendar_date')
             ->get();
+
+        if ($asOf !== null) {
+            $priorRecords = $priorRecords->filter(static function (SleepRecord $record) use ($asOf, $timezone): bool {
+                if ($record->sleep_end_local === null) {
+                    return true;
+                }
+
+                return CarbonImmutable::parse($record->sleep_end_local->format('Y-m-d H:i:s'), $timezone)
+                    ->lessThanOrEqualTo($asOf);
+            })->values();
+        }
 
         $threeNightCutoff = $selectedDate->subDays(3)->format('Y-m-d');
         $priorScores = [];
@@ -315,8 +352,11 @@ class TrainingReadinessService
     /**
      * @return array{label: string, tone: string, score: ?int}
      */
-    private function evaluateRecentStress(CarbonImmutable $selectedDate, ?DailyMetric $dailyMetric): array
-    {
+    private function evaluateRecentStress(
+        CarbonImmutable $selectedDate,
+        ?DailyMetric $dailyMetric,
+        ?CarbonImmutable $asOf = null,
+    ): array {
         $priorStress = $this->healthSources()->applyScope(DailyMetric::query(), 'daily_metrics')
             ->whereBetween('calendar_date', [
                 $selectedDate->subDays(3)->format('Y-m-d'),
@@ -328,7 +368,8 @@ class TrainingReadinessService
 
         $values = array_values(array_filter($priorStress, static fn (mixed $v): bool => is_numeric($v)));
 
-        if ($values === [] && $dailyMetric?->avg_stress !== null) {
+        // Avoid leaking full-day post-activity stress into point-in-time pre-activity readiness.
+        if ($values === [] && $asOf === null && $dailyMetric?->avg_stress !== null) {
             $values = [$dailyMetric->avg_stress];
         }
 
@@ -494,9 +535,10 @@ class TrainingReadinessService
         ?int $stressScore,
         $activities,
         string $timezone,
+        ?CarbonImmutable $asOf = null,
     ): array {
         $cutoff = $selectedDate->subDays(5)->startOfDay();
-        $referenceTime = $this->resolveRecoveryReferenceTime($selectedDate, $isToday, $sleepRecord, $activities, $timezone);
+        $referenceTime = $asOf ?? $this->resolveRecoveryReferenceTime($selectedDate, $isToday, $sleepRecord, $activities, $timezone);
 
         $recoveryRate = 1.0;
 
