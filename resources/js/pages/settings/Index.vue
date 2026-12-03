@@ -42,6 +42,9 @@ import AutoImportCard, {
 import DataExportCard, {
     type DataExportSummary,
 } from '@/components/settings/DataExportCard.vue';
+import McpSettingsCard, {
+    type McpSettingsPayload,
+} from '@/components/settings/McpSettingsCard.vue';
 import { formatNumber, formatRelativeTime } from '@/lib/format';
 import {
     backfill as syncBackfill,
@@ -174,6 +177,7 @@ interface SettingsProps {
     };
     health_sources: HealthSourcesPayload;
     segments_settings: SegmentsSettingsPayload;
+    mcp: McpSettingsPayload;
 }
 
 const props = defineProps<SettingsProps>();
@@ -2348,6 +2352,9 @@ function submitSegmentsSettings(): void {
 
             <!-- 4C. Backup, Export & Data Portability -->
             <DataExportCard :summary="data_export" />
+
+            <!-- 4D. MCP Server (AI Clients) -->
+            <McpSettingsCard :mcp="mcp" />
 
             <!-- 5. Data Provider & Environment -->
             <section
