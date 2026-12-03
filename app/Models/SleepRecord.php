@@ -75,6 +75,32 @@ class SleepRecord extends Model
     }
 
     /**
+     * Compute sleep efficiency percentage: sleep / (sleep + awake) * 100.
+     * Returns null when either sleep_seconds or awake_seconds is missing/negative or the total
+     * time in bed (sleep + awake) is <= 0, so missing wake data never produces a misleading
+     * 100.0% score while a 0-sleep night with recorded awake time returns 0.0%.
+     */
+    public function efficiencyPct(): ?float
+    {
+        if (
+            $this->sleep_seconds === null
+            || $this->sleep_seconds < 0
+            || $this->awake_seconds === null
+            || $this->awake_seconds < 0
+        ) {
+            return null;
+        }
+
+        $denominator = $this->sleep_seconds + $this->awake_seconds;
+
+        if ($denominator <= 0) {
+            return null;
+        }
+
+        return round(($this->sleep_seconds / $denominator) * 100.0, 1);
+    }
+
+    /**
      * Extract Garmin's overall sleep quality qualifier (e.g. EXCELLENT, GOOD, FAIR, POOR) from the raw payload.
      */
     public function qualityQualifier(): ?string

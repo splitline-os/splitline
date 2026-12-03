@@ -1454,20 +1454,21 @@ class EnduranceHubService
      */
     private function queryRunningBestEfforts(string $sportKey, string $environment, string $terrain): Collection
     {
-        $config = $this->sports->resolvedConfig();
-        $beSports = match (true) {
-            $sportKey === 'trail_running' => ['trail_running', 'running'],
-            $sportKey === 'running' && $config['best_efforts']['trail_in_running_prs'] => ['running', 'trail_running'],
-            default => ['running'],
-        };
+        $beSports = $this->sports->bestEffortSportsFor($sportKey);
 
-        return BestEffort::query()
+        if ($beSports === []) {
+            return new Collection;
+        }
+
+        $efforts = BestEffort::query()
             ->whereIn('sport', $beSports)
             ->whereHas('activity', function (Builder $query) use ($sportKey, $environment, $terrain): void {
-                $this->sports->applyScope($query, $sportKey, $environment, $terrain);
+                $this->sports->applyBestEffortScope($query, $sportKey, $environment, $terrain);
             })
-            ->with('activity:id,name,started_at_local,distance_meters,location_name')
+            ->with('activity:id,name,started_at_local,distance_meters,location_name,sport_category,sport_discipline,discipline_override,is_indoor')
             ->get();
+
+        return new Collection($this->sports->deduplicateBestEfforts($efforts->all(), $sportKey, $beSports));
     }
 
     /**
@@ -2192,53 +2193,47 @@ class EnduranceHubService
      */
     private function buildCyclingBestEfforts(string $sportKey, string $environment, string $terrain): ?array
     {
-        $config = $this->sports->resolvedConfig();
-        $enabledDisciplines = $config['best_efforts']['cycling_disciplines'];
-
-        if ($enabledDisciplines === []) {
-            return null;
-        }
-
-        $beSports = match ($sportKey) {
-            'cycling' => array_values(array_filter(array_map(
-                static fn (string $disc): ?string => match ($disc) {
-                    'road' => 'road_biking',
-                    'gravel' => 'gravel_cycling',
-                    'mtb' => 'mtb_cycling',
-                    'ebike' => 'ebike_cycling',
-                    default => null,
-                },
-                $enabledDisciplines,
-            ))),
-            'road_cycling' => in_array('road', $enabledDisciplines, true) ? ['road_biking', 'road_cycling'] : [],
-            'gravel_cycling' => in_array('gravel', $enabledDisciplines, true) ? ['gravel_cycling'] : [],
-            'mtb_cycling' => in_array('mtb', $enabledDisciplines, true) ? ['mtb_cycling'] : [],
-            'ebike_cycling' => in_array('ebike', $enabledDisciplines, true) ? ['ebike_cycling'] : [],
-            default => [],
-        };
+        $beSports = $this->sports->bestEffortSportsFor($sportKey);
 
         if ($beSports === []) {
             return null;
         }
 
         $efforts = BestEffort::query()
-            ->with('activity:id,name,is_indoor')
+            ->with('activity:id,name,sport_category,sport_discipline,discipline_override,is_indoor')
             ->whereIn('sport', $beSports)
             ->whereIn('distance_key', array_keys(self::CYCLING_DISTANCE_LABELS))
             ->whereHas('activity', function (Builder $query) use ($sportKey, $environment, $terrain): void {
-                $this->sports->applyScope($query, $sportKey, $environment, $terrain);
+                $this->sports->applyBestEffortScope($query, $sportKey, $environment, $terrain);
             })
             ->orderByRaw('COALESCE(override_seconds, elapsed_seconds) ASC')
             ->orderBy('achieved_at')
             ->orderBy('id')
             ->get();
 
+        $dedupedEfforts = $this->sports->deduplicateBestEfforts($efforts->all(), $sportKey, $beSports);
+        usort($dedupedEfforts, static function (BestEffort $a, BestEffort $b): int {
+            $cmp = $a->effectiveSeconds() <=> $b->effectiveSeconds();
+
+            if ($cmp !== 0) {
+                return $cmp;
+            }
+
+            $dateCmp = $a->achieved_at->getTimestamp() <=> $b->achieved_at->getTimestamp();
+
+            if ($dateCmp !== 0) {
+                return $dateCmp;
+            }
+
+            return $a->id <=> $b->id;
+        });
+
         /** @var array<string, BestEffort> $bestByKey */
         $bestByKey = [];
         /** @var array<string, list<BestEffort>> $excludedByKey */
         $excludedByKey = [];
 
-        foreach ($efforts as $effort) {
+        foreach ($dedupedEfforts as $effort) {
             if ($effort->is_excluded) {
                 $excludedByKey[$effort->distance_key][] = $effort;
 
