@@ -134,6 +134,7 @@ it('executes SyncGarminJob against the existing SyncRun without creating duplica
     config([
         'services.garmin.key' => 'test-garmin-key',
         'services.garmin.base_url' => 'https://personal.connectapi.garmin.com',
+        'services.garmin.rate_limit.max_requests_per_minute' => 0,
         'app.display_timezone' => 'Pacific/Auckland',
     ]);
 
@@ -261,9 +262,13 @@ it('resumes from the latest failed backfill cursor while preserving original unt
         'cursor_date' => '2026-10-01',
         'until_date' => '2026-08-24',
         'initial_setup_completed' => true,
+        'include_intraday_hr' => true,
     ]);
 
-    $this->postJson(route('sync.backfill'), ['range' => 'resume'])
+    $this->postJson(route('sync.backfill'), [
+        'range' => 'resume',
+        'include_intraday_hr' => false,
+    ])
         ->assertStatus(202)
         ->assertJson([
             'status' => 'running',
@@ -275,11 +280,13 @@ it('resumes from the latest failed backfill cursor while preserving original unt
     $resumedRun = SyncRun::query()->latest('id')->firstOrFail();
 
     expect($resumedRun->until_date)->toBe('2026-08-24')
-        ->and($resumedRun->initial_setup_completed)->toBeTrue();
+        ->and($resumedRun->initial_setup_completed)->toBeTrue()
+        ->and($resumedRun->include_intraday_hr)->toBeTrue();
 
     Queue::assertPushed(SyncGarminBackfillJob::class, function (SyncGarminBackfillJob $job): bool {
         return $job->untilDate === '2026-08-24'
-            && $job->includeInitialSetup === false;
+            && $job->includeInitialSetup === false
+            && $job->includeIntradayHr === true;
     });
 });
 
@@ -404,6 +411,7 @@ it('self-chains SyncGarminBackfillJob across chunks until the target date is rea
     config([
         'services.garmin.key' => 'test-garmin-key',
         'services.garmin.base_url' => 'https://personal.connectapi.garmin.com',
+        'services.garmin.rate_limit.max_requests_per_minute' => 0,
         'app.display_timezone' => 'Pacific/Auckland',
     ]);
 
@@ -496,6 +504,7 @@ it('dispatches auto-synced stream and weather jobs onto dedicated lower-priority
     config([
         'services.garmin.key' => 'test-garmin-key',
         'services.garmin.base_url' => 'https://personal.connectapi.garmin.com',
+        'services.garmin.rate_limit.max_requests_per_minute' => 0,
         'services.garmin.auto_sync_streams' => true,
         'services.open_meteo.enabled' => true,
         'services.open_meteo.auto_sync' => true,
@@ -649,6 +658,7 @@ it('stops an in-flight backfill chunk cleanly without overwriting interrupted st
     config([
         'services.garmin.key' => 'test-garmin-key',
         'services.garmin.base_url' => 'https://personal.connectapi.garmin.com',
+        'services.garmin.rate_limit.max_requests_per_minute' => 0,
         'app.display_timezone' => 'Pacific/Auckland',
     ]);
 
@@ -715,6 +725,7 @@ it('queues missing enrichment on the first resumed chunk even when initial_setup
     config([
         'services.garmin.key' => 'test-garmin-key',
         'services.garmin.base_url' => 'https://personal.connectapi.garmin.com',
+        'services.garmin.rate_limit.max_requests_per_minute' => 0,
         'services.garmin.auto_sync_streams' => true,
         'services.open_meteo.enabled' => true,
         'services.open_meteo.auto_sync' => true,
@@ -781,6 +792,7 @@ it('queues missing FIT streams and weather upgrades for existing activities in t
     config([
         'services.garmin.key' => 'test-garmin-key',
         'services.garmin.base_url' => 'https://personal.connectapi.garmin.com',
+        'services.garmin.rate_limit.max_requests_per_minute' => 0,
         'services.garmin.auto_sync_streams' => true,
         'services.open_meteo.enabled' => true,
         'services.open_meteo.auto_sync' => true,
@@ -887,4 +899,102 @@ it('queues missing FIT streams and weather upgrades for existing activities in t
         SyncActivityWeatherJob::class,
         fn (SyncActivityWeatherJob $job): bool => $job->activityId === $needsWeatherUpgrade->id,
     );
+});
+
+it('skips a delayed SyncGarminJob when superseded by a newer active sync run', function () {
+    Http::preventStrayRequests();
+    config([
+        'services.garmin.key' => 'test-garmin-key',
+        'services.garmin.rate_limit.max_requests_per_minute' => 0,
+    ]);
+    $this->travelTo(CarbonImmutable::parse('2026-11-21 15:00:00'));
+
+    $olderRun = SyncRun::factory()->create([
+        'type' => 'incremental',
+        'status' => 'running',
+        'started_at' => CarbonImmutable::now()->subMinutes(15),
+        'finished_at' => null,
+    ]);
+    $olderRun->forceFill(['updated_at' => CarbonImmutable::now()->subMinutes(15)])->save();
+
+    $newerBackfill = SyncRun::factory()->create([
+        'type' => 'backfill',
+        'status' => 'running',
+        'started_at' => CarbonImmutable::now()->subMinute(),
+        'finished_at' => null,
+        'cursor_date' => '2026-11-21',
+    ]);
+
+    (new SyncGarminJob($olderRun->id))->handle(app(GarminSyncService::class));
+
+    $olderRun->refresh();
+    expect($olderRun->status)->toBe('interrupted')
+        ->and($olderRun->finished_at)->not->toBeNull()
+        ->and($olderRun->error_message)->toBe('Superseded by a newer sync run.')
+        ->and($newerBackfill->refresh()->status)->toBe('running');
+
+    Http::assertNothingSent();
+});
+
+it('passes include_intraday_hr through POST /sync/backfill and clamps legacy windowsPerChunk values in SyncGarminBackfillJob', function () {
+    Queue::fake([SyncGarminBackfillJob::class]);
+    Http::preventStrayRequests();
+    $this->travelTo(CarbonImmutable::parse('2026-11-21 15:00:00', 'Pacific/Auckland'));
+
+    config([
+        'services.garmin.key' => 'test-garmin-key',
+        'services.garmin.base_url' => 'https://personal.connectapi.garmin.com',
+        'services.garmin.rate_limit.max_requests_per_minute' => 0,
+        'app.display_timezone' => 'Pacific/Auckland',
+    ]);
+
+    $this->postJson(route('sync.backfill'), [
+        'range' => '90d',
+        'include_intraday_hr' => true,
+    ])->assertStatus(202);
+
+    Queue::assertPushed(SyncGarminBackfillJob::class, function (SyncGarminBackfillJob $job): bool {
+        return $job->includeIntradayHr === true
+            && $job->windowsPerChunk === SyncGarminBackfillJob::MAX_WINDOWS_PER_CHUNK;
+    });
+
+    // Legacy queued backfill job with windowsPerChunk: 6 must clamp to MAX_WINDOWS_PER_CHUNK (2)
+    Queue::fake([SyncGarminBackfillJob::class]);
+
+    $header = rtrim(strtr(base64_encode('{"alg":"RS256","typ":"JWT"}'), '+/', '-_'), '=');
+    $payload = rtrim(strtr(base64_encode(json_encode(['exp' => CarbonImmutable::now()->addHours(24)->getTimestamp()], JSON_THROW_ON_ERROR)), '+/', '-_'), '=');
+    $jwt = "{$header}.{$payload}.sig";
+
+    Http::fake(function (Request $request) use ($jwt) {
+        if (str_contains($request->url(), '/personalapitoken-service/')) {
+            return Http::response($jwt, 200);
+        }
+
+        return Http::response([], 200);
+    });
+
+    $legacyRun = SyncRun::query()->create([
+        'provider' => 'garmin_personal',
+        'type' => 'backfill',
+        'status' => 'running',
+        'started_at' => CarbonImmutable::now(),
+        'cursor_date' => '2026-11-21',
+        'until_date' => '2026-08-01',
+        'initial_setup_completed' => true,
+        'items_synced' => 0,
+    ]);
+
+    (new SyncGarminBackfillJob(
+        syncRunId: $legacyRun->id,
+        untilDate: '2026-08-01',
+        includeInitialSetup: false,
+        windowsPerChunk: 6,
+    ))->handle(app(GarminSyncService::class));
+
+    // Only 2 windows processed (2026-10-25..2026-11-21 and 2026-09-27..2026-10-24) -> cursor = 2026-09-26
+    expect($legacyRun->refresh()->cursor_date)->toBe('2026-09-26');
+
+    Queue::assertPushed(SyncGarminBackfillJob::class, function (SyncGarminBackfillJob $next): bool {
+        return $next->windowsPerChunk === SyncGarminBackfillJob::MAX_WINDOWS_PER_CHUNK;
+    });
 });

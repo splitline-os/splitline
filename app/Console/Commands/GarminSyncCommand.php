@@ -18,7 +18,8 @@ class GarminSyncCommand extends Command
         {--days=7 : Number of recent days to sync incrementally}
         {--backfill : Run full all-time resumable history backfill}
         {--from= : Optional YYYY-MM-DD date to resume backfill from}
-        {--until= : Optional earliest YYYY-MM-DD date to stop backfill at}';
+        {--until= : Optional earliest YYYY-MM-DD date to stop backfill at}
+        {--with-intraday-hr : Also fetch per-day intraday heart-rate curves during backfill}';
 
     /**
      * The console command description.
@@ -86,9 +87,11 @@ class GarminSyncCommand extends Command
             $this->components->twoColumnDetail($message, 'running');
         };
 
+        $includeIntradayHr = (bool) $this->option('with-intraday-hr');
+
         try {
             $syncRun = $isBackfill
-                ? $syncService->syncBackfill($fromDate, $onProgress, $untilDate)
+                ? $syncService->syncBackfill($fromDate, $onProgress, $untilDate, $includeIntradayHr)
                 : $syncService->syncIncremental($days, $onProgress);
         } catch (Throwable $exception) {
             $this->components->error('Garmin sync failed: '.$exception->getMessage());
@@ -98,7 +101,12 @@ class GarminSyncCommand extends Command
 
         $elapsedSeconds = round(microtime(true) - $startedAt, 2);
 
-        $this->components->info('Garmin sync completed successfully.');
+        if ($syncRun->status === 'completed') {
+            $this->components->info('Garmin sync completed successfully.');
+        } else {
+            $this->components->warn("Garmin sync ended without completing (status: {$syncRun->status}).");
+        }
+
         $this->components->twoColumnDetail('Type', (string) $syncRun->type);
         $this->components->twoColumnDetail('Status', (string) $syncRun->status);
         $this->components->twoColumnDetail('Items Synced', (string) $syncRun->items_synced);

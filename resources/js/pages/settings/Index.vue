@@ -34,6 +34,7 @@ import {
     updateUnits,
 } from '@/actions/App/Http/Controllers/SettingsController';
 import AppearanceTabs from '@/components/AppearanceTabs.vue';
+import InfoPopover from '@/components/InfoPopover.vue';
 import { useEnrichmentQueueFeed } from '@/composables/useEnrichmentQueueFeed';
 import AutoImportCard, {
     type AutoImportStatus,
@@ -94,6 +95,7 @@ interface BackfillSummary {
     can_resume: boolean;
     resume_cursor_date: string | null;
     resume_until_date: string | null;
+    resume_include_intraday_hr?: boolean;
     last_error: string | null;
 }
 
@@ -239,31 +241,75 @@ type BackfillRange = '90d' | '1y' | '3y' | 'all';
 const BACKFILL_RANGE_OPTIONS: Array<{
     value: BackfillRange;
     label: string;
+    estimate: string;
+    estimateWithIntradayHr: string;
 }> = [
-    { value: '90d', label: 'Last 90 days' },
-    { value: '1y', label: 'Last 1 year' },
-    { value: '3y', label: 'Last 3 years' },
-    { value: 'all', label: 'All history' },
+    {
+        value: '90d',
+        label: 'Last 90 days',
+        estimate: 'Typically takes ~3–4 minutes in the background.',
+        estimateWithIntradayHr:
+            'Typically takes ~5 minutes with intraday HR curves enabled.',
+    },
+    {
+        value: '1y',
+        label: 'Last 1 year',
+        estimate:
+            'Because Garmin rate-limits API requests, this typically takes ~10–15 minutes in the background.',
+        estimateWithIntradayHr:
+            'Because Garmin rate-limits API requests, this typically takes ~15–20 minutes with intraday HR curves enabled.',
+    },
+    {
+        value: '3y',
+        label: 'Last 3 years',
+        estimate:
+            'Because Garmin rate-limits API requests, this typically takes ~30–40 minutes in the background.',
+        estimateWithIntradayHr:
+            'Because Garmin rate-limits API requests, this typically takes ~45–60 minutes with intraday HR curves enabled.',
+    },
+    {
+        value: 'all',
+        label: 'All history',
+        estimate:
+            'Fetches every activity and full daily telemetry across your entire Garmin account and can take several hours for older accounts.',
+        estimateWithIntradayHr:
+            'Fetches every activity, full daily telemetry, and daily intraday HR curves across your entire Garmin account. Expect several hours and significant database growth for older accounts.',
+    },
 ];
 
 const selectedBackfillRange = ref<BackfillRange>('1y');
+const includeIntradayHr = ref<boolean>(
+    Boolean(props.backfill.resume_include_intraday_hr),
+);
 const confirmingBackfillRange = ref<BackfillRange | null>(null);
 const isBackfillPosting = ref(false);
 
-const selectedBackfillRangeLabel = computed<string>(
+const syncScheduledWindowDays = computed<number>(
+    () => page.props.sync?.scheduled_window_days ?? 2,
+);
+const syncWindowDays = computed<number>(
+    () => page.props.sync?.window_days ?? 7,
+);
+const syncWeightWindowDays = computed<number>(
+    () => page.props.sync?.weight_window_days ?? 31,
+);
+
+const selectedBackfillOption = computed(
     () =>
         BACKFILL_RANGE_OPTIONS.find(
             (option) => option.value === selectedBackfillRange.value,
-        )?.label ?? selectedBackfillRange.value,
+        ) ?? BACKFILL_RANGE_OPTIONS[0],
+);
+
+const selectedBackfillEstimate = computed<string>(() =>
+    includeIntradayHr.value
+        ? selectedBackfillOption.value.estimateWithIntradayHr
+        : selectedBackfillOption.value.estimate,
 );
 
 function selectBackfillRange(range: BackfillRange): void {
     selectedBackfillRange.value = range;
     confirmingBackfillRange.value = null;
-}
-
-function isHeavyBackfillRange(range: BackfillRange): boolean {
-    return range === '3y' || range === 'all';
 }
 
 interface LiveSyncSnapshot {
@@ -520,13 +566,7 @@ function requestBackfill(): void {
         return;
     }
 
-    if (isHeavyBackfillRange(selectedBackfillRange.value)) {
-        confirmingBackfillRange.value = selectedBackfillRange.value;
-
-        return;
-    }
-
-    triggerBackfill(selectedBackfillRange.value);
+    confirmingBackfillRange.value = selectedBackfillRange.value;
 }
 
 function triggerBackfill(range: BackfillRange | 'resume'): void {
@@ -538,7 +578,10 @@ function triggerBackfill(range: BackfillRange | 'resume'): void {
 
     router.post(
         syncBackfill.url(),
-        { range },
+        {
+            range,
+            include_intraday_hr: includeIntradayHr.value,
+        },
         {
             preserveScroll: true,
             onStart: () => {
@@ -2388,8 +2431,12 @@ function submitSegmentsSettings(): void {
                             v-else
                             class="mt-1 text-xs text-zinc-500 dark:text-zinc-400"
                         >
-                            Background sync imports activities, wellness
-                            metrics, and route data.
+                            Automatic sync checks the last
+                            {{ syncScheduledWindowDays }} days of all metrics
+                            every 30 minutes (with a daily
+                            {{ syncWindowDays }}-day sweep and a
+                            {{ syncWeightWindowDays }}-day weight window), or on
+                            demand via Sync Now.
                         </p>
                     </div>
                 </div>
@@ -2401,7 +2448,7 @@ function submitSegmentsSettings(): void {
                     <div
                         class="flex flex-wrap items-start justify-between gap-3"
                     >
-                        <div class="space-y-1">
+                        <div class="min-w-0 flex-1 space-y-1">
                             <div
                                 class="flex items-center gap-1.5 font-mono text-[10px] tracking-wider text-zinc-500 uppercase dark:text-zinc-400"
                             >
@@ -2409,10 +2456,13 @@ function submitSegmentsSettings(): void {
                                 Historical Backfill
                             </div>
                             <p class="text-xs text-zinc-500 dark:text-zinc-400">
-                                Pulls older activities and daily health history
-                                (sleep, HRV, VO2 Max, Fitness Age, and weight)
-                                from {{ provider.name }} in resumable background
-                                chunks.
+                                Re-syncs {{ provider.name }} telemetry for the
+                                selected range (activities, daily summaries,
+                                body battery, hydration, sleep &amp; sleep need,
+                                HRV, VO2 Max, weight &amp; goals, and daily
+                                Fitness Age), upserting and replacing local
+                                provider records so source edits stay in sync.
+                                Runs in resumable background chunks.
                             </p>
                         </div>
 
@@ -2495,11 +2545,15 @@ function submitSegmentsSettings(): void {
                                 "
                                 type="button"
                                 :disabled="!provider.configured"
-                                :title="
+                                :title="`${
                                     backfill.resume_until_date
                                         ? `Resumes back to ${backfill.resume_until_date}`
                                         : 'Resumes all-time history backfill'
-                                "
+                                }${
+                                    backfill.resume_include_intraday_hr
+                                        ? ' (with intraday HR curves)'
+                                        : ''
+                                }`"
                                 class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-2 text-xs font-medium text-zinc-900 transition-colors hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-55 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700"
                                 @click="triggerBackfill('resume')"
                             >
@@ -2534,22 +2588,76 @@ function submitSegmentsSettings(): void {
                         </div>
                     </div>
 
-                    <!-- Inline Confirmation for Heavy Backfills (3y / all) -->
+                    <!-- Opt-in Intraday HR Curves -->
+                    <div class="mt-3 flex items-center gap-1.5 text-xs">
+                        <label
+                            class="inline-flex cursor-pointer items-center gap-2 text-zinc-600 dark:text-zinc-400"
+                        >
+                            <input
+                                v-model="includeIntradayHr"
+                                type="checkbox"
+                                :disabled="isAnySyncRunning"
+                                class="size-3.5 cursor-pointer rounded border-zinc-300 accent-zinc-900 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700 dark:accent-zinc-100"
+                            />
+                            <span>
+                                Include per-day intraday heart-rate curves
+                                <span class="text-zinc-400 dark:text-zinc-500">
+                                    (optional)
+                                </span>
+                            </span>
+                        </label>
+                        <InfoPopover
+                            title="Intraday Heart-Rate Curves"
+                            summary="Fetches 24-hour heart-rate samples (up to 288 points per day) for historical dates in the selected backfill range."
+                            :details="[
+                                {
+                                    label: 'What uses it',
+                                    text: 'Only the 24-hour Heart Rate chart on the Dashboard when browsing older calendar dates.',
+                                },
+                                {
+                                    label: 'What works without it',
+                                    text: 'Daily resting, min, and max HR, the Resting Heart Rate trend page, and all workout HR streams, zones, and training load still sync in full.',
+                                },
+                                {
+                                    label: 'Trade-off',
+                                    text: 'Adds 1 API call per day (roughly 40% slower backfills) and stores extra JSON in daily_metrics for every day synced.',
+                                },
+                            ]"
+                            note="Automatic sync already fetches intraday heart-rate curves for recent days, so most users can leave this unchecked unless they browse older Dashboard dates."
+                            size="sm"
+                        />
+                    </div>
+
+                    <!-- Inline Confirmation for Backfill -->
                     <div
                         v-if="
                             confirmingBackfillRange !== null &&
                             !isAnySyncRunning
                         "
-                        class="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/8 px-3.5 py-2.5 text-xs dark:border-amber-500/25 dark:bg-amber-500/10"
+                        class="mt-3 flex flex-col gap-3 rounded-lg border border-amber-500/30 bg-amber-500/8 px-3.5 py-3 text-xs sm:flex-row sm:items-center sm:justify-between dark:border-amber-500/25 dark:bg-amber-500/10"
                     >
-                        <p class="text-amber-800 dark:text-amber-200">
-                            Backfilling
-                            <strong class="font-medium">{{
-                                selectedBackfillRangeLabel
-                            }}</strong>
-                            may take several minutes and will run in the
-                            background.
-                        </p>
+                        <div
+                            class="space-y-1 text-amber-800 dark:text-amber-200"
+                        >
+                            <p>
+                                Confirm full backfill for
+                                <strong class="font-medium">{{
+                                    selectedBackfillOption.label
+                                }}</strong
+                                >. This checks every metric daily (including
+                                detailed sleep, weight, and Fitness Age{{
+                                    includeIntradayHr
+                                        ? ', plus intraday HR curves'
+                                        : ''
+                                }}) and updates or replaces existing
+                                {{ provider.name }} records in that range.
+                            </p>
+                            <p class="text-amber-700/90 dark:text-amber-300/90">
+                                {{ selectedBackfillEstimate }} Scheduled
+                                incremental syncs and FIT-stream/weather
+                                enrichments pause until the backfill finishes.
+                            </p>
+                        </div>
                         <div class="flex shrink-0 items-center gap-2">
                             <button
                                 type="button"
