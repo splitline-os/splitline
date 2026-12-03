@@ -4,8 +4,13 @@ use App\Services\Export\DataExportService;
 use App\Services\Garmin\GarminSyncService;
 use Illuminate\Support\Facades\Schedule;
 
-Schedule::command('garmin:sync')
+Schedule::command('garmin:sync --days='.GarminSyncService::SCHEDULED_INCREMENTAL_DAYS)
     ->everyThirtyMinutes()
+    ->withoutOverlapping()
+    ->when(fn (): bool => GarminSyncService::isConfigured());
+
+Schedule::command('garmin:sync --days='.GarminSyncService::DEFAULT_INCREMENTAL_DAYS)
+    ->dailyAt('03:15')
     ->withoutOverlapping()
     ->when(fn (): bool => GarminSyncService::isConfigured());
 

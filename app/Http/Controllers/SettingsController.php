@@ -174,6 +174,7 @@ class SettingsController extends Controller
      *     can_resume: bool,
      *     resume_cursor_date: ?string,
      *     resume_until_date: ?string,
+     *     resume_include_intraday_hr: bool,
      *     last_error: ?string
      * }
      */
@@ -185,6 +186,7 @@ class SettingsController extends Controller
                 'can_resume' => false,
                 'resume_cursor_date' => null,
                 'resume_until_date' => null,
+                'resume_include_intraday_hr' => false,
                 'last_error' => null,
             ];
         }
@@ -209,6 +211,7 @@ class SettingsController extends Controller
             'can_resume' => $canResume,
             'resume_cursor_date' => $canResume ? $latestBackfill->cursor_date : null,
             'resume_until_date' => $canResume ? $latestBackfill->until_date : null,
+            'resume_include_intraday_hr' => $canResume && $latestBackfill->include_intraday_hr,
             'last_error' => $latestBackfill?->status === 'failed' ? $latestBackfill->error_message : null,
         ];
     }

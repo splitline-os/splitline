@@ -100,6 +100,9 @@ declare module '@inertiajs/core' {
                 last_synced_at: string | null;
                 error_message: string | null;
                 provider_configured?: boolean;
+                scheduled_window_days?: number;
+                window_days?: number;
+                weight_window_days?: number;
                 enrichments?: EnrichmentQueueJobs;
             };
             flash?: {

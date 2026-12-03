@@ -15,6 +15,7 @@ use DateTimeInterface;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Splitline\ProviderGarminPersonal\GarminPersonalProvider;
 
 class SyncController extends Controller
 {
@@ -35,6 +36,7 @@ class SyncController extends Controller
         }
 
         $syncRun = SyncRun::query()->create([
+            'provider' => GarminPersonalProvider::ID,
             'type' => 'incremental',
             'status' => 'running',
             'started_at' => CarbonImmutable::now(),
@@ -69,6 +71,7 @@ class SyncController extends Controller
         }
 
         $range = is_string($request->validated('range')) ? $request->validated('range') : 'all';
+        $includeIntradayHr = (bool) $request->validated('include_intraday_hr', false);
         $timezone = $settings->displayTimezone();
         $today = CarbonImmutable::now($timezone)->startOfDay();
 
@@ -91,18 +94,21 @@ class SyncController extends Controller
                 $cursorDate = (string) $latestBackfill->cursor_date;
                 $untilDate = $latestBackfill->until_date;
                 $initialSetupCompleted = $latestBackfill->initial_setup_completed;
+                $includeIntradayHr = (bool) $latestBackfill->include_intraday_hr;
             }
         }
 
         SyncRun::supersedePendingBackfills();
 
         $syncRun = SyncRun::query()->create([
+            'provider' => GarminPersonalProvider::ID,
             'type' => 'backfill',
             'status' => 'running',
             'started_at' => CarbonImmutable::now(),
             'cursor_date' => $cursorDate,
             'until_date' => $untilDate,
             'initial_setup_completed' => $initialSetupCompleted,
+            'include_intraday_hr' => $includeIntradayHr,
             'items_synced' => 0,
         ]);
 
@@ -110,6 +116,7 @@ class SyncController extends Controller
             syncRunId: $syncRun->id,
             untilDate: $untilDate,
             includeInitialSetup: ! $initialSetupCompleted,
+            includeIntradayHr: $includeIntradayHr,
         );
 
         $syncRun->refresh();

@@ -82,6 +82,9 @@ class HandleInertiaRequests extends Middleware
      *     last_synced_at: ?string,
      *     error_message: ?string,
      *     provider_configured: bool,
+     *     scheduled_window_days: int,
+     *     window_days: int,
+     *     weight_window_days: int,
      *     enrichments: array{
      *         jobs: array{default: int, streams: int, weather: int, total: int},
      *         has_active_work: bool
@@ -106,6 +109,9 @@ class HandleInertiaRequests extends Middleware
                 'last_synced_at' => null,
                 'error_message' => null,
                 'provider_configured' => $providerConfigured,
+                'scheduled_window_days' => GarminSyncService::SCHEDULED_INCREMENTAL_DAYS,
+                'window_days' => GarminSyncService::DEFAULT_INCREMENTAL_DAYS,
+                'weight_window_days' => GarminSyncService::INCREMENTAL_WEIGHT_MIN_DAYS,
                 'enrichments' => $enrichments,
             ];
         }
@@ -129,6 +135,9 @@ class HandleInertiaRequests extends Middleware
             'last_synced_at' => $lastCompleted?->finished_at?->toIso8601String(),
             'error_message' => $latest?->error_message,
             'provider_configured' => $providerConfigured,
+            'scheduled_window_days' => GarminSyncService::SCHEDULED_INCREMENTAL_DAYS,
+            'window_days' => GarminSyncService::DEFAULT_INCREMENTAL_DAYS,
+            'weight_window_days' => GarminSyncService::INCREMENTAL_WEIGHT_MIN_DAYS,
             'enrichments' => $enrichments,
         ];
     }

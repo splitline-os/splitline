@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Head, Link, router } from '@inertiajs/vue3';
+import { Head, Link, router, usePage } from '@inertiajs/vue3';
 import { ArrowLeft } from '@lucide/vue';
 import type { EChartsOption, SeriesOption } from 'echarts';
 import { computed } from 'vue';
@@ -14,6 +14,7 @@ import type { MetricGlossaryTopic } from '@/lib/metricGlossary';
 import { useUnits } from '@/lib/units';
 import { dashboard } from '@/routes';
 import { show as healthShow } from '@/routes/health';
+import { index as settingsIndex } from '@/routes/settings';
 
 interface HealthMetricProps {
     metric: string;
@@ -42,6 +43,13 @@ interface HealthMetricProps {
 }
 
 const props = defineProps<HealthMetricProps>();
+const page = usePage();
+
+const emptyStateSyncWindowDays = computed<number>(() =>
+    props.metric === 'weight'
+        ? (page.props.sync?.weight_window_days ?? 31)
+        : (page.props.sync?.window_days ?? 7),
+);
 
 const METRIC_INFO_TOPICS: Record<string, MetricGlossaryTopic> = {
     'body-battery': 'body_battery',
@@ -3305,14 +3313,21 @@ const chartOption = computed<EChartsOption>(() => {
                         <p
                             class="mt-1 font-mono text-[11px] text-zinc-400 dark:text-zinc-500"
                         >
-                            Try selecting a wider timeframe or running a sync.
+                            Sync Now pulls the last
+                            {{ emptyStateSyncWindowDays }} days. For older
+                            history, run a Historical Backfill in
+                            <Link
+                                :href="settingsIndex.url()"
+                                class="pointer-events-auto text-zinc-700 underline underline-offset-2 hover:text-zinc-950 dark:text-zinc-300 dark:hover:text-white"
+                                >Settings</Link
+                            >.
                         </p>
                     </div>
                 </div>
             </div>
             <div
                 v-else
-                class="flex h-[320px] flex-col items-center justify-center rounded-lg border border-dashed border-zinc-200/80 text-center dark:border-zinc-800/80"
+                class="flex h-[320px] flex-col items-center justify-center rounded-lg border border-dashed border-zinc-200/80 px-4 text-center dark:border-zinc-800/80"
             >
                 <p class="font-mono text-xs text-zinc-500 dark:text-zinc-400">
                     No {{ title.toLowerCase() }} data for this range.
@@ -3320,7 +3335,13 @@ const chartOption = computed<EChartsOption>(() => {
                 <p
                     class="mt-1 font-mono text-[11px] text-zinc-400 dark:text-zinc-500"
                 >
-                    Try selecting a wider timeframe or running a sync.
+                    Sync Now pulls the last {{ emptyStateSyncWindowDays }} days.
+                    For older history, run a Historical Backfill in
+                    <Link
+                        :href="settingsIndex.url()"
+                        class="text-zinc-700 underline underline-offset-2 hover:text-zinc-950 dark:text-zinc-300 dark:hover:text-white"
+                        >Settings</Link
+                    >.
                 </p>
             </div>
 

@@ -692,7 +692,8 @@ class TelemetryPersistenceService
     }
 
     /**
-     * Upsert a fitness age record; returns true only when fitness_age itself is populated.
+     * Upsert a fitness age record without overwriting stored estimates with nulls;
+     * returns true only when the incoming payload populates fitness_age.
      */
     public function upsertFitnessAge(FitnessAgeData $dto): bool
     {
@@ -700,17 +701,22 @@ class TelemetryPersistenceService
             return false;
         }
 
-        FitnessAgeRecord::query()->updateOrCreate(
-            [
-                'provider' => $dto->provider,
-                'calendar_date' => $dto->calendarDate,
-            ],
+        $updates = array_filter(
             [
                 'chronological_age' => $dto->chronologicalAge,
                 'fitness_age' => $dto->fitnessAge,
                 'previous_fitness_age' => $dto->previousFitnessAge,
                 'components' => $dto->components,
             ],
+            static fn (mixed $value): bool => $value !== null,
+        );
+
+        FitnessAgeRecord::query()->updateOrCreate(
+            [
+                'provider' => $dto->provider,
+                'calendar_date' => $dto->calendarDate,
+            ],
+            $updates,
         );
 
         return $dto->fitnessAge !== null;

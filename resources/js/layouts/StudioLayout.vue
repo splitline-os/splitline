@@ -310,6 +310,10 @@ const isSyncFailed = computed<boolean>(
     () => !isSyncing.value && sync.value?.status === 'failed',
 );
 
+const isSyncInterrupted = computed<boolean>(
+    () => !isSyncing.value && sync.value?.status === 'interrupted',
+);
+
 const syncLabel = computed<string>(() => {
     if (isSyncing.value) {
         return 'Syncing...';
@@ -317,6 +321,10 @@ const syncLabel = computed<string>(() => {
 
     if (isSyncFailed.value) {
         return 'Sync Error';
+    }
+
+    if (isSyncInterrupted.value) {
+        return 'Interrupted';
     }
 
     if (!isProviderConfigured.value) {
@@ -335,6 +343,10 @@ const syncDotClass = computed<string>(() => {
         return 'bg-rose-500';
     }
 
+    if (isSyncInterrupted.value) {
+        return 'bg-amber-500';
+    }
+
     if (!isProviderConfigured.value) {
         return 'bg-zinc-400 dark:bg-zinc-500';
     }
@@ -342,12 +354,23 @@ const syncDotClass = computed<string>(() => {
     return 'bg-emerald-500';
 });
 
+const syncWindowDays = computed<number>(() => sync.value?.window_days ?? 7);
+const syncWeightWindowDays = computed<number>(
+    () => sync.value?.weight_window_days ?? 31,
+);
+
 const syncButtonTooltip = computed<string | undefined>(() => {
     if (!isProviderConfigured.value) {
         return 'Add your data provider credentials to the server configuration to enable syncing.';
     }
 
-    return undefined;
+    if (isSyncInterrupted.value) {
+        return sync.value?.type === 'backfill'
+            ? 'Last historical backfill was interrupted before completing. Resume it in Settings.'
+            : 'Last sync was interrupted before completing. Click Sync Now to run it again.';
+    }
+
+    return `Syncs recent data (last ${syncWindowDays.value} days of health, last ${syncWeightWindowDays.value} days of weight, and new activities). Use Historical Backfill in Settings for older history.`;
 });
 
 const lastSyncedLabel = computed<string>(() =>
@@ -609,17 +632,25 @@ watch(
 
             <div class="flex items-center gap-1.5">
                 <span
-                    v-if="isSyncing || isSyncFailed || hasActiveEnrichments"
+                    v-if="
+                        isSyncing ||
+                        isSyncFailed ||
+                        isSyncInterrupted ||
+                        hasActiveEnrichments
+                    "
                     class="inline-flex items-center gap-1.5 rounded-md border border-zinc-200 bg-zinc-50 px-2 py-1 font-mono text-[10px] text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900/60 dark:text-zinc-300"
                     :title="
                         isSyncFailed
                             ? (sync?.error_message ?? 'Sync failed')
-                            : enrichmentTooltip
+                            : isSyncInterrupted
+                              ? syncButtonTooltip
+                              : enrichmentTooltip
                     "
                 >
                     <span :class="['size-1.5 rounded-full', syncDotClass]" />
                     <span v-if="isSyncing">Syncing</span>
                     <span v-else-if="isSyncFailed">Error</span>
+                    <span v-else-if="isSyncInterrupted">Interrupted</span>
                     <span v-else>{{ activeEnrichmentJobs }}</span>
                 </span>
                 <button

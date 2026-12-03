@@ -28,7 +28,28 @@ class SyncGarminJob implements ShouldQueue
     {
         $syncRun = SyncRun::query()->find($this->syncRunId);
 
-        if ($syncRun === null) {
+        if ($syncRun === null || ! in_array($syncRun->status, ['running', 'queued'], true)) {
+            return;
+        }
+
+        $activeRun = SyncRun::findActive();
+
+        if ($activeRun !== null && $activeRun->id !== $syncRun->id) {
+            $now = CarbonImmutable::now();
+            $message = $activeRun->id > $syncRun->id
+                ? 'Superseded by a newer sync run.'
+                : 'Skipped because another sync run is already active.';
+
+            SyncRun::query()
+                ->whereKey($syncRun->id)
+                ->whereIn('status', ['running', 'queued'])
+                ->update([
+                    'status' => 'interrupted',
+                    'finished_at' => $now,
+                    'error_message' => $message,
+                    'updated_at' => $now,
+                ]);
+
             return;
         }
 

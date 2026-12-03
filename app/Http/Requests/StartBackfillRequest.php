@@ -20,6 +20,7 @@ class StartBackfillRequest extends FormRequest
     {
         return [
             'range' => ['sometimes', 'string', 'in:90d,1y,3y,all,resume'],
+            'include_intraday_hr' => ['sometimes', 'boolean'],
         ];
     }
 }

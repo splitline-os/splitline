@@ -321,6 +321,11 @@ const dateInputRef = ref<HTMLInputElement | null>(null);
 const isSyncStarting = ref(false);
 
 const sync = computed(() => page.props.sync);
+
+const syncWindowDays = computed<number>(() => sync.value?.window_days ?? 7);
+const syncWeightWindowDays = computed<number>(
+    () => sync.value?.weight_window_days ?? 31,
+);
 const isProviderConfigured = computed<boolean>(
     () => sync.value?.provider_configured !== false,
 );
@@ -1684,7 +1689,10 @@ const hrSparklineOption = computed<EChartsOption>(() => {
                     <strong class="font-medium text-zinc-800 dark:text-zinc-200"
                         >Sync Now</strong
                     >
-                    to import your latest health data and activities.
+                    to import recent health data ({{ syncWindowDays }} days,
+                    plus {{ syncWeightWindowDays }} days of weight) and
+                    activities, or run a Historical Backfill in Settings to
+                    import older history.
                 </p>
             </div>
 

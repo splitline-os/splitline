@@ -17,6 +17,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property string|null $cursor_date
  * @property string|null $until_date
  * @property bool $initial_setup_completed
+ * @property bool $include_intraday_hr
  * @property int $items_synced
  * @property string|null $error_message
  * @property CarbonImmutable|null $created_at
@@ -41,6 +42,7 @@ class SyncRun extends Model
         'cursor_date',
         'until_date',
         'initial_setup_completed',
+        'include_intraday_hr',
         'items_synced',
         'error_message',
     ];
@@ -56,6 +58,7 @@ class SyncRun extends Model
             'started_at' => 'immutable_datetime',
             'finished_at' => 'immutable_datetime',
             'initial_setup_completed' => 'boolean',
+            'include_intraday_hr' => 'boolean',
             'items_synced' => 'integer',
         ];
     }
