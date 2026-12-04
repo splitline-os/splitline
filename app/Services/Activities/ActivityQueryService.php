@@ -352,13 +352,19 @@ class ActivityQueryService
             ])
             ->values();
 
-        $allTimeRanks = $isExcluded
-            ? []
-            : $this->resolveBestEffortRanks(array_values($sortedEfforts->all()));
+        $bestEffortMeta = $isExcluded
+            ? ['ranks' => [], 'prs' => []]
+            : $this->resolveBestEffortMeta($activity, array_values($sortedEfforts->all()));
         $bestEfforts = [];
 
         foreach ($sortedEfforts as $effort) {
-            $bestEfforts[] = $this->mapBestEffort($effort, $allTimeRanks[$effort->id] ?? null);
+            $prInfo = $bestEffortMeta['prs'][$effort->distance_key] ?? null;
+            $bestEfforts[] = $this->mapBestEffort(
+                $effort,
+                $bestEffortMeta['ranks'][$effort->id] ?? null,
+                $prInfo['activity_id'] ?? null,
+                $prInfo['seconds'] ?? null,
+            );
         }
 
         $stream = $activity->stream;
@@ -1207,45 +1213,82 @@ class ActivityQueryService
     /**
      * Resolve all-time Top 3 ranks for an activity's non-excluded best efforts in a single query.
      *
+    /**
+     * Resolve all-time Top 3 ranks and #1 PR activity references for each distance in this activity,
+     * applying the same SportRegistry board scope and canonical deduplication as Endurance Hub.
+     *
      * @param  list<BestEffort>  $efforts
-     * @return array<int, int>
+     * @return array{
+     *     ranks: array<int, int>,
+     *     prs: array<string, array{activity_id: int, seconds: float}>
+     * }
      */
-    private function resolveBestEffortRanks(array $efforts): array
+    private function resolveBestEffortMeta(Activity $activity, array $efforts): array
     {
-        if ($efforts === []) {
-            return [];
+        if ($efforts === [] || $activity->is_indoor) {
+            return ['ranks' => [], 'prs' => []];
         }
 
-        $sport = $efforts[0]->sport;
+        $sports = $this->sportRegistry();
+        $config = $sports->resolvedConfig();
+        $discipline = $activity->effectiveDiscipline();
+
+        $boardKey = match (true) {
+            $activity->sport_category === 'running' && $discipline === 'trail' && ! $config['best_efforts']['trail_in_running_prs'] => 'trail_running',
+            $activity->sport_category === 'running' => 'running',
+            $activity->sport_category === 'biking' && $discipline === 'road' => 'road_cycling',
+            $activity->sport_category === 'biking' && $discipline === 'gravel' => 'gravel_cycling',
+            $activity->sport_category === 'biking' && $discipline === 'mtb' => 'mtb_cycling',
+            $activity->sport_category === 'biking' && $discipline === 'ebike' => 'ebike_cycling',
+            default => $activity->sport_category,
+        };
+
+        $effortSports = $sports->bestEffortSportsFor($boardKey);
+
+        if ($effortSports === []) {
+            return ['ranks' => [], 'prs' => []];
+        }
+
         $distanceKeys = array_values(array_unique(array_map(
             static fn (BestEffort $e): string => $e->distance_key,
             $efforts,
         )));
 
         $allForDistances = BestEffort::query()
-            ->whereHas('activity')
-            ->select(['id', 'distance_key', 'elapsed_seconds', 'override_seconds', 'achieved_at'])
-            ->where('sport', $sport)
+            ->with('activity:id,sport_category,sport_discipline,discipline_override,is_indoor')
+            ->whereHas('activity', static function (Builder $q) use ($sports, $boardKey): void {
+                $sports->applyBestEffortScope($q, $boardKey);
+            })
+            ->select(['id', 'activity_id', 'sport', 'distance_key', 'elapsed_seconds', 'override_seconds', 'is_excluded', 'achieved_at'])
+            ->whereIn('sport', $effortSports)
             ->where('is_excluded', false)
             ->whereIn('distance_key', $distanceKeys)
-            ->get()
-            ->groupBy('distance_key');
+            ->get();
+
+        $deduped = $sports->deduplicateBestEfforts($allForDistances, $boardKey, $effortSports);
+
+        /** @var array<string, list<BestEffort>> $grouped */
+        $grouped = [];
+
+        foreach ($deduped as $candidate) {
+            $grouped[$candidate->distance_key][] = $candidate;
+        }
 
         $ranks = [];
+        $prs = [];
 
         foreach ($efforts as $effort) {
             if ($effort->is_excluded) {
                 continue;
             }
 
-            $bucket = $allForDistances->get($effort->distance_key);
+            $bucket = $grouped[$effort->distance_key] ?? null;
 
-            if ($bucket === null) {
+            if ($bucket === null || $bucket === []) {
                 continue;
             }
 
-            $sorted = $bucket->all();
-            usort($sorted, static function (BestEffort $a, BestEffort $b): int {
+            usort($bucket, static function (BestEffort $a, BestEffort $b): int {
                 $cmp = $a->effectiveSeconds() <=> $b->effectiveSeconds();
 
                 if ($cmp !== 0) {
@@ -1255,7 +1298,12 @@ class ActivityQueryService
                 return $a->id <=> $b->id;
             });
 
-            foreach (array_slice($sorted, 0, 3) as $index => $candidate) {
+            $prs[$effort->distance_key] = [
+                'activity_id' => $bucket[0]->activity_id,
+                'seconds' => $bucket[0]->effectiveSeconds(),
+            ];
+
+            foreach (array_slice($bucket, 0, 3) as $index => $candidate) {
                 if ($candidate->id === $effort->id) {
                     $ranks[$effort->id] = $index + 1;
                     break;
@@ -1263,7 +1311,10 @@ class ActivityQueryService
             }
         }
 
-        return $ranks;
+        return [
+            'ranks' => $ranks,
+            'prs' => $prs,
+        ];
     }
 
     /**
@@ -1380,13 +1431,19 @@ class ActivityQueryService
      *     start_distance_meters: ?float,
      *     end_distance_meters: ?float,
      *     all_time_rank: ?int,
+     *     pr_activity_id: ?int,
+     *     pr_seconds: ?float,
      *     source: string,
      *     override_seconds: ?float,
      *     is_excluded: bool
      * }
      */
-    private function mapBestEffort(BestEffort $effort, ?int $allTimeRank = null): array
-    {
+    private function mapBestEffort(
+        BestEffort $effort,
+        ?int $allTimeRank = null,
+        ?int $prActivityId = null,
+        ?float $prSeconds = null,
+    ): array {
         $label = self::DISTANCE_LABELS[$effort->distance_key]
             ?? strtoupper(str_replace('_', ' ', $effort->distance_key));
 
@@ -1405,6 +1462,8 @@ class ActivityQueryService
             'start_distance_meters' => $effort->start_distance_meters,
             'end_distance_meters' => $effort->end_distance_meters,
             'all_time_rank' => $allTimeRank,
+            'pr_activity_id' => $prActivityId,
+            'pr_seconds' => $prSeconds,
             'source' => $effort->source,
             'override_seconds' => $effort->override_seconds,
             'is_excluded' => $effort->is_excluded,

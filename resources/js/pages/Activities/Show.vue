@@ -2404,6 +2404,7 @@ watch(tabs, (availableTabs) => {
         >
             <ActivityBestEfforts
                 v-if="hasBestEffortsCard"
+                :activity-id="activity.id"
                 :best-efforts="bestEfforts"
                 :duration-efforts="durationPeakEfforts"
                 :series="series"

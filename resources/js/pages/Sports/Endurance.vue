@@ -2,6 +2,7 @@
 import { Head, Link, router } from '@inertiajs/vue3';
 import {
     Activity,
+    ArrowLeftRight,
     ArrowUpRight,
     Check,
     EyeOff,
@@ -53,6 +54,7 @@ import type { MetricGlossaryTopic } from '@/lib/metricGlossary';
 import { goalAccentFromToken, sportSessionNoun, useSports } from '@/lib/sports';
 import { M_TO_FT, useUnits } from '@/lib/units';
 import {
+    compare as activitiesCompare,
     index as activitiesIndex,
     show as showActivity,
 } from '@/routes/activities';
@@ -1810,6 +1812,41 @@ const activeRunningEfforts = computed<BestEffortBoardEntry[]>(() => {
         ? board.allTimeTop3
         : board.annualTop10;
 });
+
+function runningEffortCompareUrl(effort: BestEffortBoardEntry): string {
+    const board = selectedDistanceBoard.value;
+    const prActivityId = board?.allTimeTop3[0]?.activity_id ?? null;
+
+    if (
+        board !== null &&
+        prActivityId !== null &&
+        prActivityId !== effort.activity_id
+    ) {
+        return activitiesCompare.url({
+            query: {
+                ids: `${effort.activity_id},${prActivityId}`,
+                align: 'effort',
+                effort: board.key,
+            },
+        });
+    }
+
+    return activitiesCompare.url({
+        query:
+            board !== null
+                ? { ids: String(effort.activity_id), effort: board.key }
+                : { ids: String(effort.activity_id) },
+    });
+}
+
+function runningEffortCompareLabel(effort: BestEffortBoardEntry): string {
+    const prActivityId =
+        selectedDistanceBoard.value?.allTimeTop3[0]?.activity_id ?? null;
+
+    return prActivityId !== null && prActivityId !== effort.activity_id
+        ? 'vs PR'
+        : 'Compare';
+}
 
 const efficiencyScatterSeries = computed(() => {
     const items = props.modules.pace?.efficiency ?? [];
@@ -4514,6 +4551,27 @@ const recentHasOffroad = computed<boolean>(() =>
                                                     <div
                                                         class="inline-flex items-center gap-1"
                                                     >
+                                                        <Link
+                                                            v-if="
+                                                                editingEffortId !==
+                                                                effort.id
+                                                            "
+                                                            :href="
+                                                                runningEffortCompareUrl(
+                                                                    effort,
+                                                                )
+                                                            "
+                                                            class="inline-flex items-center gap-1 rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 font-mono text-[10px] font-medium text-emerald-700 transition-colors hover:border-emerald-500/50 hover:bg-emerald-500/15 dark:text-emerald-300"
+                                                        >
+                                                            <ArrowLeftRight
+                                                                class="size-2.5"
+                                                            />
+                                                            {{
+                                                                runningEffortCompareLabel(
+                                                                    effort,
+                                                                )
+                                                            }}
+                                                        </Link>
                                                         <button
                                                             v-if="
                                                                 editingEffortId !==
@@ -5545,6 +5603,29 @@ const recentHasOffroad = computed<boolean>(() =>
                                             v-if="effort.best"
                                             class="inline-flex items-center gap-1"
                                         >
+                                            <Link
+                                                v-if="
+                                                    editingEffortId !==
+                                                    effort.best.id
+                                                "
+                                                :href="
+                                                    activitiesCompare.url({
+                                                        query: {
+                                                            ids: String(
+                                                                effort.best
+                                                                    .activity_id,
+                                                            ),
+                                                            effort: effort.key,
+                                                        },
+                                                    })
+                                                "
+                                                class="inline-flex items-center gap-1 rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 font-mono text-[10px] font-medium text-emerald-700 transition-colors hover:border-emerald-500/50 hover:bg-emerald-500/15 dark:text-emerald-300"
+                                            >
+                                                <ArrowLeftRight
+                                                    class="size-2.5"
+                                                />
+                                                Compare
+                                            </Link>
                                             <button
                                                 v-if="
                                                     editingEffortId !==

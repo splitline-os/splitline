@@ -22,7 +22,8 @@ class CompareActivitiesRequest extends FormRequest
         return [
             'ids' => ['nullable', 'array', 'max:'.ActivityComparisonService::MAX_ACTIVITIES],
             'ids.*' => ['integer', 'min:1', 'distinct'],
-            'align' => ['nullable', 'string', 'in:distance,time'],
+            'align' => ['nullable', 'string', 'in:distance,time,effort'],
+            'effort' => ['nullable', 'string', 'max:32', 'regex:/^[a-z0-9_]+$/'],
         ];
     }
 
@@ -55,10 +56,23 @@ class CompareActivitiesRequest extends FormRequest
     }
 
     /**
-     * @return 'distance'|'time'
+     * @return 'distance'|'time'|'effort'
      */
     public function align(): string
     {
-        return $this->validated('align') === 'time' ? 'time' : 'distance';
+        $align = $this->validated('align');
+
+        return match ($align) {
+            'time' => 'time',
+            'effort' => 'effort',
+            default => 'distance',
+        };
+    }
+
+    public function effort(): ?string
+    {
+        $effort = $this->validated('effort');
+
+        return is_string($effort) && $effort !== '' ? $effort : null;
     }
 }

@@ -7,22 +7,26 @@ import {
     Clock,
     CloudSun,
     Crown,
+    Filter,
+    Gauge,
     Heart,
     Mountain,
     Plus,
     Ruler,
     Search,
+    Sparkles,
     Thermometer,
+    Trophy,
     Wind,
     X,
     Zap,
 } from '@lucide/vue';
 import type { EChartsOption } from 'echarts';
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import InfoPopover from '@/components/InfoPopover.vue';
+import CompareActivityPickerModal from '@/components/activities/CompareActivityPickerModal.vue';
 import BaseChart from '@/components/charts/BaseChart.vue';
 import { useChartTheme } from '@/composables/useChartTheme';
-import { useDismissable } from '@/composables/useDismissable';
 import {
     formatDateWithYear,
     formatDurationClock,
@@ -70,6 +74,8 @@ const {
     formatRateForMode,
     formatSpeedKmh,
     formatTemp,
+    efficiencyFactorUnit,
+    efficiencyFactorFromMetric,
 } = useUnits();
 
 interface SlotPalette {
@@ -120,42 +126,37 @@ function slotPalette(index: number): SlotPalette {
 }
 
 const pickerOpen = ref<boolean>(false);
-const candidateSearch = ref<string>('');
-const pickerContainerRef = ref<HTMLElement | null>(null);
-const pickerTriggerRef = ref<HTMLButtonElement | null>(null);
-const candidateSearchInputRef = ref<HTMLInputElement | null>(null);
+const pickerInitialEffort = ref<string | null>(null);
 const paceOverlayMode = ref<'raw' | 'gap'>('raw');
 
-watch(pickerOpen, async (open) => {
-    if (!open) {
-        return;
-    }
-
-    await nextTick();
-    candidateSearchInputRef.value?.focus();
-});
-
-useDismissable({
-    isOpen: pickerOpen,
-    containers: pickerContainerRef,
-    onDismiss: () => {
-        pickerOpen.value = false;
-    },
-    restoreFocusTo: pickerTriggerRef,
-});
-
+function openPicker(initialEffort: string | null = null): void {
+    pickerInitialEffort.value = initialEffort;
+    pickerOpen.value = true;
+}
 const baselineActivity = computed<ComparisonActivity | null>(
     () => props.activities[0] ?? null,
 );
 
 const canCompare = computed<boolean>(() => props.activities.length >= 2);
 
+const isDistanceAxis = computed<boolean>(
+    () => props.aligned.mode === 'distance' || props.aligned.mode === 'effort',
+);
+
 const fallbackNotice = computed<string | null>(() => {
+    const axisLabel = props.align === 'time' ? 'time' : 'distance';
+
     switch (props.fallback_reason) {
         case 'missing_distance_stream':
             return 'Aligned by time (missing distance stream)';
         case 'missing_time_stream':
             return 'Aligned by distance (missing time stream)';
+        case 'missing_shared_effort':
+            return `Aligned by ${axisLabel} (no shared best-effort distance across activities)`;
+        case 'missing_effort_window':
+            return `Charts aligned by ${axisLabel} (saved effort times shown below; effort window unavailable in streams)`;
+        case 'partial_effort_window':
+            return 'Some activities lack stream coverage for this effort window and are omitted from charts';
         default:
             return null;
     }
@@ -199,24 +200,10 @@ watch(
     { immediate: true },
 );
 
-const filteredCandidates = computed<ComparisonCandidate[]>(() => {
-    const query = candidateSearch.value.trim().toLowerCase();
-
-    if (!query) {
-        return props.candidates;
-    }
-
-    return props.candidates.filter(
-        (c) =>
-            c.name.toLowerCase().includes(query) ||
-            (c.location_name ?? '').toLowerCase().includes(query) ||
-            c.started_at_local.toLowerCase().includes(query),
-    );
-});
-
 function navigateWithSelection(
     ids: number[],
     align: ComparisonAlignMode = props.requested_align,
+    effort: string | null = props.requested_effort,
 ): void {
     const query: Record<string, string> = {};
 
@@ -224,8 +211,14 @@ function navigateWithSelection(
         query.ids = ids.join(',');
     }
 
-    if (align !== 'distance') {
-        query.align = align;
+    if (align === 'time') {
+        query.align = 'time';
+    } else if (align === 'effort' && ids.length >= 2) {
+        query.align = 'effort';
+
+        if (effort) {
+            query.effort = effort;
+        }
     }
 
     router.get(activitiesCompare.url(), query, {
@@ -234,18 +227,40 @@ function navigateWithSelection(
     });
 }
 
-function addActivity(id: number): void {
+function addActivity(id: number, effortKey: string | null = null): void {
     if (props.selected_ids.includes(id) || props.selected_ids.length >= 3) {
         return;
     }
 
     pickerOpen.value = false;
-    candidateSearch.value = '';
-    navigateWithSelection([...props.selected_ids, id]);
+    pickerInitialEffort.value = null;
+
+    const nextIds = [...props.selected_ids, id];
+
+    if (effortKey !== null && nextIds.length >= 2) {
+        navigateWithSelection(nextIds, 'effort', effortKey);
+
+        return;
+    }
+
+    navigateWithSelection(nextIds);
+}
+
+function handlePickerSelect(payload: {
+    id: number;
+    effortKey: string | null;
+}): void {
+    addActivity(payload.id, payload.effortKey);
 }
 
 function removeActivity(id: number): void {
-    navigateWithSelection(props.selected_ids.filter((item) => item !== id));
+    const nextIds = props.selected_ids.filter((item) => item !== id);
+    const nextAlign =
+        nextIds.length < 2 && props.requested_align === 'effort'
+            ? 'distance'
+            : props.requested_align;
+
+    navigateWithSelection(nextIds, nextAlign, props.requested_effort);
 }
 
 function setAsBaseline(id: number): void {
@@ -254,15 +269,30 @@ function setAsBaseline(id: number): void {
 }
 
 function clearSelection(): void {
-    navigateWithSelection([]);
+    navigateWithSelection([], 'distance', null);
 }
 
-function setAlignMode(mode: ComparisonAlignMode): void {
-    if (mode === props.align && mode === props.requested_align) {
+function setAlignMode(
+    mode: ComparisonAlignMode,
+    effortKey: string | null = null,
+): void {
+    const targetEffort =
+        mode === 'effort'
+            ? (effortKey ??
+              props.active_effort?.key ??
+              props.shared_efforts[0]?.key ??
+              null)
+            : null;
+
+    if (
+        mode === props.align &&
+        mode === props.requested_align &&
+        (mode !== 'effort' || targetEffort === props.active_effort?.key)
+    ) {
         return;
     }
 
-    navigateWithSelection(props.selected_ids, mode);
+    navigateWithSelection(props.selected_ids, mode, targetEffort);
 }
 
 function sportMetaFor(activity: {
@@ -458,8 +488,12 @@ function formatHeadwindSummary(activity: ComparisonActivity): string | null {
     return null;
 }
 
-function deltaToneClass(value: number | null, lowerIsBetter: boolean): string {
-    if (value === null || Math.abs(value) < 0.01) {
+function deltaToneClass(
+    value: number | null,
+    lowerIsBetter: boolean,
+    threshold = 0.01,
+): string {
+    if (value === null || Math.abs(value) < threshold) {
         return 'text-zinc-400 dark:text-zinc-500';
     }
 
@@ -470,6 +504,62 @@ function deltaToneClass(value: number | null, lowerIsBetter: boolean): string {
         : 'text-rose-600 dark:text-rose-400';
 }
 
+function formatRoundedSignedInt(value: number | null, suffix: string): string {
+    if (value === null || !Number.isFinite(value)) {
+        return '—';
+    }
+
+    const rounded = Math.round(value);
+
+    if (rounded === 0) {
+        return `0 ${suffix}`.trim();
+    }
+
+    return `${rounded > 0 ? `+${rounded}` : rounded} ${suffix}`.trim();
+}
+
+function formatEfficiencyValue(
+    value: number | null,
+    basis: 'power' | 'gap' | 'speed' | null,
+): string {
+    if (value === null || !Number.isFinite(value)) {
+        return '—';
+    }
+
+    const converted = efficiencyFactorFromMetric(value, basis ?? 'speed');
+
+    if (converted === null) {
+        return '—';
+    }
+
+    return converted.toFixed(basis === 'power' ? 2 : 3);
+}
+
+function formatEfficiencyDelta(
+    delta: number | null,
+    basis: 'power' | 'gap' | 'speed' | null,
+): string {
+    if (delta === null || !Number.isFinite(delta)) {
+        return '—';
+    }
+
+    const converted = efficiencyFactorFromMetric(delta, basis ?? 'speed');
+
+    if (converted === null) {
+        return '—';
+    }
+
+    const decimals = basis === 'power' ? 2 : 3;
+    const rounded = Number(converted.toFixed(decimals));
+
+    if (rounded === 0) {
+        return (0).toFixed(decimals);
+    }
+
+    return rounded > 0
+        ? `+${rounded.toFixed(decimals)}`
+        : rounded.toFixed(decimals);
+}
 const hasAnyGapHeadline = computed<boolean>(() =>
     props.activities.some((a) => a.avg_grade_adjusted_speed !== null),
 );
@@ -481,9 +571,73 @@ const hasAnyPowerHeadline = computed<boolean>(() =>
 const hasAnyCadenceHeadline = computed<boolean>(() =>
     props.activities.some((a) => a.avg_cadence !== null),
 );
+const hasAnyEfficiencyHeadline = computed<boolean>(() =>
+    props.activities.some((a) => a.efficiency_factor !== null),
+);
+const efficiencyBasis = computed<'power' | 'gap' | 'speed' | null>(
+    () =>
+        props.activities.find((a) => a.efficiency_basis !== null)
+            ?.efficiency_basis ?? null,
+);
+const powerEfMetric = computed<'np' | 'avg' | null>(
+    () =>
+        props.activities.find((a) => a.power_ef_metric !== null)
+            ?.power_ef_metric ?? null,
+);
+const efficiencyBasisSubtitle = computed<string | null>(() => {
+    if (!efficiencyBasis.value) {
+        return null;
+    }
+
+    const unit = efficiencyFactorUnit(efficiencyBasis.value);
+
+    if (efficiencyBasis.value === 'power') {
+        return `${powerEfMetric.value === 'np' ? 'NP' : 'Avg'} · ${unit}`;
+    }
+
+    if (efficiencyBasis.value === 'gap') {
+        return `GAP · ${unit}`;
+    }
+
+    return unit;
+});
+const hasAnyDecouplingHeadline = computed<boolean>(() =>
+    props.activities.some((a) => a.decoupling_pct !== null),
+);
+const decouplingMetricsDiffer = computed<boolean>(() => {
+    const metrics = new Set(
+        props.activities
+            .map((a) => a.decoupling_metric)
+            .filter((m): m is string => m !== null),
+    );
+
+    return metrics.size > 1;
+});
+const primaryEffortSuggestion = computed(
+    () => props.suggestions.find((g) => g.effort_key !== null) ?? null,
+);
 const hasAnyWeatherHeadline = computed<boolean>(() =>
     props.activities.some((a) => a.weather !== null),
 );
+
+function formatDecouplingRating(rating: string | null): string | null {
+    switch (rating) {
+        case 'well_coupled':
+            return 'Well coupled';
+        case 'moderate_drift':
+            return 'Moderate drift';
+        case 'high_drift':
+            return 'High drift';
+        default:
+            return null;
+    }
+}
+
+function formatCandidatePaceOrSpeed(candidate: ComparisonCandidate): string {
+    const mode = sportMetaFor(candidate).metric_mode;
+
+    return formatSpeedOrPace(candidate.avg_speed, mode);
+}
 
 const hasAlignedStreams = computed<boolean>(
     () =>
@@ -533,9 +687,9 @@ const challengerSummaries = computed(() =>
         ),
 );
 
-// Ghost Pacer Chart (Time Gap in distance mode, Distance Gap in time mode)
+// Ghost Pacer Chart (Time Gap in distance/effort mode, Distance Gap in time mode)
 const ghostPacerOption = computed<EChartsOption>(() => {
-    const mode = props.aligned.mode;
+    const distMode = isDistanceAxis.value;
     const challengers = challengerSummaries.value;
     const isSingleChallenger = challengers.length === 1;
     const labels = axisLabels.value;
@@ -543,10 +697,9 @@ const ghostPacerOption = computed<EChartsOption>(() => {
     const allValues: number[] = [];
 
     for (const item of challengers) {
-        const arr =
-            mode === 'distance'
-                ? item.series.time_delta_seconds
-                : item.series.distance_delta_meters;
+        const arr = distMode
+            ? item.series.time_delta_seconds
+            : item.series.distance_delta_meters;
 
         for (const v of arr) {
             if (v !== null && Number.isFinite(v)) {
@@ -556,16 +709,15 @@ const ghostPacerOption = computed<EChartsOption>(() => {
     }
 
     const maxAbs = Math.max(
-        mode === 'distance' ? 10 : 50,
+        distMode ? 10 : 50,
         ...allValues.map((v) => Math.abs(v)),
     );
     const paddedBound = Math.ceil(maxAbs * 1.15);
 
     const chartSeries = challengers.map((item) => {
-        const rawData =
-            mode === 'distance'
-                ? item.series.time_delta_seconds
-                : item.series.distance_delta_meters;
+        const rawData = distMode
+            ? item.series.time_delta_seconds
+            : item.series.distance_delta_meters;
 
         const baseSeries: Record<string, unknown> = {
             name: item.activity.name,
@@ -609,20 +761,20 @@ const ghostPacerOption = computed<EChartsOption>(() => {
                 data: [
                     [
                         {
-                            yAxis: mode === 'distance' ? -paddedBound : 0,
+                            yAxis: distMode ? -paddedBound : 0,
                             itemStyle: { color: 'rgba(16, 185, 129, 0.045)' },
                         },
                         {
-                            yAxis: mode === 'distance' ? 0 : paddedBound,
+                            yAxis: distMode ? 0 : paddedBound,
                         },
                     ],
                     [
                         {
-                            yAxis: mode === 'distance' ? 0 : -paddedBound,
+                            yAxis: distMode ? 0 : -paddedBound,
                             itemStyle: { color: 'rgba(244, 63, 94, 0.045)' },
                         },
                         {
-                            yAxis: mode === 'distance' ? paddedBound : 0,
+                            yAxis: distMode ? paddedBound : 0,
                         },
                     ],
                 ],
@@ -646,16 +798,31 @@ const ghostPacerOption = computed<EChartsOption>(() => {
                   visualMap: {
                       show: false,
                       dimension: 1,
-                      pieces:
-                          mode === 'distance'
-                              ? [
-                                    { lte: 0, color: '#10b981' },
-                                    { gt: 0, color: '#f43f5e' },
-                                ]
-                              : [
-                                    { gte: 0, color: '#10b981' },
-                                    { lt: 0, color: '#f43f5e' },
-                                ],
+                      pieces: distMode
+                          ? [
+                                {
+                                    gte: -paddedBound,
+                                    lte: 0,
+                                    color: '#10b981',
+                                },
+                                {
+                                    gt: 0,
+                                    lte: paddedBound,
+                                    color: '#f43f5e',
+                                },
+                            ]
+                          : [
+                                {
+                                    gte: 0,
+                                    lte: paddedBound,
+                                    color: '#10b981',
+                                },
+                                {
+                                    gte: -paddedBound,
+                                    lt: 0,
+                                    color: '#f43f5e',
+                                },
+                            ],
                   },
               }
             : {}),
@@ -670,30 +837,28 @@ const ghostPacerOption = computed<EChartsOption>(() => {
                     return '';
                 }
 
-                const header = `<div style="font-weight:600;margin-bottom:4px;">${mode === 'distance' ? 'At' : 'Elapsed'} ${escapeHtml(formatBinLabel(idx))}</div>`;
+                const header = `<div style="font-weight:600;margin-bottom:4px;">${distMode ? 'At' : 'Elapsed'} ${escapeHtml(formatBinLabel(idx))}</div>`;
                 const lines = [header];
 
                 for (const item of challengers) {
-                    const val =
-                        mode === 'distance'
-                            ? item.series.time_delta_seconds[idx]
-                            : item.series.distance_delta_meters[idx];
+                    const val = distMode
+                        ? item.series.time_delta_seconds[idx]
+                        : item.series.distance_delta_meters[idx];
 
                     if (val === null || val === undefined) {
                         continue;
                     }
 
-                    const isAhead = mode === 'distance' ? val < 0 : val > 0;
+                    const isAhead = distMode ? val < 0 : val > 0;
                     const color =
                         Math.abs(val) < 0.5
                             ? theme.mutedColor.value
                             : isAhead
                               ? '#10b981'
                               : '#f43f5e';
-                    const formatted =
-                        mode === 'distance'
-                            ? `${formatSignedClock(val)} (${val < -0.5 ? 'ahead' : val > 0.5 ? 'behind' : 'even'})`
-                            : `${formatSignedDistance(val)} (${val > 5 ? 'ahead' : val < -5 ? 'behind' : 'even'})`;
+                    const formatted = distMode
+                        ? `${formatSignedClock(val)} (${val < -0.5 ? 'ahead' : val > 0.5 ? 'behind' : 'even'})`
+                        : `${formatSignedDistance(val)} (${val > 5 ? 'ahead' : val < -5 ? 'behind' : 'even'})`;
 
                     lines.push(
                         `<div style="display:flex;align-items:center;gap:6px;margin-top:2px;">` +
@@ -711,7 +876,7 @@ const ghostPacerOption = computed<EChartsOption>(() => {
             type: 'category',
             data: labels,
             boundaryGap: false,
-            name: mode === 'distance' ? distanceUnit.value : 'Elapsed',
+            name: distMode ? distanceUnit.value : 'Elapsed',
             nameLocation: 'middle',
             nameGap: 20,
             nameTextStyle: {
@@ -732,10 +897,9 @@ const ghostPacerOption = computed<EChartsOption>(() => {
             type: 'value',
             min: -paddedBound,
             max: paddedBound,
-            name:
-                mode === 'distance'
-                    ? 'Elapsed: Behind (+) / Ahead (−)'
-                    : 'Ahead (+) / Behind (−)',
+            name: distMode
+                ? 'Elapsed: Behind (+) / Ahead (−)'
+                : 'Ahead (+) / Behind (−)',
             nameTextStyle: {
                 color: theme.mutedColor.value,
                 fontFamily: theme.fontFamilyMono,
@@ -748,7 +912,7 @@ const ghostPacerOption = computed<EChartsOption>(() => {
                 fontFamily: theme.fontFamilyMono,
                 fontSize: 10,
                 formatter: (val: number) => {
-                    if (mode === 'distance') {
+                    if (distMode) {
                         return formatSignedSecondsCompact(val);
                     }
 
@@ -783,7 +947,7 @@ function buildOverlayOption(params: {
     }>;
 }): EChartsOption {
     const labels = axisLabels.value;
-    const mode = props.aligned.mode;
+    const distMode = isDistanceAxis.value;
 
     return {
         animation: false,
@@ -806,7 +970,7 @@ function buildOverlayOption(params: {
                 }
 
                 const lines = [
-                    `<div style="font-weight:600;margin-bottom:4px;">${mode === 'distance' ? 'At' : 'Elapsed'} ${escapeHtml(formatBinLabel(idx))}</div>`,
+                    `<div style="font-weight:600;margin-bottom:4px;">${distMode ? 'At' : 'Elapsed'} ${escapeHtml(formatBinLabel(idx))}</div>`,
                 ];
 
                 for (const s of params.seriesData) {
@@ -1089,7 +1253,7 @@ function formatSplitPaceOrSpeed(entry: AlignedSplitEntry): string {
                 </span>
 
                 <div
-                    class="inline-flex rounded-lg border border-zinc-200/90 bg-white p-1 dark:border-zinc-800/90 dark:bg-[#141417]"
+                    class="inline-flex flex-wrap items-center gap-0.5 rounded-lg border border-zinc-200/90 bg-white p-1 dark:border-zinc-800/90 dark:bg-[#141417]"
                     role="group"
                     aria-label="Alignment axis"
                 >
@@ -1119,6 +1283,60 @@ function formatSplitPaceOrSpeed(entry: AlignedSplitEntry): string {
                         <Clock class="size-3" />
                         Elapsed Time
                     </button>
+                    <template v-if="shared_efforts.length > 0">
+                        <button
+                            type="button"
+                            class="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 font-mono text-[11px] font-medium transition-colors"
+                            :class="
+                                align === 'effort' ||
+                                requested_align === 'effort'
+                                    ? 'bg-amber-500 text-white dark:bg-amber-400 dark:text-zinc-950'
+                                    : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100'
+                            "
+                            @click="
+                                setAlignMode(
+                                    'effort',
+                                    active_effort?.key ??
+                                        shared_efforts.find((e) => e.can_slice)
+                                            ?.key ??
+                                        shared_efforts[0]?.key ??
+                                        null,
+                                )
+                            "
+                        >
+                            <Trophy class="size-3" />
+                            {{
+                                shared_efforts.length === 1
+                                    ? `${shared_efforts[0].label} Window`
+                                    : 'Best Effort'
+                            }}
+                        </button>
+                        <select
+                            v-if="
+                                (align === 'effort' ||
+                                    requested_align === 'effort') &&
+                                shared_efforts.length > 1
+                            "
+                            :value="active_effort?.key ?? shared_efforts[0].key"
+                            aria-label="Best effort distance window"
+                            class="ml-0.5 h-6.5 cursor-pointer rounded-md border border-amber-500/40 bg-amber-500/10 px-2 font-mono text-[11px] font-semibold text-amber-800 focus:outline-none dark:text-amber-200"
+                            @change="
+                                setAlignMode(
+                                    'effort',
+                                    ($event.target as HTMLSelectElement).value,
+                                )
+                            "
+                        >
+                            <option
+                                v-for="eff in shared_efforts"
+                                :key="eff.key"
+                                :value="eff.key"
+                            >
+                                {{ eff.label
+                                }}{{ !eff.can_slice ? ' (summary only)' : '' }}
+                            </option>
+                        </select>
+                    </template>
                 </div>
             </div>
         </div>
@@ -1239,121 +1457,45 @@ function formatSplitPaceOrSpeed(entry: AlignedSplitEntry): string {
                     </div>
                 </div>
 
-                <!-- "+ Add Activity" Dropdown Slot -->
-                <div
-                    v-if="activities.length < 3"
-                    ref="pickerContainerRef"
-                    class="relative"
-                >
+                <!-- "+ Add Activity" Picker Modal Trigger Slot -->
+                <div v-if="activities.length < 3">
                     <button
-                        ref="pickerTriggerRef"
                         type="button"
                         :aria-expanded="pickerOpen"
                         aria-haspopup="dialog"
-                        class="flex h-full min-h-[104px] w-full cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-zinc-300 bg-zinc-50/50 p-4 text-zinc-500 transition-colors hover:border-zinc-400 hover:bg-zinc-50 hover:text-zinc-900 dark:border-zinc-700/90 dark:bg-zinc-900/30 dark:text-zinc-400 dark:hover:border-zinc-600 dark:hover:bg-zinc-900/60 dark:hover:text-zinc-100"
-                        @click="pickerOpen = !pickerOpen"
+                        class="flex h-full min-h-[104px] w-full cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-zinc-300 bg-zinc-50/50 p-4 text-zinc-500 transition-colors hover:border-emerald-500/50 hover:bg-emerald-500/[0.04] hover:text-zinc-900 dark:border-zinc-700/90 dark:bg-zinc-900/30 dark:text-zinc-400 dark:hover:border-emerald-500/40 dark:hover:bg-emerald-500/[0.06] dark:hover:text-zinc-100"
+                        @click="openPicker()"
                     >
-                        <Plus class="size-4" />
-                        <span class="font-mono text-xs font-medium">
-                            Add Activity
-                            {{
-                                activities.length === 0
-                                    ? '(Baseline)'
-                                    : `(#${activities.length + 1})`
-                            }}
-                        </span>
+                        <div class="flex items-center gap-1.5">
+                            <Plus class="size-4" />
+                            <span class="font-mono text-xs font-medium">
+                                Add Activity
+                                {{
+                                    activities.length === 0
+                                        ? '(Baseline)'
+                                        : `(#${activities.length + 1})`
+                                }}
+                            </span>
+                        </div>
                         <span
-                            class="font-mono text-[10px] text-zinc-400 dark:text-zinc-500"
+                            class="inline-flex items-center gap-1 font-mono text-[10px] text-zinc-400 dark:text-zinc-500"
                         >
-                            {{ candidates.length }} recent
+                            <Search class="size-2.5" />
+                            Browse all
+                            {{
+                                formatNumber(
+                                    filter_options.total_matching_sport,
+                                    0,
+                                )
+                            }}
                             {{
                                 baselineActivity
-                                    ? `${sportMetaFor(baselineActivity).label} activities`
+                                    ? `${sportMetaFor(baselineActivity).label.toLowerCase()} sessions`
                                     : 'activities'
                             }}
-                            available
+                            · filter by PR, year, HR
                         </span>
                     </button>
-
-                    <div
-                        v-if="pickerOpen"
-                        role="dialog"
-                        aria-label="Add activity to comparison"
-                        class="absolute top-full right-0 left-0 z-30 mt-2 overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-xl dark:border-zinc-800 dark:bg-[#18181b]"
-                    >
-                        <div
-                            class="border-b border-zinc-100 p-2 dark:border-zinc-800"
-                        >
-                            <div class="relative">
-                                <Search
-                                    class="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-zinc-400"
-                                />
-                                <input
-                                    ref="candidateSearchInputRef"
-                                    v-model="candidateSearch"
-                                    type="search"
-                                    placeholder="Filter recent activities..."
-                                    class="w-full rounded-lg border border-zinc-200 bg-zinc-50 py-1.5 pr-3 pl-8 font-mono text-xs text-zinc-900 focus:border-zinc-400 focus:outline-none dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
-                                />
-                            </div>
-                        </div>
-
-                        <div
-                            class="max-h-72 divide-y divide-zinc-100 overflow-y-auto dark:divide-zinc-800/80"
-                        >
-                            <button
-                                v-for="candidate in filteredCandidates"
-                                :key="candidate.id"
-                                type="button"
-                                class="flex w-full cursor-pointer items-center justify-between gap-3 px-3 py-2.5 text-left transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-800/60"
-                                @click="addActivity(candidate.id)"
-                            >
-                                <div class="min-w-0">
-                                    <div
-                                        class="truncate text-xs font-medium text-zinc-900 dark:text-zinc-100"
-                                    >
-                                        {{ candidate.name }}
-                                    </div>
-                                    <div
-                                        class="mt-0.5 font-mono text-[10px] text-zinc-500 tabular-nums dark:text-zinc-400"
-                                    >
-                                        {{
-                                            formatActivityDate(
-                                                candidate.started_at_local,
-                                            )
-                                        }}
-                                        ·
-                                        {{
-                                            formatDistance(
-                                                candidate.distance_meters,
-                                                2,
-                                            )
-                                        }}
-                                        ·
-                                        {{
-                                            formatDurationClock(
-                                                candidate.duration_seconds,
-                                            )
-                                        }}
-                                    </div>
-                                </div>
-
-                                <span
-                                    v-if="candidate.has_streams"
-                                    class="shrink-0 rounded border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[9px] text-emerald-700 dark:text-emerald-300"
-                                >
-                                    Streams
-                                </span>
-                            </button>
-
-                            <p
-                                v-if="filteredCandidates.length === 0"
-                                class="px-3 py-6 text-center font-mono text-xs text-zinc-400"
-                            >
-                                No matching activities found.
-                            </p>
-                        </div>
-                    </div>
                 </div>
             </div>
         </section>
@@ -1366,10 +1508,10 @@ function formatSplitPaceOrSpeed(entry: AlignedSplitEntry): string {
             comparisons use the Baseline's sport and may not be meaningful.
         </p>
 
-        <!-- Empty or Single-Activity Guidance State -->
+        <!-- Empty or Single-Activity Smart Suggestions State -->
         <section
             v-if="!canCompare"
-            class="rounded-xl border border-zinc-200/90 bg-white p-6 dark:border-zinc-800/90 dark:bg-[#141417]"
+            class="space-y-6 rounded-xl border border-zinc-200/90 bg-white p-6 dark:border-zinc-800/90 dark:bg-[#141417]"
         >
             <div class="mx-auto max-w-2xl text-center">
                 <div
@@ -1391,60 +1533,398 @@ function formatSplitPaceOrSpeed(entry: AlignedSplitEntry): string {
                 >
                     {{
                         activities.length === 1
-                            ? `Pick another ${sportMetaFor(activities[0]).label} session below to see time-gap curves, telemetry overlays, weather differences, and split deltas.`
-                            : 'Choose any recent session below as your Baseline, then add 1–2 sessions to compare pacing, heart rate, power, and weather.'
+                            ? `Pick a suggested PR, similar-pace run, or search your entire ${sportMetaFor(activities[0]).label.toLowerCase()} archive by distance, year, or heart rate.`
+                            : 'Choose any session from your archive as your Baseline, then add 1–2 sessions to compare pacing, heart rate, efficiency, and weather.'
                     }}
                 </p>
+
+                <div
+                    class="mt-4 flex flex-wrap items-center justify-center gap-2"
+                >
+                    <button
+                        type="button"
+                        class="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-zinc-900 px-4 py-2 font-mono text-xs font-medium text-white transition-colors hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
+                        @click="openPicker()"
+                    >
+                        <Filter class="size-3.5" />
+                        Search &amp; Filter All Activities
+                    </button>
+                    <button
+                        v-if="
+                            activities.length === 1 &&
+                            primaryEffortSuggestion !== null
+                        "
+                        type="button"
+                        class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3.5 py-2 font-mono text-xs font-medium text-amber-800 transition-colors hover:border-amber-500/55 dark:text-amber-300"
+                        @click="openPicker(primaryEffortSuggestion.effort_key)"
+                    >
+                        <Trophy class="size-3.5" />
+                        Browse All
+                        {{
+                            primaryEffortSuggestion.effort_label ??
+                            primaryEffortSuggestion.effort_key
+                        }}
+                        Efforts
+                    </button>
+                </div>
             </div>
 
-            <div
-                v-if="candidates.length > 0"
-                class="mt-6 grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3"
-            >
-                <button
-                    v-for="candidate in candidates.slice(0, 9)"
-                    :key="candidate.id"
-                    type="button"
-                    class="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-zinc-200/90 bg-zinc-50/50 p-3 text-left transition-colors hover:border-emerald-500/40 hover:bg-emerald-500/[0.04] dark:border-zinc-800/90 dark:bg-zinc-900/40 dark:hover:border-emerald-500/35"
-                    @click="addActivity(candidate.id)"
+            <!-- Contextual Suggestion Groups -->
+            <div v-if="suggestions.length > 0" class="space-y-5">
+                <div
+                    v-for="group in suggestions"
+                    :key="group.key"
+                    class="space-y-2.5"
                 >
-                    <div class="min-w-0">
-                        <div
-                            class="truncate text-xs font-semibold text-zinc-900 dark:text-zinc-100"
-                        >
-                            {{ candidate.name }}
+                    <div
+                        class="flex flex-wrap items-baseline justify-between gap-2 border-b border-zinc-100 pb-1.5 dark:border-zinc-800/80"
+                    >
+                        <div class="flex items-center gap-1.5">
+                            <Trophy
+                                v-if="group.key === 'best_effort_prs'"
+                                class="size-3.5 text-amber-500"
+                            />
+                            <Sparkles
+                                v-else-if="group.key === 'similar_pace'"
+                                class="size-3.5 text-emerald-500"
+                            />
+                            <h3
+                                class="font-mono text-xs font-semibold tracking-wider text-zinc-700 uppercase dark:text-zinc-200"
+                            >
+                                {{ group.title }}
+                            </h3>
                         </div>
-                        <div
-                            class="mt-0.5 font-mono text-[11px] text-zinc-500 tabular-nums dark:text-zinc-400"
+                        <span
+                            class="font-mono text-[11px] text-zinc-400 dark:text-zinc-500"
                         >
-                            {{ formatActivityDate(candidate.started_at_local) }}
-                            ·
-                            {{ formatDistance(candidate.distance_meters, 2) }}
-                            ·
-                            {{
-                                formatDurationClock(candidate.duration_seconds)
-                            }}
-                        </div>
+                            {{ group.subtitle }}
+                        </span>
                     </div>
-                    <Plus class="size-4 shrink-0 text-zinc-400" />
-                </button>
+
+                    <div
+                        class="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3"
+                    >
+                        <button
+                            v-for="candidate in group.items"
+                            :key="`${group.key}-${candidate.id}`"
+                            type="button"
+                            class="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-zinc-200/90 bg-zinc-50/50 p-3 text-left transition-colors hover:border-emerald-500/40 hover:bg-emerald-500/[0.04] dark:border-zinc-800/90 dark:bg-zinc-900/40 dark:hover:border-emerald-500/35"
+                            @click="addActivity(candidate.id, group.effort_key)"
+                        >
+                            <div class="min-w-0 flex-1">
+                                <div class="flex items-center gap-1.5">
+                                    <span
+                                        v-if="candidate.suggestion_tag"
+                                        class="shrink-0 rounded border px-1.5 py-0.5 font-mono text-[9px] font-semibold"
+                                        :class="
+                                            group.key === 'best_effort_prs'
+                                                ? 'border-amber-500/35 bg-amber-500/12 text-amber-800 dark:text-amber-300'
+                                                : group.key === 'same_route'
+                                                  ? 'border-sky-500/35 bg-sky-500/12 text-sky-700 dark:text-sky-300'
+                                                  : 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                                        "
+                                    >
+                                        {{ candidate.suggestion_tag }}
+                                    </span>
+                                    <span
+                                        class="truncate text-xs font-semibold text-zinc-900 dark:text-zinc-100"
+                                    >
+                                        {{ candidate.name }}
+                                    </span>
+                                </div>
+                                <div
+                                    class="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-[11px] text-zinc-500 tabular-nums dark:text-zinc-400"
+                                >
+                                    <span>{{
+                                        formatActivityDate(
+                                            candidate.started_at_local,
+                                        )
+                                    }}</span>
+                                    <span>·</span>
+                                    <template v-if="candidate.matched_effort">
+                                        <span
+                                            class="font-semibold text-zinc-800 dark:text-zinc-200"
+                                        >
+                                            {{
+                                                formatDurationClock(
+                                                    candidate.matched_effort
+                                                        .effective_seconds,
+                                                )
+                                            }}
+                                        </span>
+                                        <template
+                                            v-if="
+                                                candidate.matched_effort
+                                                    .avg_hr !== null
+                                            "
+                                        >
+                                            <span>·</span>
+                                            <span
+                                                class="text-rose-600 dark:text-rose-400"
+                                            >
+                                                {{
+                                                    candidate.matched_effort
+                                                        .avg_hr
+                                                }}
+                                                bpm
+                                            </span>
+                                        </template>
+                                    </template>
+                                    <template v-else>
+                                        <span>{{
+                                            formatDistance(
+                                                candidate.distance_meters,
+                                                2,
+                                            )
+                                        }}</span>
+                                        <span>·</span>
+                                        <span
+                                            v-if="candidate.avg_speed !== null"
+                                            class="text-emerald-700 dark:text-emerald-400"
+                                        >
+                                            {{
+                                                formatCandidatePaceOrSpeed(
+                                                    candidate,
+                                                )
+                                            }}
+                                        </span>
+                                        <span v-else>{{
+                                            formatDurationClock(
+                                                candidate.duration_seconds,
+                                            )
+                                        }}</span>
+                                        <template
+                                            v-if="candidate.avg_hr !== null"
+                                        >
+                                            <span>·</span>
+                                            <span
+                                                class="text-rose-600 dark:text-rose-400"
+                                            >
+                                                {{ candidate.avg_hr }} bpm
+                                            </span>
+                                        </template>
+                                    </template>
+                                </div>
+                            </div>
+                            <Plus class="size-4 shrink-0 text-zinc-400" />
+                        </button>
+                    </div>
+                </div>
             </div>
         </section>
 
         <!-- COMPARISON BODY (2–3 Activities) -->
         <template v-else>
+            <!-- Active Best-Effort Window Summary Banner -->
+            <section
+                v-if="active_effort"
+                class="rounded-xl border border-amber-500/30 bg-amber-500/[0.06] p-4 dark:border-amber-500/25 dark:bg-amber-500/[0.08]"
+            >
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex items-center gap-2">
+                        <Trophy class="size-4 text-amber-500" />
+                        <h2
+                            class="font-mono text-xs font-semibold tracking-wider text-amber-900 uppercase dark:text-amber-200"
+                        >
+                            {{ active_effort.label }} Best-Effort Window
+                            Comparison
+                        </h2>
+                    </div>
+                    <span
+                        class="font-mono text-[11px] text-amber-700/80 dark:text-amber-300/80"
+                    >
+                        {{
+                            active_effort.can_align_streams
+                                ? `Ghost Pacer, overlays, and splits are sliced to each activity's fastest ${active_effort.label} segment (rebased to 0 ${distanceUnit}).`
+                                : `Saved ${active_effort.label} effort comparison (stream window unavailable; charts below use full-activity ${align}).`
+                        }}
+                    </span>
+                </div>
+
+                <div class="mt-3 grid grid-cols-1 gap-2.5 lg:grid-cols-3">
+                    <div
+                        v-for="(entry, index) in active_effort.entries"
+                        :key="entry.activity_id"
+                        class="rounded-lg border border-amber-500/20 bg-white/80 px-3 py-2.5 font-mono text-xs tabular-nums dark:bg-zinc-950/50"
+                    >
+                        <div class="flex items-center justify-between gap-2">
+                            <span
+                                class="flex items-center gap-1.5 truncate font-semibold text-zinc-800 dark:text-zinc-200"
+                            >
+                                <span
+                                    :class="[
+                                        'size-2 shrink-0 rounded-full',
+                                        slotPalette(index).dotClass,
+                                    ]"
+                                />
+                                <span class="truncate">
+                                    {{ activities[index]?.name }}
+                                </span>
+                            </span>
+                            <span
+                                v-if="
+                                    entry.start_distance_meters !== null &&
+                                    entry.end_distance_meters !== null
+                                "
+                                class="shrink-0 text-[10px] text-zinc-400"
+                            >
+                                {{
+                                    formatDistance(
+                                        entry.start_distance_meters,
+                                        2,
+                                    )
+                                }}
+                                →
+                                {{
+                                    formatDistance(entry.end_distance_meters, 2)
+                                }}
+                            </span>
+                        </div>
+
+                        <div class="mt-1 flex flex-wrap items-baseline gap-2">
+                            <span
+                                class="font-semibold text-zinc-900 dark:text-zinc-100"
+                            >
+                                {{
+                                    formatDurationClock(entry.effective_seconds)
+                                }}
+                            </span>
+                            <span
+                                v-if="index > 0 && entry.delta_seconds !== null"
+                                :class="[
+                                    'text-[11px] font-medium',
+                                    deltaToneClass(entry.delta_seconds, true),
+                                ]"
+                            >
+                                {{ formatSignedClock(entry.delta_seconds) }}
+                            </span>
+                            <template v-if="entry.avg_speed_mps !== null">
+                                <span class="text-zinc-300 dark:text-zinc-700"
+                                    >·</span
+                                >
+                                <span class="text-zinc-700 dark:text-zinc-300">
+                                    {{ formatSpeedOrPace(entry.avg_speed_mps) }}
+                                </span>
+                            </template>
+                            <template v-if="entry.avg_hr !== null">
+                                <span class="text-zinc-300 dark:text-zinc-700"
+                                    >·</span
+                                >
+                                <span class="text-rose-600 dark:text-rose-400">
+                                    {{ entry.avg_hr }} bpm
+                                </span>
+                                <span
+                                    v-if="index > 0 && entry.hr_delta !== null"
+                                    class="text-[11px] font-medium text-zinc-500 dark:text-zinc-400"
+                                >
+                                    ({{
+                                        formatRoundedSignedInt(
+                                            entry.hr_delta,
+                                            'bpm',
+                                        )
+                                    }})
+                                </span>
+                            </template>
+                        </div>
+
+                        <div
+                            v-if="
+                                entry.efficiency_factor !== null ||
+                                entry.elevation_delta !== null ||
+                                (entry.has_override &&
+                                    entry.stream_elapsed_seconds !== null &&
+                                    Math.abs(
+                                        entry.stream_elapsed_seconds -
+                                            entry.effective_seconds,
+                                    ) >= 1)
+                            "
+                            class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10px] text-zinc-500 dark:text-zinc-400"
+                        >
+                            <span
+                                v-if="entry.efficiency_factor !== null"
+                                class="inline-flex items-center gap-1"
+                            >
+                                <span>
+                                    EF
+                                    {{
+                                        formatEfficiencyValue(
+                                            entry.efficiency_factor,
+                                            'speed',
+                                        )
+                                    }}
+                                    {{ efficiencyFactorUnit('speed') }}
+                                </span>
+                                <span
+                                    v-if="
+                                        index > 0 &&
+                                        entry.efficiency_factor_delta !== null
+                                    "
+                                    :class="[
+                                        'font-semibold',
+                                        deltaToneClass(
+                                            entry.efficiency_factor_delta,
+                                            false,
+                                            0.001,
+                                        ),
+                                    ]"
+                                >
+                                    {{
+                                        formatEfficiencyDelta(
+                                            entry.efficiency_factor_delta,
+                                            'speed',
+                                        )
+                                    }}
+                                </span>
+                            </span>
+                            <span v-if="entry.elevation_delta !== null">
+                                Elev
+                                {{
+                                    formatSignedElevation(entry.elevation_delta)
+                                }}
+                            </span>
+                            <span
+                                v-if="
+                                    entry.has_override &&
+                                    entry.stream_elapsed_seconds !== null &&
+                                    Math.abs(
+                                        entry.stream_elapsed_seconds -
+                                            entry.effective_seconds,
+                                    ) >= 1
+                                "
+                                class="text-amber-700 dark:text-amber-300"
+                            >
+                                Override · stream
+                                {{
+                                    formatDurationClock(
+                                        entry.stream_elapsed_seconds,
+                                    )
+                                }}
+                            </span>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
             <!-- Headline Side-by-Side KPI & Weather Comparison Grid -->
             <section
                 class="overflow-hidden rounded-xl border border-zinc-200/90 bg-white dark:border-zinc-800/90 dark:bg-[#141417]"
             >
                 <div
-                    class="flex items-center justify-between border-b border-zinc-100 px-5 py-3.5 dark:border-zinc-800/80"
+                    class="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-100 px-5 py-3.5 dark:border-zinc-800/80"
                 >
-                    <h2
-                        class="font-mono text-xs font-medium tracking-wider text-zinc-700 uppercase dark:text-zinc-200"
-                    >
-                        Headline Comparison &amp; Weather Diff
-                    </h2>
+                    <div class="flex items-center gap-2">
+                        <h2
+                            class="font-mono text-xs font-medium tracking-wider text-zinc-700 uppercase dark:text-zinc-200"
+                        >
+                            Headline Comparison &amp; Weather Diff
+                        </h2>
+                        <span
+                            v-if="active_effort"
+                            class="rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[10px] text-zinc-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-400"
+                        >
+                            Full-session metrics
+                        </span>
+                    </div>
                     <span
                         class="max-w-xs truncate font-mono text-[11px] text-zinc-400 dark:text-zinc-500"
                         :title="
@@ -1866,18 +2346,16 @@ function formatSplitPaceOrSpeed(entry: AlignedSplitEntry): string {
                                                 deltaToneClass(
                                                     activity.deltas.power_delta,
                                                     false,
+                                                    0.5,
                                                 ),
                                             ]"
                                         >
                                             {{
-                                                activity.deltas.power_delta > 0
-                                                    ? `+${Math.round(activity.deltas.power_delta)}`
-                                                    : Math.round(
-                                                          activity.deltas
-                                                              .power_delta,
-                                                      )
+                                                formatRoundedSignedInt(
+                                                    activity.deltas.power_delta,
+                                                    'W',
+                                                )
                                             }}
-                                            W
                                         </span>
                                     </div>
                                     <div
@@ -1914,6 +2392,160 @@ function formatSplitPaceOrSpeed(entry: AlignedSplitEntry): string {
                                             ? `${Math.round(activity.avg_cadence)} ${sportMetaFor(activity).cadence_unit ?? ''}`.trim()
                                             : '—'
                                     }}
+                                </td>
+                            </tr>
+
+                            <!-- Efficiency Factor (Unified Basis) -->
+                            <tr v-if="hasAnyEfficiencyHeadline">
+                                <td
+                                    class="px-5 py-3 text-zinc-500 dark:text-zinc-400"
+                                >
+                                    <span
+                                        class="inline-flex items-center gap-1.5"
+                                    >
+                                        <Gauge
+                                            class="size-3.5 text-emerald-500"
+                                        />
+                                        <span>Efficiency Factor</span>
+                                    </span>
+                                    <div
+                                        v-if="efficiencyBasisSubtitle"
+                                        class="mt-0.5 text-[10px] text-zinc-400 dark:text-zinc-500"
+                                    >
+                                        {{ efficiencyBasisSubtitle }}
+                                    </div>
+                                </td>
+                                <td
+                                    v-for="(activity, index) in activities"
+                                    :key="activity.id"
+                                    class="px-4 py-3"
+                                >
+                                    <div
+                                        class="flex flex-wrap items-baseline gap-2"
+                                    >
+                                        <span
+                                            class="font-semibold text-zinc-900 dark:text-zinc-100"
+                                        >
+                                            {{
+                                                formatEfficiencyValue(
+                                                    activity.efficiency_factor,
+                                                    efficiencyBasis,
+                                                )
+                                            }}
+                                        </span>
+                                        <span
+                                            v-if="
+                                                index > 0 &&
+                                                activity.deltas
+                                                    ?.efficiency_factor_delta !==
+                                                    null &&
+                                                activity.deltas
+                                                    ?.efficiency_factor_delta !==
+                                                    undefined
+                                            "
+                                            :class="[
+                                                'text-[11px] font-medium',
+                                                deltaToneClass(
+                                                    activity.deltas
+                                                        .efficiency_factor_delta,
+                                                    false,
+                                                    efficiencyBasis === 'power'
+                                                        ? 0.01
+                                                        : 0.001,
+                                                ),
+                                            ]"
+                                        >
+                                            {{
+                                                formatEfficiencyDelta(
+                                                    activity.deltas
+                                                        .efficiency_factor_delta,
+                                                    efficiencyBasis,
+                                                )
+                                            }}
+                                        </span>
+                                    </div>
+                                </td>
+                            </tr>
+
+                            <!-- Aerobic Decoupling -->
+                            <tr v-if="hasAnyDecouplingHeadline">
+                                <td
+                                    class="px-5 py-3 text-zinc-500 dark:text-zinc-400"
+                                >
+                                    <div>Aerobic Decoupling</div>
+                                    <div
+                                        v-if="decouplingMetricsDiffer"
+                                        class="mt-0.5 text-[10px] text-zinc-400 dark:text-zinc-500"
+                                    >
+                                        Different bases (delta omitted)
+                                    </div>
+                                </td>
+                                <td
+                                    v-for="(activity, index) in activities"
+                                    :key="activity.id"
+                                    class="px-4 py-3"
+                                >
+                                    <div
+                                        class="flex flex-wrap items-baseline gap-2"
+                                    >
+                                        <span
+                                            class="font-semibold text-zinc-900 dark:text-zinc-100"
+                                        >
+                                            {{
+                                                activity.decoupling_pct !== null
+                                                    ? `${activity.decoupling_pct.toFixed(1)}%`
+                                                    : '—'
+                                            }}
+                                        </span>
+                                        <span
+                                            v-if="
+                                                index > 0 &&
+                                                activity.deltas
+                                                    ?.decoupling_pct_delta !==
+                                                    null &&
+                                                activity.deltas
+                                                    ?.decoupling_pct_delta !==
+                                                    undefined
+                                            "
+                                            :class="[
+                                                'text-[11px] font-medium',
+                                                deltaToneClass(
+                                                    activity.deltas
+                                                        .decoupling_pct_delta,
+                                                    true,
+                                                    0.1,
+                                                ),
+                                            ]"
+                                        >
+                                            {{
+                                                activity.deltas
+                                                    .decoupling_pct_delta > 0
+                                                    ? `+${activity.deltas.decoupling_pct_delta.toFixed(1)}%`
+                                                    : `${activity.deltas.decoupling_pct_delta.toFixed(1)}%`
+                                            }}
+                                        </span>
+                                    </div>
+                                    <div
+                                        v-if="
+                                            formatDecouplingRating(
+                                                activity.decoupling_rating,
+                                            ) || activity.decoupling_metric
+                                        "
+                                        class="mt-0.5 text-[10px] text-zinc-400 dark:text-zinc-500"
+                                    >
+                                        {{
+                                            [
+                                                formatDecouplingRating(
+                                                    activity.decoupling_rating,
+                                                ),
+                                                activity.decoupling_metric
+                                                    ? activity.decoupling_metric.toUpperCase()
+                                                    : null,
+                                            ]
+                                                .filter(Boolean)
+                                                .join(' · ')
+                                        }}
+                                    </div>
                                 </td>
                             </tr>
 
@@ -2110,9 +2742,12 @@ function formatSplitPaceOrSpeed(entry: AlignedSplitEntry): string {
                                 />
                                 <span>
                                     {{
-                                        aligned.mode === 'distance'
-                                            ? 'Ghost Pacer — Elapsed Time Gap vs Baseline'
-                                            : 'Ghost Pacer — Distance Gap vs Baseline'
+                                        aligned.mode === 'effort' &&
+                                        active_effort
+                                            ? `Ghost Pacer — ${active_effort.label} Effort Window Gap vs Baseline`
+                                            : isDistanceAxis
+                                              ? 'Ghost Pacer — Elapsed Time Gap vs Baseline'
+                                              : 'Ghost Pacer — Distance Gap vs Baseline'
                                     }}
                                 </span>
                                 <InfoPopover topic="ghost_pacer" />
@@ -2121,9 +2756,11 @@ function formatSplitPaceOrSpeed(entry: AlignedSplitEntry): string {
                                 class="mt-0.5 font-mono text-[11px] text-zinc-500 dark:text-zinc-400"
                             >
                                 {{
-                                    aligned.mode === 'distance'
-                                        ? `Elapsed-time gap (includes stops) across ${formatDistance(aligned.axis_max, 2)} · below zero = ahead of Baseline, above zero = behind`
-                                        : `Aligned across ${formatDurationClock(aligned.axis_max)} · above zero = ahead of Baseline, below zero = behind`
+                                    aligned.mode === 'effort' && active_effort
+                                        ? `Aligned across each activity's fastest ${active_effort.label} (${formatDistance(aligned.axis_max, 2)}) · below zero = ahead of Baseline, above zero = behind`
+                                        : isDistanceAxis
+                                          ? `Elapsed-time gap (includes stops) across ${formatDistance(aligned.axis_max, 2)} · below zero = ahead of Baseline, above zero = behind`
+                                          : `Aligned across ${formatDurationClock(aligned.axis_max)} · above zero = ahead of Baseline, below zero = behind`
                                 }}
                             </p>
                         </div>
@@ -2146,7 +2783,7 @@ function formatSplitPaceOrSpeed(entry: AlignedSplitEntry): string {
                                 >
                                     {{ item.activity.name }}
                                 </span>
-                                <template v-if="aligned.mode === 'distance'">
+                                <template v-if="isDistanceAxis">
                                     <strong
                                         :class="
                                             deltaToneClass(
@@ -2339,7 +2976,12 @@ function formatSplitPaceOrSpeed(entry: AlignedSplitEntry): string {
                     <h2
                         class="font-mono text-xs font-medium tracking-wider text-zinc-700 uppercase dark:text-zinc-200"
                     >
-                        Splits Diff ({{ splits.length }} × 1 {{ split_unit }})
+                        Splits Diff ({{ splits.length }} × 1 {{ split_unit
+                        }}{{
+                            align === 'effort' && active_effort
+                                ? ` · ${active_effort.label} Window`
+                                : ''
+                        }})
                     </h2>
                     <span
                         class="font-mono text-[11px] text-zinc-400 dark:text-zinc-500"
@@ -2443,6 +3085,20 @@ function formatSplitPaceOrSpeed(entry: AlignedSplitEntry): string {
                                         >
                                             <span v-if="entry.avg_hr !== null">
                                                 {{ entry.avg_hr }} bpm
+                                                <span
+                                                    v-if="
+                                                        index > 0 &&
+                                                        entry.hr_delta !== null
+                                                    "
+                                                    class="text-zinc-500 dark:text-zinc-400"
+                                                >
+                                                    ({{
+                                                        formatRoundedSignedInt(
+                                                            entry.hr_delta,
+                                                            '',
+                                                        )
+                                                    }})
+                                                </span>
                                             </span>
                                             <span
                                                 v-if="
@@ -2471,5 +3127,16 @@ function formatSplitPaceOrSpeed(entry: AlignedSplitEntry): string {
                 </div>
             </section>
         </template>
+
+        <!-- Full-Archive Server-Backed Activity Picker Modal -->
+        <CompareActivityPickerModal
+            :open="pickerOpen"
+            :selected-ids="selected_ids"
+            :baseline="baselineActivity"
+            :filter-options="filter_options"
+            :initial-effort="pickerInitialEffort"
+            @close="pickerOpen = false"
+            @select="handlePickerSelect"
+        />
     </div>
 </template>
