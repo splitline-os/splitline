@@ -14,16 +14,14 @@ import {
     Trophy,
     X,
 } from '@lucide/vue';
-import {
-    computed,
-    nextTick,
-    onBeforeUnmount,
-    onMounted,
-    ref,
-    watch,
-} from 'vue';
+import { computed, nextTick, onUnmounted, ref, watch } from 'vue';
 import { useBodyScrollLock } from '@/composables/useBodyScrollLock';
-import { formatDateWithYear, formatDurationClock } from '@/lib/format';
+import { rankBadgeClass } from '@/lib/badges';
+import {
+    formatDateWithYear,
+    formatDurationClock,
+    formatNumber,
+} from '@/lib/format';
 import { useSports } from '@/lib/sports';
 import { useUnits } from '@/lib/units';
 import { candidates as compareCandidatesRoute } from '@/routes/activities/compare';
@@ -51,8 +49,9 @@ const emit = defineEmits<{
 const { getSportMeta, resolveActivitySportKey, sportBadgeClasses } =
     useSports();
 const {
-    units,
     distanceUnit,
+    inputDistanceToKm,
+    kmToInputDistance,
     formatDistance,
     formatElevation,
     formatRateForMode,
@@ -102,12 +101,10 @@ let requestSeq = 0;
 let suppressFilterWatch = false;
 let previouslyFocusedElement: HTMLElement | null = null;
 
-const metersPerUserUnit = computed<number>(() =>
-    units.value === 'imperial' ? 1609.344 : 1000.0,
-);
+const MAX_DISTANCE_KM = 1000;
 
 const maxDistanceUserUnit = computed<number>(() =>
-    units.value === 'imperial' ? 620 : 1000,
+    Math.floor(kmToInputDistance(MAX_DISTANCE_KM)),
 );
 
 const canUseSimilarDistance = computed<boolean>(
@@ -131,6 +128,24 @@ const selectedEffortLabel = computed<string>(
         availableEfforts.value.find((e) => e.key === selectedEffort.value)
             ?.label ?? selectedEffort.value.toUpperCase(),
 );
+
+const closestRateSortLabel = computed<string>(() => {
+    if (selectedSport.value === 'all') {
+        return 'Closest Avg Pace / Speed';
+    }
+
+    const mode = getSportMeta(selectedSport.value).metric_mode;
+
+    if (mode === 'pace' || mode === 'pace_100m') {
+        return 'Closest Avg Pace';
+    }
+
+    if (mode === 'speed') {
+        return 'Closest Avg Speed';
+    }
+
+    return 'Closest Avg Pace / Speed';
+});
 
 const sortOptions = computed<Array<{ value: string; label: string }>>(() => {
     const opts: Array<{ value: string; label: string }> = [
@@ -167,7 +182,10 @@ const sortOptions = computed<Array<{ value: string; label: string }>>(() => {
         props.baseline.avg_speed !== null &&
         props.baseline.avg_speed > 0
     ) {
-        opts.push({ value: 'closest_pace', label: 'Closest Avg Pace' });
+        opts.push({
+            value: 'closest_pace',
+            label: closestRateSortLabel.value,
+        });
     }
 
     return opts;
@@ -197,12 +215,12 @@ function parseDistanceToMeters(raw: string | number): {
         return { value: null, error: 'Distance must be 0 or greater.' };
     }
 
-    const meters = Math.round(parsed * metersPerUserUnit.value);
+    const meters = Math.round(inputDistanceToKm(parsed) * 1000);
 
-    if (meters > 1_000_000) {
+    if (meters > MAX_DISTANCE_KM * 1000) {
         return {
             value: null,
-            error: `Distance must be at most ${maxDistanceUserUnit.value} ${distanceUnit.value}.`,
+            error: `Distance must be at most ${formatNumber(maxDistanceUserUnit.value, 0)} ${distanceUnit.value}.`,
         };
     }
 
@@ -393,7 +411,15 @@ async function fetchCandidates(page = 1, append = false): Promise<void> {
     clearPendingDebounce();
 
     if (rangeValidationError.value !== null) {
-        errorMessage.value = rangeValidationError.value;
+        if (abortController !== null) {
+            abortController.abort();
+            abortController = null;
+        }
+
+        requestSeq++;
+        loading.value = false;
+        loadingMore.value = false;
+        errorMessage.value = null;
 
         return;
     }
@@ -589,6 +615,8 @@ function formatCandidateDate(dateStr: string): string {
     return formatDateWithYear(dateStr);
 }
 
+let keydownListenerAttached = false;
+
 function getFocusableElements(): HTMLElement[] {
     if (!dialogRef.value) {
         return [];
@@ -600,10 +628,12 @@ function getFocusableElements(): HTMLElement[] {
         'input:not([disabled])',
         'select:not([disabled])',
         'textarea:not([disabled])',
-        '[tabindex]:not([tabindex="-1"])',
+        '[tabindex]:not([tabindex="-1"]):not([disabled])',
     ].join(',');
 
-    return Array.from(dialogRef.value.querySelectorAll<HTMLElement>(selectors));
+    return Array.from(
+        dialogRef.value.querySelectorAll<HTMLElement>(selectors),
+    ).filter((el) => el.getClientRects().length > 0);
 }
 
 function handleKeydown(event: KeyboardEvent): void {
@@ -613,6 +643,7 @@ function handleKeydown(event: KeyboardEvent): void {
 
     if (event.key === 'Escape') {
         event.preventDefault();
+        event.stopPropagation();
         emit('close');
 
         return;
@@ -622,6 +653,8 @@ function handleKeydown(event: KeyboardEvent): void {
         const focusables = getFocusableElements();
 
         if (focusables.length === 0) {
+            event.preventDefault();
+
             return;
         }
 
@@ -641,6 +674,24 @@ function handleKeydown(event: KeyboardEvent): void {
     }
 }
 
+function attachKeydownListener(): void {
+    if (keydownListenerAttached || typeof document === 'undefined') {
+        return;
+    }
+
+    document.addEventListener('keydown', handleKeydown);
+    keydownListenerAttached = true;
+}
+
+function detachKeydownListener(): void {
+    if (!keydownListenerAttached || typeof document === 'undefined') {
+        return;
+    }
+
+    document.removeEventListener('keydown', handleKeydown);
+    keydownListenerAttached = false;
+}
+
 watch(
     () => props.filterOptions,
     (next) => {
@@ -649,6 +700,18 @@ watch(
         routeRemainingCount.value = next.baseline_route_remaining_count;
     },
     { deep: true },
+);
+
+watch(
+    () => props.open,
+    (isOpen) => {
+        if (isOpen) {
+            attachKeydownListener();
+        } else {
+            detachKeydownListener();
+        }
+    },
+    { immediate: true },
 );
 
 watch(
@@ -671,7 +734,10 @@ watch(
 
             if (toRestore && typeof toRestore.focus === 'function') {
                 await nextTick();
-                toRestore.focus();
+
+                if (toRestore.isConnected) {
+                    toRestore.focus();
+                }
             }
 
             return;
@@ -688,10 +754,21 @@ watch(
         routeRemainingCount.value =
             props.filterOptions.baseline_route_remaining_count;
 
+        searchText.value = '';
         selectedSport.value = props.baseline?.sport_category ?? 'all';
         selectedYear.value = null;
+        selectedSort.value = 'recent';
         similarDistance.value = false;
+        prOnly.value = false;
+        hasStreamsOnly.value = false;
+        favoriteOnly.value = false;
         sameRouteOnly.value = false;
+        indoorFilter.value = 'all';
+        minDistanceInput.value = '';
+        maxDistanceInput.value = '';
+        minHrInput.value = '';
+        maxHrInput.value = '';
+        showAdvancedRanges.value = false;
         handleEffortChange(props.initialEffort ?? '');
         ensureValidSort();
         errorMessage.value = null;
@@ -729,16 +806,13 @@ watch(
     },
 );
 
-onMounted(() => {
-    document.addEventListener('keydown', handleKeydown);
-});
-
-onBeforeUnmount(() => {
-    document.removeEventListener('keydown', handleKeydown);
+onUnmounted(() => {
+    detachKeydownListener();
     clearPendingDebounce();
 
     if (abortController !== null) {
         abortController.abort();
+        abortController = null;
     }
 });
 </script>
@@ -750,7 +824,7 @@ onBeforeUnmount(() => {
             class="fixed inset-0 z-50 flex items-start justify-center bg-zinc-950/60 p-3 backdrop-blur-xs sm:items-center sm:p-6"
             role="dialog"
             aria-modal="true"
-            aria-label="Select an activity to compare"
+            aria-labelledby="compare-activity-picker-title"
             @click.self="emit('close')"
         >
             <div
@@ -763,6 +837,7 @@ onBeforeUnmount(() => {
                 >
                     <div>
                         <h2
+                            id="compare-activity-picker-title"
                             class="text-base font-semibold text-zinc-900 dark:text-zinc-100"
                         >
                             Find Any Activity to Compare
@@ -777,7 +852,7 @@ onBeforeUnmount(() => {
                     <button
                         type="button"
                         aria-label="Close activity picker"
-                        class="inline-flex size-8 cursor-pointer items-center justify-center rounded-lg border border-zinc-200 text-zinc-500 transition-colors hover:border-zinc-300 hover:text-zinc-900 dark:border-zinc-800 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:text-zinc-100"
+                        class="inline-flex size-8 cursor-pointer items-center justify-center rounded-lg border border-zinc-200 text-zinc-500 transition-colors hover:border-zinc-300 hover:text-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-500 dark:border-zinc-800 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:text-zinc-100"
                         @click="emit('close')"
                     >
                         <X class="size-4" />
@@ -798,8 +873,9 @@ onBeforeUnmount(() => {
                                 ref="searchInputRef"
                                 v-model="searchText"
                                 type="search"
+                                aria-label="Search activities"
                                 placeholder="Name, location, or year (e.g. 2021)..."
-                                class="h-9 w-full rounded-lg border border-zinc-200 bg-white pr-3 pl-8 font-mono text-xs text-zinc-900 focus:border-emerald-500/60 focus:outline-none dark:border-zinc-700/90 dark:bg-zinc-950 dark:text-zinc-100"
+                                class="h-9 w-full rounded-lg border border-zinc-200 bg-white pr-3 pl-8 font-mono text-xs text-zinc-900 focus:border-emerald-500/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/30 dark:border-zinc-700/90 dark:bg-zinc-950 dark:text-zinc-100"
                             />
                         </div>
 
@@ -812,7 +888,7 @@ onBeforeUnmount(() => {
                                 :value="selectedEffort"
                                 :disabled="availableEfforts.length === 0"
                                 aria-label="Filter by best effort distance"
-                                class="h-9 w-full cursor-pointer rounded-lg border border-zinc-200 bg-white pr-2 pl-8 font-mono text-xs text-zinc-900 focus:border-emerald-500/60 focus:outline-none disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700/90 dark:bg-zinc-950 dark:text-zinc-100"
+                                class="h-9 w-full cursor-pointer rounded-lg border border-zinc-200 bg-white pr-2 pl-8 font-mono text-xs text-zinc-900 focus:border-emerald-500/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/30 disabled:cursor-not-allowed disabled:opacity-50 dark:border-zinc-700/90 dark:bg-zinc-950 dark:text-zinc-100"
                                 @change="
                                     handleEffortChange(
                                         ($event.target as HTMLSelectElement)
@@ -832,7 +908,9 @@ onBeforeUnmount(() => {
                                     :key="eff.key"
                                     :value="eff.key"
                                 >
-                                    {{ eff.label }} ({{ eff.count }})
+                                    {{ eff.label }} ({{
+                                        formatNumber(eff.count, 0)
+                                    }})
                                 </option>
                             </select>
                         </div>
@@ -845,7 +923,7 @@ onBeforeUnmount(() => {
                             <select
                                 v-model="selectedSort"
                                 aria-label="Sort activities"
-                                class="h-9 w-full cursor-pointer rounded-lg border border-zinc-200 bg-white pr-2 pl-8 font-mono text-xs text-zinc-900 focus:border-emerald-500/60 focus:outline-none dark:border-zinc-700/90 dark:bg-zinc-950 dark:text-zinc-100"
+                                class="h-9 w-full cursor-pointer rounded-lg border border-zinc-200 bg-white pr-2 pl-8 font-mono text-xs text-zinc-900 focus:border-emerald-500/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/30 dark:border-zinc-700/90 dark:bg-zinc-950 dark:text-zinc-100"
                             >
                                 <option
                                     v-for="opt in sortOptions"
@@ -861,6 +939,8 @@ onBeforeUnmount(() => {
                     <!-- Year Pills -->
                     <div
                         v-if="availableYears.length > 1"
+                        role="group"
+                        aria-label="Filter by year"
                         class="flex flex-wrap items-center gap-1.5"
                     >
                         <span
@@ -870,7 +950,8 @@ onBeforeUnmount(() => {
                         </span>
                         <button
                             type="button"
-                            class="cursor-pointer rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors"
+                            :aria-pressed="selectedYear === null"
+                            class="cursor-pointer rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-500"
                             :class="
                                 selectedYear === null
                                     ? 'border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950'
@@ -884,7 +965,8 @@ onBeforeUnmount(() => {
                             v-for="yr in availableYears"
                             :key="yr"
                             type="button"
-                            class="cursor-pointer rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors"
+                            :aria-pressed="selectedYear === yr"
+                            class="cursor-pointer rounded-md border px-2 py-0.5 font-mono text-[11px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-500"
                             :class="
                                 selectedYear === yr
                                     ? 'border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950'
@@ -903,7 +985,7 @@ onBeforeUnmount(() => {
                         <select
                             :value="selectedSport"
                             aria-label="Filter by sport"
-                            class="h-7 cursor-pointer rounded-md border border-zinc-200 bg-white px-2 font-mono text-[11px] text-zinc-700 focus:border-emerald-500/60 focus:outline-none dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300"
+                            class="h-7 cursor-pointer rounded-md border border-zinc-200 bg-white px-2 font-mono text-[11px] text-zinc-700 focus:border-emerald-500/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/30 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300"
                             @change="
                                 handleSportChange(
                                     ($event.target as HTMLSelectElement).value,
@@ -916,14 +998,15 @@ onBeforeUnmount(() => {
                                 :key="sp.key"
                                 :value="sp.key"
                             >
-                                {{ sp.label }} ({{ sp.count }})
+                                {{ sp.label }} ({{ formatNumber(sp.count, 0) }})
                             </option>
                         </select>
 
                         <button
                             v-if="canUseSimilarDistance"
                             type="button"
-                            class="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2 font-mono text-[11px] transition-colors"
+                            :aria-pressed="similarDistance"
+                            class="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2 font-mono text-[11px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-500"
                             :class="
                                 similarDistance
                                     ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
@@ -936,7 +1019,8 @@ onBeforeUnmount(() => {
 
                         <button
                             type="button"
-                            class="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2 font-mono text-[11px] transition-colors"
+                            :aria-pressed="prOnly"
+                            class="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2 font-mono text-[11px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-500"
                             :class="
                                 prOnly
                                     ? 'border-amber-500/40 bg-amber-500/12 text-amber-700 dark:text-amber-300'
@@ -955,7 +1039,8 @@ onBeforeUnmount(() => {
                         <button
                             v-if="canUseSameRoute"
                             type="button"
-                            class="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2 font-mono text-[11px] transition-colors"
+                            :aria-pressed="sameRouteOnly"
+                            class="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2 font-mono text-[11px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-500"
                             :class="
                                 sameRouteOnly
                                     ? 'border-sky-500/40 bg-sky-500/12 text-sky-700 dark:text-sky-300'
@@ -964,12 +1049,15 @@ onBeforeUnmount(() => {
                             @click="sameRouteOnly = !sameRouteOnly"
                         >
                             <RouteIcon class="size-3" />
-                            Same Route ({{ routeRemainingCount }})
+                            Same Route ({{
+                                formatNumber(routeRemainingCount, 0)
+                            }})
                         </button>
 
                         <button
                             type="button"
-                            class="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2 font-mono text-[11px] transition-colors"
+                            :aria-pressed="hasStreamsOnly"
+                            class="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2 font-mono text-[11px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-500"
                             :class="
                                 hasStreamsOnly
                                     ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
@@ -983,7 +1071,8 @@ onBeforeUnmount(() => {
 
                         <button
                             type="button"
-                            class="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2 font-mono text-[11px] transition-colors"
+                            :aria-pressed="favoriteOnly"
+                            class="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2 font-mono text-[11px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-500"
                             :class="
                                 favoriteOnly
                                     ? 'border-amber-500/40 bg-amber-500/12 text-amber-700 dark:text-amber-300'
@@ -997,7 +1086,8 @@ onBeforeUnmount(() => {
 
                         <button
                             type="button"
-                            class="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2 font-mono text-[11px] transition-colors"
+                            :aria-expanded="showAdvancedRanges"
+                            class="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border px-2 font-mono text-[11px] transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-500"
                             :class="
                                 showAdvancedRanges
                                     ? 'border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950'
@@ -1012,7 +1102,7 @@ onBeforeUnmount(() => {
                         <button
                             v-if="hasActiveFilters"
                             type="button"
-                            class="ml-auto inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 font-mono text-[11px] text-zinc-500 transition-colors hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
+                            class="ml-auto inline-flex h-7 cursor-pointer items-center gap-1 rounded-md px-2 font-mono text-[11px] text-zinc-500 transition-colors hover:text-zinc-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-500 dark:text-zinc-400 dark:hover:text-zinc-100"
                             @click="resetFilters"
                         >
                             <RotateCcw class="size-3" />
@@ -1040,7 +1130,7 @@ onBeforeUnmount(() => {
                                     :max="maxDistanceUserUnit"
                                     :disabled="similarDistance"
                                     placeholder="e.g. 4.5"
-                                    class="h-8 rounded-md border border-zinc-200 bg-white px-2 font-mono text-xs text-zinc-900 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                                    class="h-8 rounded-md border border-zinc-200 bg-white px-2 font-mono text-xs text-zinc-900 focus:border-emerald-500/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/30 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
                                 />
                             </label>
                             <label class="flex flex-col gap-1">
@@ -1057,7 +1147,7 @@ onBeforeUnmount(() => {
                                     :max="maxDistanceUserUnit"
                                     :disabled="similarDistance"
                                     placeholder="e.g. 7.0"
-                                    class="h-8 rounded-md border border-zinc-200 bg-white px-2 font-mono text-xs text-zinc-900 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                                    class="h-8 rounded-md border border-zinc-200 bg-white px-2 font-mono text-xs text-zinc-900 focus:border-emerald-500/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/30 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
                                 />
                             </label>
                             <label class="flex flex-col gap-1">
@@ -1072,7 +1162,7 @@ onBeforeUnmount(() => {
                                     min="30"
                                     max="250"
                                     placeholder="e.g. 140"
-                                    class="h-8 rounded-md border border-zinc-200 bg-white px-2 font-mono text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                                    class="h-8 rounded-md border border-zinc-200 bg-white px-2 font-mono text-xs text-zinc-900 focus:border-emerald-500/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/30 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
                                 />
                             </label>
                             <label class="flex flex-col gap-1">
@@ -1087,7 +1177,7 @@ onBeforeUnmount(() => {
                                     min="30"
                                     max="250"
                                     placeholder="e.g. 165"
-                                    class="h-8 rounded-md border border-zinc-200 bg-white px-2 font-mono text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                                    class="h-8 rounded-md border border-zinc-200 bg-white px-2 font-mono text-xs text-zinc-900 focus:border-emerald-500/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/30 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
                                 />
                             </label>
                             <label class="flex flex-col gap-1">
@@ -1098,7 +1188,7 @@ onBeforeUnmount(() => {
                                 </span>
                                 <select
                                     v-model="indoorFilter"
-                                    class="h-8 cursor-pointer rounded-md border border-zinc-200 bg-white px-2 font-mono text-xs text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+                                    class="h-8 cursor-pointer rounded-md border border-zinc-200 bg-white px-2 font-mono text-xs text-zinc-900 focus:border-emerald-500/60 focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500/30 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
                                 >
                                     <option value="all">All</option>
                                     <option value="outdoor">Outdoor</option>
@@ -1106,13 +1196,14 @@ onBeforeUnmount(() => {
                                 </select>
                             </label>
                         </div>
-                        <p
-                            v-if="rangeValidationError"
-                            class="font-mono text-[11px] text-rose-600 dark:text-rose-400"
-                        >
-                            {{ rangeValidationError }}
-                        </p>
                     </div>
+                    <p
+                        v-if="rangeValidationError"
+                        role="alert"
+                        class="font-mono text-[11px] text-rose-600 dark:text-rose-400"
+                    >
+                        {{ rangeValidationError }}
+                    </p>
                 </div>
 
                 <!-- Results Status Bar -->
@@ -1127,7 +1218,8 @@ onBeforeUnmount(() => {
                         Searching activities...
                     </span>
                     <span v-else>
-                        Showing {{ items.length }} of {{ totalCount }} matching
+                        Showing {{ formatNumber(items.length, 0) }} of
+                        {{ formatNumber(totalCount, 0) }} matching
                         {{ totalCount === 1 ? 'activity' : 'activities' }}
                     </span>
                     <span
@@ -1147,7 +1239,7 @@ onBeforeUnmount(() => {
 
                 <!-- Scrollable Results -->
                 <div
-                    class="min-h-[260px] flex-1 divide-y divide-zinc-100 overflow-y-auto transition-opacity dark:divide-zinc-800/80"
+                    class="min-h-0 flex-1 divide-y divide-zinc-100 overflow-y-auto transition-opacity dark:divide-zinc-800/80"
                     :class="
                         loading && items.length > 0
                             ? 'pointer-events-none opacity-60'
@@ -1181,7 +1273,7 @@ onBeforeUnmount(() => {
                         <button
                             v-if="hasActiveFilters"
                             type="button"
-                            class="mt-3 cursor-pointer rounded-lg border border-zinc-200 px-3 py-1.5 font-mono text-xs text-zinc-700 hover:border-zinc-300 dark:border-zinc-700 dark:text-zinc-300"
+                            class="mt-3 cursor-pointer rounded-lg border border-zinc-200 px-3 py-1.5 font-mono text-xs text-zinc-700 hover:border-zinc-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-500 dark:border-zinc-700 dark:text-zinc-300"
                             @click="resetFilters"
                         >
                             Reset all filters
@@ -1194,7 +1286,7 @@ onBeforeUnmount(() => {
                         :key="candidate.id"
                         type="button"
                         :disabled="loading"
-                        class="flex w-full cursor-pointer items-center justify-between gap-4 px-5 py-3 text-left transition-colors hover:bg-emerald-500/[0.04] disabled:cursor-wait dark:hover:bg-emerald-500/[0.06]"
+                        class="flex w-full cursor-pointer items-center justify-between gap-4 px-5 py-3 text-left transition-colors hover:bg-emerald-500/[0.04] focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-zinc-500 disabled:cursor-wait dark:hover:bg-emerald-500/[0.06]"
                         @click="selectCandidate(candidate)"
                     >
                         <div class="min-w-0 flex-1">
@@ -1222,7 +1314,17 @@ onBeforeUnmount(() => {
                                 </span>
                                 <span
                                     v-if="candidate.matched_effort"
-                                    class="inline-flex items-center gap-1 rounded border border-amber-500/35 bg-amber-500/12 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-amber-800 dark:text-amber-300"
+                                    class="inline-flex items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold"
+                                    :class="
+                                        candidate.matched_effort.rank !==
+                                            null &&
+                                        candidate.matched_effort.rank >= 1 &&
+                                        candidate.matched_effort.rank <= 3
+                                            ? rankBadgeClass(
+                                                  candidate.matched_effort.rank,
+                                              )
+                                            : 'border-amber-500/35 bg-amber-500/12 text-amber-800 dark:text-amber-300'
+                                    "
                                 >
                                     <Trophy class="size-2.5" />
                                     {{ candidate.matched_effort.label }}
@@ -1346,7 +1448,7 @@ onBeforeUnmount(() => {
                         <button
                             type="button"
                             :disabled="loading || loadingMore"
-                            class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-4 py-1.5 font-mono text-xs text-zinc-700 transition-colors hover:border-zinc-300 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
+                            class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-4 py-1.5 font-mono text-xs text-zinc-700 transition-colors hover:border-zinc-300 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-500 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300"
                             @click="fetchCandidates(currentPage + 1, true)"
                         >
                             <Loader2
@@ -1356,7 +1458,7 @@ onBeforeUnmount(() => {
                             {{
                                 loadingMore
                                     ? 'Loading...'
-                                    : `Load more (${totalCount - items.length} remaining)`
+                                    : `Load more (${formatNumber(totalCount - items.length, 0)} remaining)`
                             }}
                         </button>
                     </div>

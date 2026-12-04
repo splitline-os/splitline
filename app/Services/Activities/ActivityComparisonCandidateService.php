@@ -93,25 +93,7 @@ class ActivityComparisonCandidateService
     /**
      * @var array<string, string>
      */
-    public const array DISTANCE_LABELS = [
-        '400m' => '400m',
-        'half_mile' => '½ Mile',
-        '1k' => '1K',
-        '1mi' => '1 Mile',
-        '2mi' => '2 Miles',
-        '5k' => '5K',
-        '10k' => '10K',
-        '15k' => '15K',
-        '10mi' => '10 Miles',
-        '20k' => '20K',
-        'half_marathon' => 'Half Marathon',
-        '30k' => '30K',
-        '40k' => '40K',
-        'marathon' => 'Marathon',
-        '50k' => '50K',
-        '80k' => '80K',
-        '100k' => '100K',
-    ];
+    public const array DISTANCE_LABELS = BestEffort::DISTANCE_LABELS;
 
     public function __construct(
         private readonly SportRegistry $sports,
@@ -119,8 +101,7 @@ class ActivityComparisonCandidateService
 
     public static function distanceLabel(string $distanceKey): string
     {
-        return self::DISTANCE_LABELS[$distanceKey]
-            ?? strtoupper(str_replace('_', ' ', $distanceKey));
+        return BestEffort::distanceLabel($distanceKey);
     }
 
     public function sportLabel(string $sportKey): string
@@ -137,30 +118,9 @@ class ActivityComparisonCandidateService
     /**
      * Resolve the Endurance PR board key an activity belongs to (honoring trail & cycling discipline rules).
      */
-    public function resolveBoardKeyForActivity(Activity $activity): string
+    public function resolveBoardKeyForActivity(Activity $activity): ?string
     {
-        $config = $this->sports->resolvedConfig();
-        $discipline = $activity->effectiveDiscipline();
-
-        if ($activity->sport_category === 'running') {
-            if ($discipline === 'trail' && ! $config['best_efforts']['trail_in_running_prs']) {
-                return 'trail_running';
-            }
-
-            return 'running';
-        }
-
-        if ($activity->sport_category === 'biking') {
-            return match ($discipline) {
-                'road' => 'road_cycling',
-                'gravel' => 'gravel_cycling',
-                'mtb' => 'mtb_cycling',
-                'ebike' => 'ebike_cycling',
-                default => 'cycling',
-            };
-        }
-
-        return $activity->sport_category;
+        return $this->sports->resolveBestEffortBoardKey($activity);
     }
 
     /**
@@ -259,8 +219,11 @@ class ActivityComparisonCandidateService
 
         // Explicit 'all' stays 'all'; omitted sport defaults to baseline's sport if present.
         $effectiveSport = $rawSport ?? $baseline?->sport_category;
-        $boardKey = $this->resolveBoardKeyForFilter($rawSport, $baseline);
-        $effortSports = $boardKey !== null ? $this->sports->bestEffortSportsFor($boardKey) : null;
+        $isAllSports = $rawSport === 'all' || ($rawSport === null && $baseline === null);
+        $boardKey = $isAllSports ? null : $this->resolveBoardKeyForFilter($rawSport, $baseline);
+        $effortSports = $isAllSports
+            ? null
+            : ($boardKey !== null ? $this->sports->bestEffortSportsFor($boardKey) : []);
 
         $query = $this->baseCandidateQuery();
 
@@ -272,8 +235,8 @@ class ActivityComparisonCandidateService
             $this->applyUnicodeSearch($query, $search);
         }
 
-        if ($rawSport !== null && $rawSport !== 'all') {
-            $this->applySportFilter($query, $rawSport);
+        if ($effectiveSport !== null && $effectiveSport !== 'all') {
+            $this->applySportFilter($query, $effectiveSport);
         }
 
         if ($indoor === 'indoor') {
@@ -350,8 +313,8 @@ class ActivityComparisonCandidateService
         $joinedEffortRank = false;
 
         if ($effortKey !== null) {
-            if ($boardKey !== null && ($effortSports === null || $effortSports === [])) {
-                // Selected sport has no best-effort profile -> guaranteed empty result.
+            if ($effortSports === []) {
+                // Selected sport/baseline has no best-effort profile -> guaranteed empty result.
                 $query->whereRaw('1 = 0');
             } else {
                 $rankedEffortSub = $this->buildCanonicalRankedEffortsSubquery(
@@ -413,7 +376,7 @@ class ActivityComparisonCandidateService
 
         $facets = [
             'available_years' => $this->queryAvailableYears($rawSport === 'all' ? null : $effectiveSport),
-            'available_efforts' => $this->queryAvailableEfforts($boardKey),
+            'available_efforts' => $effortSports === [] ? [] : $this->queryAvailableEfforts($boardKey),
             'baseline_route_remaining_count' => $this->countRouteAttempts($baselineRouteClusterId, $excludeIds),
         ];
 
@@ -442,7 +405,9 @@ class ActivityComparisonCandidateService
         $boardKey = $baseline !== null ? $this->resolveBoardKeyForActivity($baseline) : null;
 
         $availableYears = $this->queryAvailableYears($baselineSport);
-        $availableEfforts = $this->queryAvailableEfforts($boardKey);
+        $availableEfforts = $baseline !== null && $boardKey === null
+            ? []
+            : $this->queryAvailableEfforts($boardKey);
 
         $sportRows = Activity::query()
             ->selectRaw('sport_category, COUNT(*) AS cnt')
@@ -488,18 +453,23 @@ class ActivityComparisonCandidateService
 
         $baselineEffortKeys = [];
 
-        if ($baseline !== null) {
-            $efforts = $baseline->relationLoaded('bestEfforts')
-                ? $baseline->bestEfforts
-                : $baseline->bestEfforts()->where('is_excluded', false)->get();
+        if ($baseline !== null && $boardKey !== null) {
+            $effortSports = $this->sports->bestEffortSportsFor($boardKey);
 
-            $baselineEffortKeys = array_values(array_unique(
-                $efforts
-                    ->where('is_excluded', false)
-                    ->pluck('distance_key')
-                    ->map(static fn (mixed $k): string => (string) $k)
-                    ->all(),
-            ));
+            if ($effortSports !== []) {
+                $efforts = $baseline->relationLoaded('bestEfforts')
+                    ? $baseline->bestEfforts
+                    : $baseline->bestEfforts()->where('is_excluded', false)->get();
+
+                $baselineEffortKeys = array_values(array_unique(
+                    $efforts
+                        ->where('is_excluded', false)
+                        ->whereIn('sport', $effortSports)
+                        ->pluck('distance_key')
+                        ->map(static fn (mixed $k): string => (string) $k)
+                        ->all(),
+                ));
+            }
         }
 
         return [
@@ -561,15 +531,17 @@ class ActivityComparisonCandidateService
         $groups = [];
         $baselineSport = $baseline->sport_category;
         $boardKey = $this->resolveBoardKeyForActivity($baseline);
-        $effortSports = $this->sports->bestEffortSportsFor($boardKey);
+        $effortSports = $boardKey !== null ? $this->sports->bestEffortSportsFor($boardKey) : [];
 
         // 1. All-Time PRs for the preferred (or longest) non-excluded Best Effort distance
-        if ($effortSports !== []) {
+        if (! $baseline->is_indoor && $boardKey !== null && $effortSports !== []) {
             $baselineEfforts = $baseline->relationLoaded('bestEfforts')
                 ? $baseline->bestEfforts
                 : $baseline->bestEfforts()->where('is_excluded', false)->get();
 
-            $nonExcluded = $baselineEfforts->where('is_excluded', false);
+            $nonExcluded = $baselineEfforts
+                ->where('is_excluded', false)
+                ->whereIn('sport', $effortSports);
             $headlineEffort = ($preferredEffortKey !== null
                 ? $nonExcluded->firstWhere('distance_key', $preferredEffortKey)
                 : null)
@@ -821,18 +793,12 @@ class ActivityComparisonCandidateService
      */
     private function applySportFilter(Builder $query, string $sport): void
     {
-        if (in_array($sport, ['running', 'biking', 'walking', 'hiking', 'swimming', 'cardio', 'other'], true)) {
-            $query->where('activities.sport_category', $sport);
-
-            return;
-        }
-
         $this->sports->applyScope($query, $sport);
     }
 
     /**
      * Determine which Endurance PR board key applies to the current candidate filter.
-     * Returns null when the user explicitly asked for 'all' sports (no single PR board).
+     * Returns null when the user explicitly asked for 'all' sports or when the sport/baseline has no PR board.
      */
     private function resolveBoardKeyForFilter(?string $rawSport, ?Activity $baseline): ?string
     {
@@ -841,11 +807,15 @@ class ActivityComparisonCandidateService
         }
 
         if ($rawSport !== null) {
-            if ($rawSport === 'running' && $baseline !== null && $baseline->sport_category === 'running') {
+            if ($rawSport === 'running' && $baseline !== null && $baseline->sport_category === 'running' && ! $baseline->is_indoor) {
                 return $this->resolveBoardKeyForActivity($baseline);
             }
 
-            return $rawSport === 'biking' ? 'cycling' : $rawSport;
+            $normalized = $this->sports->normalizeKey($rawSport);
+
+            return ($this->sports->get($normalized)['best_effort_profile'] ?? null) !== null
+                ? $normalized
+                : null;
         }
 
         return $baseline !== null ? $this->resolveBoardKeyForActivity($baseline) : null;
@@ -872,7 +842,8 @@ class ActivityComparisonCandidateService
         return DB::query()
             ->fromSub($deduped, 'canonical_be')
             ->selectRaw("activity_id, effort_id, distance_key, effort_effective_seconds, effort_avg_hr, {$rankExpr}")
-            ->where('rn', 1);
+            ->where('rn', 1)
+            ->where('effort_effective_seconds', '>', 0);
     }
 
     /**
@@ -888,7 +859,8 @@ class ActivityComparisonCandidateService
         $ranked = DB::query()
             ->fromSub($deduped, 'canonical_be')
             ->selectRaw('activity_id, ROW_NUMBER() OVER (PARTITION BY distance_key ORDER BY effort_effective_seconds ASC, effort_id ASC) AS dist_rank')
-            ->where('rn', 1);
+            ->where('rn', 1)
+            ->where('effort_effective_seconds', '>', 0);
 
         return DB::query()
             ->fromSub($ranked, 'ranked_be')
@@ -959,6 +931,8 @@ class ActivityComparisonCandidateService
 
         if ($boardKey !== null) {
             $this->sports->applyBestEffortScope($scopedActivities, $boardKey);
+        } else {
+            $scopedActivities->where('activities.is_indoor', false);
         }
 
         $inner = DB::table('best_efforts')
@@ -1023,11 +997,14 @@ class ActivityComparisonCandidateService
 
         if ($boardKey !== null) {
             $this->sports->applyBestEffortScope($scopedActivities, $boardKey);
+        } else {
+            $scopedActivities->where('activities.is_indoor', false);
         }
 
         $effortRows = BestEffort::query()
             ->selectRaw('distance_key, MAX(distance_meters) AS distance_meters, COUNT(DISTINCT activity_id) AS activity_count')
             ->where('is_excluded', false)
+            ->whereRaw('COALESCE(override_seconds, elapsed_seconds) > 0')
             ->whereIn('activity_id', $scopedActivities->toBase())
             ->when($effortSports !== null, fn (Builder $q): Builder => $q->whereIn('sport', $effortSports))
             ->groupBy('distance_key')
@@ -1078,6 +1055,7 @@ class ActivityComparisonCandidateService
     {
         if ($sort === 'effort_fastest' && $effortKey !== null) {
             $query->orderBy('matched_be.effort_effective_seconds')
+                ->orderBy('matched_be.effort_id')
                 ->orderByDesc('activities.started_at_local')
                 ->orderByDesc('activities.id');
 

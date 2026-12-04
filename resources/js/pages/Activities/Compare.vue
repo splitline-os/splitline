@@ -27,14 +27,16 @@ import InfoPopover from '@/components/InfoPopover.vue';
 import CompareActivityPickerModal from '@/components/activities/CompareActivityPickerModal.vue';
 import BaseChart from '@/components/charts/BaseChart.vue';
 import { useChartTheme } from '@/composables/useChartTheme';
+import { formatDecouplingPct, getDecouplingBadge } from '@/lib/derivedMetrics';
 import {
     formatDateWithYear,
     formatDurationClock,
     formatNumber,
     formatSignedDuration,
+    formatSignedNumber,
 } from '@/lib/format';
 import { escapeHtml } from '@/lib/html';
-import { useSports } from '@/lib/sports';
+import { sportSessionNoun, useSports } from '@/lib/sports';
 import { useUnits } from '@/lib/units';
 import {
     compare as activitiesCompare,
@@ -129,7 +131,9 @@ const pickerOpen = ref<boolean>(false);
 const pickerInitialEffort = ref<string | null>(null);
 const paceOverlayMode = ref<'raw' | 'gap'>('raw');
 
-function openPicker(initialEffort: string | null = null): void {
+function openPicker(
+    initialEffort: string | null = props.requested_effort,
+): void {
     pickerInitialEffort.value = initialEffort;
     pickerOpen.value = true;
 }
@@ -504,20 +508,6 @@ function deltaToneClass(
         : 'text-rose-600 dark:text-rose-400';
 }
 
-function formatRoundedSignedInt(value: number | null, suffix: string): string {
-    if (value === null || !Number.isFinite(value)) {
-        return '—';
-    }
-
-    const rounded = Math.round(value);
-
-    if (rounded === 0) {
-        return `0 ${suffix}`.trim();
-    }
-
-    return `${rounded > 0 ? `+${rounded}` : rounded} ${suffix}`.trim();
-}
-
 function formatEfficiencyValue(
     value: number | null,
     basis: 'power' | 'gap' | 'speed' | null,
@@ -533,32 +523,6 @@ function formatEfficiencyValue(
     }
 
     return converted.toFixed(basis === 'power' ? 2 : 3);
-}
-
-function formatEfficiencyDelta(
-    delta: number | null,
-    basis: 'power' | 'gap' | 'speed' | null,
-): string {
-    if (delta === null || !Number.isFinite(delta)) {
-        return '—';
-    }
-
-    const converted = efficiencyFactorFromMetric(delta, basis ?? 'speed');
-
-    if (converted === null) {
-        return '—';
-    }
-
-    const decimals = basis === 'power' ? 2 : 3;
-    const rounded = Number(converted.toFixed(decimals));
-
-    if (rounded === 0) {
-        return (0).toFixed(decimals);
-    }
-
-    return rounded > 0
-        ? `+${rounded.toFixed(decimals)}`
-        : rounded.toFixed(decimals);
 }
 const hasAnyGapHeadline = computed<boolean>(() =>
     props.activities.some((a) => a.avg_grade_adjusted_speed !== null),
@@ -608,7 +572,7 @@ const decouplingMetricsDiffer = computed<boolean>(() => {
     const metrics = new Set(
         props.activities
             .map((a) => a.decoupling_metric)
-            .filter((m): m is string => m !== null),
+            .filter((m): m is NonNullable<typeof m> => m !== null),
     );
 
     return metrics.size > 1;
@@ -620,17 +584,22 @@ const hasAnyWeatherHeadline = computed<boolean>(() =>
     props.activities.some((a) => a.weather !== null),
 );
 
-function formatDecouplingRating(rating: string | null): string | null {
-    switch (rating) {
-        case 'well_coupled':
-            return 'Well coupled';
-        case 'moderate_drift':
-            return 'Moderate drift';
-        case 'high_drift':
-            return 'High drift';
-        default:
-            return null;
-    }
+function decouplingBadgeFor(activity: ComparisonActivity) {
+    return getDecouplingBadge({
+        decoupling_pct: activity.decoupling_pct,
+        decoupling_metric: activity.decoupling_metric,
+        decoupling_rating: activity.decoupling_rating,
+        efficiency_factor: activity.efficiency_factor,
+        first_half_ef: null,
+        second_half_ef: null,
+        pacing_strategy: activity.pacing_strategy,
+        split_ratio: null,
+        pace_cv_pct: null,
+        hr_low_pct: null,
+        hr_moderate_pct: null,
+        hr_high_pct: null,
+        computed_at: '',
+    });
 }
 
 function formatCandidatePaceOrSpeed(candidate: ComparisonCandidate): string {
@@ -741,10 +710,8 @@ const ghostPacerOption = computed<EChartsOption>(() => {
                     width: 1.5,
                 },
                 label: {
+                    ...theme.axisLabelStyle({ fontSize: 10 }),
                     formatter: 'Baseline (0)',
-                    color: theme.mutedColor.value,
-                    fontFamily: theme.fontFamilyMono,
-                    fontSize: 10,
                     position: 'insideEndTop',
                 },
                 data: [{ yAxis: 0 }],
@@ -829,8 +796,10 @@ const ghostPacerOption = computed<EChartsOption>(() => {
         tooltip: {
             trigger: 'axis',
             formatter: (params: unknown) => {
-                const list = Array.isArray(params) ? params : [params];
-                const first = list[0] as { dataIndex?: number } | undefined;
+                const list = theme.normalizeTooltipParams<{
+                    dataIndex?: number;
+                }>(params);
+                const first = list[0];
                 const idx = first?.dataIndex;
 
                 if (idx === undefined) {
@@ -879,19 +848,13 @@ const ghostPacerOption = computed<EChartsOption>(() => {
             name: distMode ? distanceUnit.value : 'Elapsed',
             nameLocation: 'middle',
             nameGap: 20,
-            nameTextStyle: {
-                color: theme.mutedColor.value,
-                fontFamily: theme.fontFamilyMono,
-                fontSize: 10,
-            },
+            nameTextStyle: theme.axisLabelStyle({ fontSize: 10 }),
             axisLine: { lineStyle: { color: theme.gridLineColor.value } },
             axisTick: { show: false },
-            axisLabel: {
-                color: theme.mutedColor.value,
-                fontFamily: theme.fontFamilyMono,
+            axisLabel: theme.axisLabelStyle({
                 fontSize: 10,
                 interval: Math.max(1, Math.floor(labels.length / 8)),
-            },
+            }),
         },
         yAxis: {
             type: 'value',
@@ -900,16 +863,12 @@ const ghostPacerOption = computed<EChartsOption>(() => {
             name: distMode
                 ? 'Elapsed: Behind (+) / Ahead (−)'
                 : 'Ahead (+) / Behind (−)',
-            nameTextStyle: {
-                color: theme.mutedColor.value,
-                fontFamily: theme.fontFamilyMono,
+            nameTextStyle: theme.axisLabelStyle({
                 fontSize: 10,
                 align: 'left',
-            },
-            splitLine: { lineStyle: { color: theme.gridLineColor.value } },
-            axisLabel: {
-                color: theme.mutedColor.value,
-                fontFamily: theme.fontFamilyMono,
+            }),
+            splitLine: theme.splitLineStyle(),
+            axisLabel: theme.axisLabelStyle({
                 fontSize: 10,
                 formatter: (val: number) => {
                     if (distMode) {
@@ -927,7 +886,7 @@ const ghostPacerOption = computed<EChartsOption>(() => {
 
                     return `${val > 0 ? '+' : ''}${Math.round(val)} m`;
                 },
-            },
+            }),
         },
         series: chartSeries as EChartsOption['series'],
     };
@@ -961,8 +920,10 @@ function buildOverlayOption(params: {
         tooltip: {
             trigger: 'axis',
             formatter: (rawParams: unknown) => {
-                const list = Array.isArray(rawParams) ? rawParams : [rawParams];
-                const first = list[0] as { dataIndex?: number } | undefined;
+                const list = theme.normalizeTooltipParams<{
+                    dataIndex?: number;
+                }>(rawParams);
+                const first = list[0];
                 const idx = first?.dataIndex;
 
                 if (idx === undefined) {
@@ -998,12 +959,10 @@ function buildOverlayOption(params: {
             boundaryGap: false,
             axisLine: { lineStyle: { color: theme.gridLineColor.value } },
             axisTick: { show: false },
-            axisLabel: {
-                color: theme.mutedColor.value,
-                fontFamily: theme.fontFamilyMono,
+            axisLabel: theme.axisLabelStyle({
                 fontSize: 10,
                 interval: Math.max(1, Math.floor(labels.length / 8)),
-            },
+            }),
         },
         yAxis: {
             type: 'value',
@@ -1011,19 +970,15 @@ function buildOverlayOption(params: {
             scale: true,
             name: params.yAxisName,
             nameGap: 12,
-            nameTextStyle: {
-                color: theme.mutedColor.value,
-                fontFamily: theme.fontFamilyMono,
+            nameTextStyle: theme.axisLabelStyle({
                 fontSize: 10,
                 align: 'left',
-            },
-            splitLine: { lineStyle: { color: theme.gridLineColor.value } },
-            axisLabel: {
-                color: theme.mutedColor.value,
-                fontFamily: theme.fontFamilyMono,
+            }),
+            splitLine: theme.splitLineStyle(),
+            axisLabel: theme.axisLabelStyle({
                 fontSize: 10,
                 formatter: params.yFormatter,
-            },
+            }),
         },
         series: params.seriesData.map((s) => ({
             name: s.name,
@@ -1259,6 +1214,7 @@ function formatSplitPaceOrSpeed(entry: AlignedSplitEntry): string {
                 >
                     <button
                         type="button"
+                        :aria-pressed="align === 'distance'"
                         class="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 font-mono text-[11px] font-medium transition-colors"
                         :class="
                             align === 'distance'
@@ -1272,6 +1228,7 @@ function formatSplitPaceOrSpeed(entry: AlignedSplitEntry): string {
                     </button>
                     <button
                         type="button"
+                        :aria-pressed="align === 'time'"
                         class="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 font-mono text-[11px] font-medium transition-colors"
                         :class="
                             align === 'time'
@@ -1286,6 +1243,10 @@ function formatSplitPaceOrSpeed(entry: AlignedSplitEntry): string {
                     <template v-if="shared_efforts.length > 0">
                         <button
                             type="button"
+                            :aria-pressed="
+                                align === 'effort' ||
+                                requested_align === 'effort'
+                            "
                             class="inline-flex cursor-pointer items-center gap-1.5 rounded-md px-2.5 py-1 font-mono text-[11px] font-medium transition-colors"
                             :class="
                                 align === 'effort' ||
@@ -1464,7 +1425,7 @@ function formatSplitPaceOrSpeed(entry: AlignedSplitEntry): string {
                         :aria-expanded="pickerOpen"
                         aria-haspopup="dialog"
                         class="flex h-full min-h-[104px] w-full cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-zinc-300 bg-zinc-50/50 p-4 text-zinc-500 transition-colors hover:border-emerald-500/50 hover:bg-emerald-500/[0.04] hover:text-zinc-900 dark:border-zinc-700/90 dark:bg-zinc-900/30 dark:text-zinc-400 dark:hover:border-emerald-500/40 dark:hover:bg-emerald-500/[0.06] dark:hover:text-zinc-100"
-                        @click="openPicker()"
+                        @click="openPicker(requested_effort)"
                     >
                         <div class="flex items-center gap-1.5">
                             <Plus class="size-4" />
@@ -1533,7 +1494,7 @@ function formatSplitPaceOrSpeed(entry: AlignedSplitEntry): string {
                 >
                     {{
                         activities.length === 1
-                            ? `Pick a suggested PR, similar-pace run, or search your entire ${sportMetaFor(activities[0]).label.toLowerCase()} archive by distance, year, or heart rate.`
+                            ? `Pick a suggested PR, similar-pace ${sportSessionNoun(activities[0].sport_category).singular}, or search your entire ${sportMetaFor(activities[0]).label.toLowerCase()} archive by distance, year, or heart rate.`
                             : 'Choose any session from your archive as your Baseline, then add 1–2 sessions to compare pacing, heart rate, efficiency, and weather.'
                     }}
                 </p>
@@ -1543,8 +1504,10 @@ function formatSplitPaceOrSpeed(entry: AlignedSplitEntry): string {
                 >
                     <button
                         type="button"
+                        aria-haspopup="dialog"
+                        :aria-expanded="pickerOpen"
                         class="inline-flex cursor-pointer items-center gap-2 rounded-lg bg-zinc-900 px-4 py-2 font-mono text-xs font-medium text-white transition-colors hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
-                        @click="openPicker()"
+                        @click="openPicker(requested_effort)"
                     >
                         <Filter class="size-3.5" />
                         Search &amp; Filter All Activities
@@ -1555,6 +1518,8 @@ function formatSplitPaceOrSpeed(entry: AlignedSplitEntry): string {
                             primaryEffortSuggestion !== null
                         "
                         type="button"
+                        aria-haspopup="dialog"
+                        :aria-expanded="pickerOpen"
                         class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3.5 py-2 font-mono text-xs font-medium text-amber-800 transition-colors hover:border-amber-500/55 dark:text-amber-300"
                         @click="openPicker(primaryEffortSuggestion.effort_key)"
                     >
@@ -1818,10 +1783,9 @@ function formatSplitPaceOrSpeed(entry: AlignedSplitEntry): string {
                                     class="text-[11px] font-medium text-zinc-500 dark:text-zinc-400"
                                 >
                                     ({{
-                                        formatRoundedSignedInt(
-                                            entry.hr_delta,
-                                            'bpm',
-                                        )
+                                        formatSignedNumber(entry.hr_delta, 0, {
+                                            suffix: ' bpm',
+                                        })
                                     }})
                                 </span>
                             </template>
@@ -1869,9 +1833,12 @@ function formatSplitPaceOrSpeed(entry: AlignedSplitEntry): string {
                                     ]"
                                 >
                                     {{
-                                        formatEfficiencyDelta(
-                                            entry.efficiency_factor_delta,
-                                            'speed',
+                                        formatSignedNumber(
+                                            efficiencyFactorFromMetric(
+                                                entry.efficiency_factor_delta,
+                                                'speed',
+                                            ),
+                                            3,
                                         )
                                     }}
                                 </span>
@@ -2293,11 +2260,12 @@ function formatSplitPaceOrSpeed(entry: AlignedSplitEntry): string {
                                             ]"
                                         >
                                             {{
-                                                activity.deltas.hr_delta > 0
-                                                    ? `+${activity.deltas.hr_delta}`
-                                                    : activity.deltas.hr_delta
+                                                formatSignedNumber(
+                                                    activity.deltas.hr_delta,
+                                                    0,
+                                                    { suffix: ' bpm' },
+                                                )
                                             }}
-                                            bpm
                                         </span>
                                     </div>
                                     <div
@@ -2351,9 +2319,10 @@ function formatSplitPaceOrSpeed(entry: AlignedSplitEntry): string {
                                             ]"
                                         >
                                             {{
-                                                formatRoundedSignedInt(
+                                                formatSignedNumber(
                                                     activity.deltas.power_delta,
-                                                    'W',
+                                                    0,
+                                                    { suffix: ' W' },
                                                 )
                                             }}
                                         </span>
@@ -2407,6 +2376,9 @@ function formatSplitPaceOrSpeed(entry: AlignedSplitEntry): string {
                                             class="size-3.5 text-emerald-500"
                                         />
                                         <span>Efficiency Factor</span>
+                                        <InfoPopover
+                                            topic="efficiency_factor"
+                                        />
                                     </span>
                                     <div
                                         v-if="efficiencyBasisSubtitle"
@@ -2456,10 +2428,16 @@ function formatSplitPaceOrSpeed(entry: AlignedSplitEntry): string {
                                             ]"
                                         >
                                             {{
-                                                formatEfficiencyDelta(
-                                                    activity.deltas
-                                                        .efficiency_factor_delta,
-                                                    efficiencyBasis,
+                                                formatSignedNumber(
+                                                    efficiencyFactorFromMetric(
+                                                        activity.deltas
+                                                            .efficiency_factor_delta,
+                                                        efficiencyBasis ??
+                                                            'speed',
+                                                    ),
+                                                    efficiencyBasis === 'power'
+                                                        ? 2
+                                                        : 3,
                                                 )
                                             }}
                                         </span>
@@ -2472,7 +2450,12 @@ function formatSplitPaceOrSpeed(entry: AlignedSplitEntry): string {
                                 <td
                                     class="px-5 py-3 text-zinc-500 dark:text-zinc-400"
                                 >
-                                    <div>Aerobic Decoupling</div>
+                                    <span
+                                        class="inline-flex items-center gap-1"
+                                    >
+                                        <span>Aerobic Decoupling</span>
+                                        <InfoPopover topic="decoupling" />
+                                    </span>
                                     <div
                                         v-if="decouplingMetricsDiffer"
                                         class="mt-0.5 text-[10px] text-zinc-400 dark:text-zinc-500"
@@ -2492,9 +2475,9 @@ function formatSplitPaceOrSpeed(entry: AlignedSplitEntry): string {
                                             class="font-semibold text-zinc-900 dark:text-zinc-100"
                                         >
                                             {{
-                                                activity.decoupling_pct !== null
-                                                    ? `${activity.decoupling_pct.toFixed(1)}%`
-                                                    : '—'
+                                                formatDecouplingPct(
+                                                    activity.decoupling_pct,
+                                                )
                                             }}
                                         </span>
                                         <span
@@ -2518,26 +2501,26 @@ function formatSplitPaceOrSpeed(entry: AlignedSplitEntry): string {
                                             ]"
                                         >
                                             {{
-                                                activity.deltas
-                                                    .decoupling_pct_delta > 0
-                                                    ? `+${activity.deltas.decoupling_pct_delta.toFixed(1)}%`
-                                                    : `${activity.deltas.decoupling_pct_delta.toFixed(1)}%`
+                                                formatSignedNumber(
+                                                    activity.deltas
+                                                        .decoupling_pct_delta,
+                                                    1,
+                                                    { suffix: '%' },
+                                                )
                                             }}
                                         </span>
                                     </div>
                                     <div
                                         v-if="
-                                            formatDecouplingRating(
-                                                activity.decoupling_rating,
-                                            ) || activity.decoupling_metric
+                                            decouplingBadgeFor(activity) ||
+                                            activity.decoupling_metric
                                         "
                                         class="mt-0.5 text-[10px] text-zinc-400 dark:text-zinc-500"
                                     >
                                         {{
                                             [
-                                                formatDecouplingRating(
-                                                    activity.decoupling_rating,
-                                                ),
+                                                decouplingBadgeFor(activity)
+                                                    ?.label ?? null,
                                                 activity.decoupling_metric
                                                     ? activity.decoupling_metric.toUpperCase()
                                                     : null,
@@ -2853,10 +2836,13 @@ function formatSplitPaceOrSpeed(entry: AlignedSplitEntry): string {
 
                             <div
                                 v-if="aligned.has_gap && usesPace"
+                                role="group"
+                                aria-label="Pace overlay mode"
                                 class="inline-flex rounded-md border border-zinc-200/90 p-0.5 font-mono text-[10px] dark:border-zinc-800"
                             >
                                 <button
                                     type="button"
+                                    :aria-pressed="paceOverlayMode === 'raw'"
                                     class="cursor-pointer rounded px-2 py-0.5 transition-colors"
                                     :class="
                                         paceOverlayMode === 'raw'
@@ -2869,6 +2855,7 @@ function formatSplitPaceOrSpeed(entry: AlignedSplitEntry): string {
                                 </button>
                                 <button
                                     type="button"
+                                    :aria-pressed="paceOverlayMode === 'gap'"
                                     class="cursor-pointer rounded px-2 py-0.5 transition-colors"
                                     :class="
                                         paceOverlayMode === 'gap'
@@ -3093,9 +3080,9 @@ function formatSplitPaceOrSpeed(entry: AlignedSplitEntry): string {
                                                     class="text-zinc-500 dark:text-zinc-400"
                                                 >
                                                     ({{
-                                                        formatRoundedSignedInt(
+                                                        formatSignedNumber(
                                                             entry.hr_delta,
-                                                            '',
+                                                            0,
                                                         )
                                                     }})
                                                 </span>

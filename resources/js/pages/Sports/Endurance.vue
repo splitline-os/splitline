@@ -1848,6 +1848,25 @@ function runningEffortCompareLabel(effort: BestEffortBoardEntry): string {
         : 'Compare';
 }
 
+function runningEffortCompareAriaLabel(effort: BestEffortBoardEntry): string {
+    const distanceLabel = selectedDistanceBoard.value?.label;
+    const effortTarget = distanceLabel
+        ? `${distanceLabel} effort from ${effort.activity_name}`
+        : effort.activity_name;
+
+    return runningEffortCompareLabel(effort) === 'vs PR'
+        ? `Compare ${effortTarget} against PR`
+        : `Compare ${effortTarget}`;
+}
+
+function runningEffortCompareTitle(effort: BestEffortBoardEntry): string {
+    const distanceLabel = selectedDistanceBoard.value?.label;
+
+    return runningEffortCompareLabel(effort) === 'vs PR'
+        ? `Compare this ${distanceLabel ? `${distanceLabel} ` : ''}effort against your all-time PR`
+        : `Compare ${effort.activity_name}${distanceLabel ? ` (${distanceLabel} effort)` : ''}`;
+}
+
 const efficiencyScatterSeries = computed(() => {
     const items = props.modules.pace?.efficiency ?? [];
     const gapPoints: Array<{
@@ -4561,7 +4580,17 @@ const recentHasOffroad = computed<boolean>(() =>
                                                                     effort,
                                                                 )
                                                             "
-                                                            class="inline-flex items-center gap-1 rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 font-mono text-[10px] font-medium text-emerald-700 transition-colors hover:border-emerald-500/50 hover:bg-emerald-500/15 dark:text-emerald-300"
+                                                            :aria-label="
+                                                                runningEffortCompareAriaLabel(
+                                                                    effort,
+                                                                )
+                                                            "
+                                                            :title="
+                                                                runningEffortCompareTitle(
+                                                                    effort,
+                                                                )
+                                                            "
+                                                            class="inline-flex items-center gap-1 rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 font-mono text-[10px] font-medium whitespace-nowrap text-emerald-700 transition-colors hover:border-emerald-500/50 hover:bg-emerald-500/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-500 dark:text-emerald-300"
                                                         >
                                                             <ArrowLeftRight
                                                                 class="size-2.5"
@@ -5619,7 +5648,9 @@ const recentHasOffroad = computed<boolean>(() =>
                                                         },
                                                     })
                                                 "
-                                                class="inline-flex items-center gap-1 rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 font-mono text-[10px] font-medium text-emerald-700 transition-colors hover:border-emerald-500/50 hover:bg-emerald-500/15 dark:text-emerald-300"
+                                                :aria-label="`Compare ${effort.label} PR from ${effort.best.activity_name}`"
+                                                :title="`Compare ${effort.best.activity_name} (${effort.label} effort)`"
+                                                class="inline-flex items-center gap-1 rounded border border-emerald-500/30 bg-emerald-500/10 px-2 py-1 font-mono text-[10px] font-medium whitespace-nowrap text-emerald-700 transition-colors hover:border-emerald-500/50 hover:bg-emerald-500/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-500 dark:text-emerald-300"
                                             >
                                                 <ArrowLeftRight
                                                     class="size-2.5"

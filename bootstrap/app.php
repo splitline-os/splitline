@@ -29,6 +29,9 @@ return Application::configure(basePath: dirname(__DIR__))
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(
-            fn (Request $request): bool => $request->is('api/*') || $request->is('mcp') || $request->expectsJson(),
+            fn (Request $request): bool => $request->is('api/*')
+                || $request->is('mcp')
+                || $request->is('activities/compare/candidates')
+                || $request->expectsJson(),
         );
     })->create();

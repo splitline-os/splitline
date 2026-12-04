@@ -805,9 +805,10 @@ class SportRegistry
     }
 
     /**
-     * Determine which Best Effort sport key (`running`, `road_biking`, etc.) an activity qualifies for.
+     * Determine which Endurance PR board catalog key (`running`, `trail_running`, `road_cycling`, etc.)
+     * an activity belongs to, or null when the activity is indoor or does not qualify for any PR board.
      */
-    public function resolveBestEffortSport(Activity $activity): ?string
+    public function resolveBestEffortBoardKey(Activity $activity): ?string
     {
         if ($activity->is_indoor) {
             return null;
@@ -831,16 +832,20 @@ class SportRegistry
                 return null;
             }
 
-            return match ($effective) {
-                'road' => 'road_biking',
-                'gravel' => 'gravel_cycling',
-                'mtb' => 'mtb_cycling',
-                'ebike' => 'ebike_cycling',
-                default => null,
-            };
+            return $this->cyclingDisciplineCatalogKey($effective);
         }
 
         return null;
+    }
+
+    /**
+     * Determine which Best Effort sport key (`running`, `road_biking`, etc.) an activity qualifies for.
+     */
+    public function resolveBestEffortSport(Activity $activity): ?string
+    {
+        $boardKey = $this->resolveBestEffortBoardKey($activity);
+
+        return $boardKey === 'road_cycling' ? 'road_biking' : $boardKey;
     }
 
     /**

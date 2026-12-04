@@ -1,6 +1,13 @@
+import type {
+    DecouplingMetric,
+    DecouplingRating,
+    PacingStrategy,
+} from '@/types/activity';
+import type { SportFilterOption } from '@/types/sports';
+
 export type ComparisonAlignMode = 'distance' | 'time' | 'effort';
 
-export type ComparisonEfficiencyBasis = 'power' | 'gap' | 'speed';
+export type ComparisonEfficiencyBasis = DecouplingMetric;
 
 export type ComparisonPowerEfMetric = 'np' | 'avg';
 
@@ -64,9 +71,9 @@ export interface ComparisonActivity {
     efficiency_basis: ComparisonEfficiencyBasis | null;
     power_ef_metric: ComparisonPowerEfMetric | null;
     decoupling_pct: number | null;
-    decoupling_metric: string | null;
-    decoupling_rating: string | null;
-    pacing_strategy: string | null;
+    decoupling_metric: DecouplingMetric | null;
+    decoupling_rating: DecouplingRating | null;
+    pacing_strategy: PacingStrategy | null;
     has_streams: boolean;
     is_baseline: boolean;
     weather: ComparisonWeather | null;
@@ -110,11 +117,10 @@ export interface CandidateFilterEffortOption {
     count: number;
 }
 
-export interface CandidateFilterSportOption {
-    key: string;
-    label: string;
-    count: number;
-}
+export type CandidateFilterSportOption = Pick<
+    SportFilterOption,
+    'key' | 'label' | 'count'
+>;
 
 export interface CandidateFilterOptions {
     available_years: number[];

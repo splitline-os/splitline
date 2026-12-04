@@ -116,29 +116,6 @@ class ActivityQueryService
     private const array VALID_SORTS = ['date', 'distance', 'duration', 'elevation', 'hr', 'load'];
 
     /**
-     * @var array<string, string>
-     */
-    private const array DISTANCE_LABELS = [
-        '400m' => '400m',
-        'half_mile' => '½ Mile',
-        '1k' => '1K',
-        '1mi' => '1 Mile',
-        '2mi' => '2 Miles',
-        '5k' => '5K',
-        '10k' => '10K',
-        '15k' => '15K',
-        '10mi' => '10 Miles',
-        '20k' => '20K',
-        'half_marathon' => 'Half Marathon',
-        '30k' => '30K',
-        '40k' => '40K',
-        'marathon' => 'Marathon',
-        '50k' => '50K',
-        '80k' => '80K',
-        '100k' => '100K',
-    ];
-
-    /**
      * Query paginated activities, aggregate summary stats, and training calendar grid.
      *
      * @param  array<string, mixed>  $filters
@@ -1211,9 +1188,6 @@ class ActivityQueryService
     }
 
     /**
-     * Resolve all-time Top 3 ranks for an activity's non-excluded best efforts in a single query.
-     *
-    /**
      * Resolve all-time Top 3 ranks and #1 PR activity references for each distance in this activity,
      * applying the same SportRegistry board scope and canonical deduplication as Endurance Hub.
      *
@@ -1230,18 +1204,11 @@ class ActivityQueryService
         }
 
         $sports = $this->sportRegistry();
-        $config = $sports->resolvedConfig();
-        $discipline = $activity->effectiveDiscipline();
+        $boardKey = $sports->resolveBestEffortBoardKey($activity);
 
-        $boardKey = match (true) {
-            $activity->sport_category === 'running' && $discipline === 'trail' && ! $config['best_efforts']['trail_in_running_prs'] => 'trail_running',
-            $activity->sport_category === 'running' => 'running',
-            $activity->sport_category === 'biking' && $discipline === 'road' => 'road_cycling',
-            $activity->sport_category === 'biking' && $discipline === 'gravel' => 'gravel_cycling',
-            $activity->sport_category === 'biking' && $discipline === 'mtb' => 'mtb_cycling',
-            $activity->sport_category === 'biking' && $discipline === 'ebike' => 'ebike_cycling',
-            default => $activity->sport_category,
-        };
+        if ($boardKey === null) {
+            return ['ranks' => [], 'prs' => []];
+        }
 
         $effortSports = $sports->bestEffortSportsFor($boardKey);
 
@@ -1271,6 +1238,10 @@ class ActivityQueryService
         $grouped = [];
 
         foreach ($deduped as $candidate) {
+            if ($candidate->effectiveSeconds() <= 0.0) {
+                continue;
+            }
+
             $grouped[$candidate->distance_key][] = $candidate;
         }
 
@@ -1444,8 +1415,7 @@ class ActivityQueryService
         ?int $prActivityId = null,
         ?float $prSeconds = null,
     ): array {
-        $label = self::DISTANCE_LABELS[$effort->distance_key]
-            ?? strtoupper(str_replace('_', ' ', $effort->distance_key));
+        $label = BestEffort::distanceLabel($effort->distance_key);
 
         return [
             'id' => $effort->id,

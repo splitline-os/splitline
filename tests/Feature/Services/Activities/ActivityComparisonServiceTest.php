@@ -9,6 +9,7 @@ use App\Models\BestEffort;
 use App\Models\RouteCluster;
 use App\Services\Activities\ActivityComparisonService;
 use App\Support\AppSettings;
+use App\Support\SportRegistry;
 use Carbon\CarbonImmutable;
 
 function makeDistanceSeries(float $totalDistance, float $speedMps, int $baseHr, ?float $basePower = null, float $startAlt = 10.0, float $grade = 0.01): array
@@ -736,6 +737,7 @@ it('slices best-effort windows and rebases distance and time to zero even with w
         'distance_key' => '5k',
         'distance_meters' => 5000.0,
         'elapsed_seconds' => 1600.0,
+        'start_offset_seconds' => 0.0,
         'avg_hr' => 154,
         'start_distance_meters' => 0.0,
         'end_distance_meters' => 5000.0,
@@ -747,6 +749,7 @@ it('slices best-effort windows and rebases distance and time to zero even with w
         'distance_key' => '5k',
         'distance_meters' => 5000.0,
         'elapsed_seconds' => 1500.0,
+        'start_offset_seconds' => 240.0,
         'avg_hr' => 170,
         'start_distance_meters' => 600.0,
         'end_distance_meters' => 5600.0,
@@ -1166,6 +1169,7 @@ it('keeps effort alignment active for 3 activities when only the 3rd lacks strea
             'distance_key' => '5k',
             'distance_meters' => 5000.0,
             'elapsed_seconds' => $act->duration_seconds,
+            'start_offset_seconds' => 0.0,
             'start_distance_meters' => 0.0,
             'end_distance_meters' => 5000.0,
         ]);
@@ -1177,4 +1181,129 @@ it('keeps effort alignment active for 3 activities when only the 3rd lacks strea
         ->and($threeWay['fallback_reason'])->toBe('partial_effort_window')
         ->and($threeWay['aligned']['series'][1]['has_stream'])->toBeTrue()
         ->and($threeWay['aligned']['series'][2]['has_stream'])->toBeFalse();
+});
+
+it('does not inject phantom boundary-point weight into the next split when a sample lands exactly on a split boundary', function () {
+    $base = Activity::factory()->roadBiking()->create([
+        'name' => 'Boundary Ride A',
+        'distance_meters' => 2000.0,
+        'duration_seconds' => 200.0,
+    ]);
+    $peer = Activity::factory()->roadBiking()->create([
+        'name' => 'Boundary Ride B',
+        'distance_meters' => 2000.0,
+        'duration_seconds' => 200.0,
+    ]);
+
+    // Sample lands exactly on the 1000m split boundary at t=100s with hr=100, power=100.
+    // Split 2 spans 1000m..2000m over 100s: 1s transition (midHr=145, midPower=200) + 99s steady (hr=190, power=300).
+    // Exact weighted averages for Split 2: avg_hr = round((145 + 190*99)/100) = 190, avg_power = round((200 + 300*99)/100, 1) = 299.0.
+    // A 1.0s phantom weight from the boundary point would pull them down to 189 bpm and 297.0 W.
+    $boundarySeries = [
+        ['time' => 0.0, 'distance' => 0.0, 'speed' => 10.0, 'hr' => 100, 'power' => 100.0, 'altitude' => 10.0],
+        ['time' => 100.0, 'distance' => 1000.0, 'speed' => 10.0, 'hr' => 100, 'power' => 100.0, 'altitude' => 10.0],
+        ['time' => 101.0, 'distance' => 1010.0, 'speed' => 10.0, 'hr' => 190, 'power' => 300.0, 'altitude' => 10.0],
+        ['time' => 200.0, 'distance' => 2000.0, 'speed' => 10.0, 'hr' => 190, 'power' => 300.0, 'altitude' => 10.0],
+    ];
+
+    foreach ([$base, $peer] as $activity) {
+        ActivityStream::factory()->create([
+            'activity_id' => $activity->id,
+            'series' => $boundarySeries,
+        ]);
+
+        BestEffort::factory()->create([
+            'activity_id' => $activity->id,
+            'sport' => 'road_biking',
+            'distance_key' => '2k',
+            'distance_meters' => 2000.0,
+            'elapsed_seconds' => 200.0,
+            'start_offset_seconds' => 0.0,
+            'start_distance_meters' => 0.0,
+            'end_distance_meters' => 2000.0,
+        ]);
+    }
+
+    $result = app(ActivityComparisonService::class)->compare([$base->id, $peer->id], 'effort', '2k');
+
+    expect($result['align'])->toBe('effort')
+        ->and($result['splits'])->toHaveCount(2)
+        ->and($result['splits'][0]['entries'][0]['avg_hr'])->toBe(100)
+        ->and($result['splits'][0]['entries'][0]['avg_power'])->toBe(100.0)
+        ->and($result['splits'][1]['entries'][0]['avg_hr'])->toBe(190)
+        ->and($result['splits'][1]['entries'][0]['avg_power'])->toBe(299.0);
+});
+
+it('does not expose best-effort board keys, shared efforts, or effort suggestions for commute cycling or indoor activities', function () {
+    $registry = app(SportRegistry::class);
+
+    $commuteA = Activity::factory()->create([
+        'name' => 'Commute Ride A',
+        'sport_category' => 'biking',
+        'sport_discipline' => 'commute',
+        'is_indoor' => false,
+        'distance_meters' => 12000.0,
+        'duration_seconds' => 2400.0,
+    ]);
+    $commuteB = Activity::factory()->create([
+        'name' => 'Commute Ride B',
+        'sport_category' => 'biking',
+        'sport_discipline' => 'commute',
+        'is_indoor' => false,
+        'distance_meters' => 12000.0,
+        'duration_seconds' => 2300.0,
+    ]);
+    $indoorRunA = Activity::factory()->indoor()->create([
+        'name' => 'Treadmill Run A',
+        'sport_category' => 'running',
+        'sport_discipline' => 'road',
+        'distance_meters' => 6000.0,
+        'duration_seconds' => 1800.0,
+    ]);
+    $indoorRunB = Activity::factory()->indoor()->create([
+        'name' => 'Treadmill Run B',
+        'sport_category' => 'running',
+        'sport_discipline' => 'road',
+        'distance_meters' => 6000.0,
+        'duration_seconds' => 1750.0,
+    ]);
+
+    // Seed stale best-effort rows on commute cycling & indoor running activities
+    foreach ([$commuteA, $commuteB] as $commute) {
+        BestEffort::factory()->create([
+            'activity_id' => $commute->id,
+            'sport' => 'road_biking',
+            'distance_key' => '10k',
+            'distance_meters' => 10000.0,
+            'elapsed_seconds' => 1800.0,
+        ]);
+    }
+    foreach ([$indoorRunA, $indoorRunB] as $indoor) {
+        BestEffort::factory()->create([
+            'activity_id' => $indoor->id,
+            'sport' => 'running',
+            'distance_key' => '5k',
+            'distance_meters' => 5000.0,
+            'elapsed_seconds' => 1450.0,
+        ]);
+    }
+
+    expect($registry->resolveBestEffortBoardKey($commuteA))->toBeNull()
+        ->and($registry->resolveBestEffortBoardKey($indoorRunA))->toBeNull();
+
+    $service = app(ActivityComparisonService::class);
+
+    $commuteSingle = $service->compare([$commuteA->id]);
+    $commutePair = $service->compare([$commuteA->id, $commuteB->id]);
+    $indoorSingle = $service->compare([$indoorRunA->id]);
+    $indoorPair = $service->compare([$indoorRunA->id, $indoorRunB->id]);
+
+    expect($commuteSingle['filter_options']['available_efforts'])->toBe([])
+        ->and($commuteSingle['filter_options']['baseline_effort_keys'])->toBe([])
+        ->and(collect($commuteSingle['suggestions'])->pluck('key')->all())->not->toContain('best_effort_prs')
+        ->and($commutePair['shared_efforts'])->toBe([])
+        ->and($indoorSingle['filter_options']['available_efforts'])->toBe([])
+        ->and($indoorSingle['filter_options']['baseline_effort_keys'])->toBe([])
+        ->and(collect($indoorSingle['suggestions'])->pluck('key')->all())->not->toContain('best_effort_prs')
+        ->and($indoorPair['shared_efforts'])->toBe([]);
 });

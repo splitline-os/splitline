@@ -6,6 +6,7 @@ use App\Models\ActivityStream;
 use App\Models\ActivityWeather;
 use App\Models\BestEffort;
 use App\Models\RouteCluster;
+use App\Support\SportRegistry;
 use Carbon\CarbonImmutable;
 use Inertia\Testing\AssertableInertia as Assert;
 
@@ -375,6 +376,7 @@ it('renders best-effort window alignment over HTTP when requested', function () 
         'distance_key' => '5k',
         'distance_meters' => 5000.0,
         'elapsed_seconds' => 1600.0,
+        'start_offset_seconds' => 0.0,
         'avg_hr' => 154,
         'start_distance_meters' => 0.0,
         'end_distance_meters' => 5000.0,
@@ -386,6 +388,7 @@ it('renders best-effort window alignment over HTTP when requested', function () 
         'distance_key' => '5k',
         'distance_meters' => 5000.0,
         'elapsed_seconds' => 1500.0,
+        'start_offset_seconds' => 240.0,
         'avg_hr' => 171,
         'start_distance_meters' => 600.0,
         'end_distance_meters' => 5600.0,
@@ -622,4 +625,155 @@ it('handles accented Unicode search, SQL wildcards, unlinked routes, pr_only wit
         ->assertJsonPath('meta.total', 1)
         ->assertJsonPath('meta.current_page', 1)
         ->assertJsonPath('data.0.id', $accented->id);
+});
+
+it('scopes candidate data and total to baseline sport when sport query param is omitted', function () {
+    $baseline = Activity::factory()->create([
+        'name' => 'Baseline Run',
+        'sport_category' => 'running',
+        'started_at_local' => CarbonImmutable::parse('2026-11-20 07:00:00'),
+    ]);
+    $peerRun = Activity::factory()->create([
+        'name' => 'Peer Run',
+        'sport_category' => 'running',
+        'started_at_local' => CarbonImmutable::parse('2026-11-18 07:00:00'),
+    ]);
+    Activity::factory()->roadBiking()->create([
+        'name' => 'Road Ride',
+        'started_at_local' => CarbonImmutable::parse('2025-08-10 08:00:00'),
+    ]);
+
+    $this->getJson("/activities/compare/candidates?exclude_ids={$baseline->id}&baseline_id={$baseline->id}")
+        ->assertOk()
+        ->assertJsonPath('meta.total', 1)
+        ->assertJsonCount(1, 'data')
+        ->assertJsonPath('data.0.id', $peerRun->id)
+        ->assertJsonPath('facets.available_years', [2026]);
+
+    // Explicit sport=all still returns activities across all sports
+    $this->getJson("/activities/compare/candidates?exclude_ids={$baseline->id}&baseline_id={$baseline->id}&sport=all")
+        ->assertOk()
+        ->assertJsonPath('meta.total', 2)
+        ->assertJsonCount(2, 'data');
+});
+
+it('respects ebike_cycling exclude rollup when filtering candidates by sport=biking', function () {
+    app(SportRegistry::class)->saveConfig([
+        'mode' => 'custom',
+        'rollups' => [
+            'ebike_cycling' => 'exclude',
+        ],
+    ]);
+
+    $roadRide = Activity::factory()->roadBiking()->create([
+        'name' => 'Road Ride',
+        'started_at_local' => CarbonImmutable::parse('2026-06-15 08:00:00'),
+    ]);
+    Activity::factory()->create([
+        'name' => 'E-Bike Commute',
+        'sport_category' => 'biking',
+        'sport_discipline' => 'ebike',
+        'started_at_local' => CarbonImmutable::parse('2025-06-15 08:00:00'),
+    ]);
+
+    $this->getJson('/activities/compare/candidates?sport=biking')
+        ->assertOk()
+        ->assertJsonPath('meta.total', 1)
+        ->assertJsonPath('data.0.id', $roadRide->id)
+        ->assertJsonPath('facets.available_years', [2026]);
+});
+
+it('excludes indoor activities and non-positive efforts from sport=all effort searches and facets', function () {
+    $outdoorRun = Activity::factory()->create([
+        'name' => 'Outdoor 5K',
+        'sport_category' => 'running',
+        'is_indoor' => false,
+    ]);
+    $indoorRun = Activity::factory()->indoor()->create([
+        'name' => 'Indoor Treadmill 5K',
+        'sport_category' => 'running',
+    ]);
+    $zeroSecondRun = Activity::factory()->create([
+        'name' => 'Corrupted Effort Run',
+        'sport_category' => 'running',
+        'is_indoor' => false,
+    ]);
+
+    BestEffort::factory()->create([
+        'activity_id' => $outdoorRun->id,
+        'sport' => 'running',
+        'distance_key' => '5k',
+        'distance_meters' => 5000.0,
+        'elapsed_seconds' => 1520.0,
+    ]);
+    BestEffort::factory()->create([
+        'activity_id' => $indoorRun->id,
+        'sport' => 'running',
+        'distance_key' => '5k',
+        'distance_meters' => 5000.0,
+        'elapsed_seconds' => 1400.0,
+    ]);
+    BestEffort::factory()->create([
+        'activity_id' => $indoorRun->id,
+        'sport' => 'running',
+        'distance_key' => '10k',
+        'distance_meters' => 10000.0,
+        'elapsed_seconds' => 2900.0,
+    ]);
+    BestEffort::factory()->create([
+        'activity_id' => $zeroSecondRun->id,
+        'sport' => 'running',
+        'distance_key' => '5k',
+        'distance_meters' => 5000.0,
+        'elapsed_seconds' => 0.0,
+    ]);
+
+    $this->getJson('/activities/compare/candidates?sport=all&effort=5k')
+        ->assertOk()
+        ->assertJsonPath('meta.total', 1)
+        ->assertJsonPath('data.0.id', $outdoorRun->id)
+        ->assertJsonCount(1, 'facets.available_efforts')
+        ->assertJsonPath('facets.available_efforts.0.key', '5k')
+        ->assertJsonPath('facets.available_efforts.0.count', 1);
+});
+
+it('returns 422 JSON validation errors on /activities/compare/candidates without an Accept JSON header', function () {
+    $this->get('/activities/compare/candidates?sort=bogus')
+        ->assertUnprocessable()
+        ->assertJsonValidationErrors('sort');
+});
+
+it('aligns effort_fastest tie-breaking with effort_rank so rank 1 always sorts before rank 2', function () {
+    $older = Activity::factory()->create([
+        'name' => 'Older Tied 5K',
+        'sport_category' => 'running',
+        'started_at_local' => CarbonImmutable::parse('2024-05-01 07:00:00'),
+    ]);
+    $newer = Activity::factory()->create([
+        'name' => 'Newer Tied 5K',
+        'sport_category' => 'running',
+        'started_at_local' => CarbonImmutable::parse('2026-05-01 07:00:00'),
+    ]);
+
+    BestEffort::factory()->create([
+        'activity_id' => $older->id,
+        'sport' => 'running',
+        'distance_key' => '5k',
+        'distance_meters' => 5000.0,
+        'elapsed_seconds' => 1500.0,
+    ]);
+    BestEffort::factory()->create([
+        'activity_id' => $newer->id,
+        'sport' => 'running',
+        'distance_key' => '5k',
+        'distance_meters' => 5000.0,
+        'elapsed_seconds' => 1500.0,
+    ]);
+
+    $this->getJson('/activities/compare/candidates?sport=running&effort=5k&sort=effort_fastest')
+        ->assertOk()
+        ->assertJsonPath('data.0.id', $older->id)
+        ->assertJsonPath('data.0.matched_effort.rank', 1)
+        ->assertJsonPath('data.1.id', $newer->id)
+        ->assertJsonPath('data.1.matched_effort.rank', 2);
 });

@@ -548,7 +548,7 @@ class ActivityComparisonService
             return ['speed', null];
         }
 
-        if ($allHaveNpHr || $anyHasNpHr) {
+        if ($anyHasNpHr) {
             return ['power', $allHaveNpHr ? 'np' : ($allHaveAvgPowerHr ? 'avg' : 'np')];
         }
 
@@ -736,17 +736,30 @@ class ActivityComparisonService
         $perActivity = [];
 
         foreach ($activities as $activity) {
-            $boardKey = $this->candidateService->resolveBoardKeyForActivity($activity);
+            $boardKey = $this->sports->resolveBestEffortBoardKey($activity);
+
+            if ($activity->is_indoor || $boardKey === null) {
+                $perActivity[$activity->id] = [];
+
+                continue;
+            }
+
             $effortSports = $this->sports->bestEffortSportsFor($boardKey);
+
+            if ($effortSports === []) {
+                $perActivity[$activity->id] = [];
+
+                continue;
+            }
 
             $eligible = [];
 
             foreach ($activity->bestEfforts as $effort) {
-                if ($effort->is_excluded) {
+                if ($effort->is_excluded || $effort->effectiveSeconds() <= 0.0) {
                     continue;
                 }
 
-                if ($effortSports !== [] && ! in_array($effort->sport, $effortSports, true)) {
+                if (! in_array($effort->sport, $effortSports, true)) {
                     continue;
                 }
 
@@ -808,7 +821,7 @@ class ActivityComparisonService
 
             $sharedOptions[] = [
                 'key' => $distanceKey,
-                'label' => ActivityComparisonCandidateService::distanceLabel($distanceKey),
+                'label' => BestEffort::distanceLabel($distanceKey),
                 'distance_meters' => $baseEffort->distance_meters,
                 'can_slice' => $canSlice,
             ];
@@ -843,16 +856,38 @@ class ActivityComparisonService
         $workingPoints = $distancePoints;
 
         if ($effort->start_offset_seconds !== null && $effort->elapsed_seconds > 0.0) {
-            $minT = max(0.0, $effort->start_offset_seconds - 2.0);
-            $maxT = $effort->start_offset_seconds + $effort->elapsed_seconds + 2.0;
+            $startT = $effort->start_offset_seconds;
+            $endT = $effort->start_offset_seconds + $effort->elapsed_seconds;
+            $minT = max(0.0, $startT - 2.0);
+            $maxT = $endT + 2.0;
 
-            $bounded = array_values(array_filter(
-                $distancePoints,
-                static fn (array $p): bool => $p['time'] >= $minT && $p['time'] <= $maxT,
-            ));
+            $firstIdx = null;
+            $lastIdx = null;
+            $pointCount = count($distancePoints);
 
-            if (count($bounded) >= 2) {
-                $workingPoints = $bounded;
+            for ($i = 0; $i < $pointCount; $i++) {
+                $t = $distancePoints[$i]['time'];
+
+                if ($t >= $minT && $t <= $maxT) {
+                    $firstIdx ??= $i;
+                    $lastIdx = $i;
+                }
+            }
+
+            if ($firstIdx !== null && $lastIdx !== null) {
+                if ($firstIdx > 0 && $distancePoints[$firstIdx]['time'] > $startT) {
+                    $firstIdx--;
+                }
+
+                if ($lastIdx < $pointCount - 1 && $distancePoints[$lastIdx]['time'] < $endT) {
+                    $lastIdx++;
+                }
+
+                $bounded = array_slice($distancePoints, $firstIdx, ($lastIdx - $firstIdx) + 1);
+
+                if (count($bounded) >= 2) {
+                    $workingPoints = $bounded;
+                }
             }
         }
 
@@ -1064,7 +1099,7 @@ class ActivityComparisonService
 
         return [
             'key' => $distanceKey,
-            'label' => ActivityComparisonCandidateService::distanceLabel($distanceKey),
+            'label' => BestEffort::distanceLabel($distanceKey),
             'distance_meters' => $baseEffort->distance_meters,
             'can_align_streams' => $canAlignStreams,
             'entries' => $entries,
@@ -1817,17 +1852,19 @@ class ActivityComparisonService
                 $accumulator = $this->newSplitAccumulator();
             }
 
-            $this->accumulateSplitElevation($accumulator, $segAlt, $current['altitude']);
-            $this->accumulateSplitSegment(
-                $accumulator,
-                $current['time'] - $segTime,
-                $segHr,
-                $current['hr'],
-                $segPower,
-                $current['power'],
-                $segGap,
-                $current['gap_speed'],
-            );
+            if ($currentDistance > $segDist) {
+                $this->accumulateSplitElevation($accumulator, $segAlt, $current['altitude']);
+                $this->accumulateSplitSegment(
+                    $accumulator,
+                    $current['time'] - $segTime,
+                    $segHr,
+                    $current['hr'],
+                    $segPower,
+                    $current['power'],
+                    $segGap,
+                    $current['gap_speed'],
+                );
+            }
 
             $previous = $current;
         }
