@@ -1,3 +1,5 @@
+import type { FlashToast } from '@/types/ui';
+
 // Extend ImportMeta interface for Vite...
 declare module 'vite/client' {
     interface ImportMetaEnv {
@@ -81,6 +83,7 @@ declare module '@inertiajs/core' {
     export interface InertiaConfig {
         flashDataType: {
             mcp_new_token?: string | null;
+            toast?: FlashToast | null;
             [key: string]: unknown;
         };
         sharedPageProps: {

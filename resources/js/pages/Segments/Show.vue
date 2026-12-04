@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Head, Link, router, useForm, usePage } from '@inertiajs/vue3';
+import { Head, Link, router, useForm } from '@inertiajs/vue3';
 import {
     ArrowLeft,
     Check,
@@ -44,7 +44,6 @@ import type { SegmentShowProps } from '@/types/segments';
 
 const props = defineProps<SegmentShowProps>();
 
-const page = usePage();
 const theme = useChartTheme();
 const { getSportMeta, sportBadgeClasses } = useSports();
 const {
@@ -146,7 +145,6 @@ function submitRename(): void {
         preserveScroll: true,
         onSuccess: () => {
             isEditingName.value = false;
-            toast.success(page.props.flash?.status ?? 'Segment name updated.');
         },
     });
 }
@@ -157,10 +155,6 @@ function resetAutoName(): void {
         preserveScroll: true,
         onSuccess: () => {
             isEditingName.value = false;
-            toast.success(
-                page.props.flash?.status ??
-                    'Segment name reset to auto-detected name.',
-            );
         },
     });
 }
@@ -178,9 +172,6 @@ function toggleStar(): void {
             onStart: () => {
                 isTogglingStar.value = true;
             },
-            onSuccess: () => {
-                toast.success(page.props.flash?.status ?? 'Segment updated.');
-            },
             onFinish: () => {
                 isTogglingStar.value = false;
             },
@@ -196,9 +187,6 @@ function confirmDeleteSegment(): void {
     router.delete(destroySegment.url(props.segment.id), {
         onStart: () => {
             isDeleting.value = true;
-        },
-        onSuccess: () => {
-            toast.success(page.props.flash?.status ?? 'Segment deleted.');
         },
         onError: () => {
             toast.error('Failed to delete segment.');

@@ -11,6 +11,7 @@ use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
+use Mockery\MockInterface;
 
 /**
  * @param  list<string>  $messages
@@ -265,6 +266,98 @@ it('reports a busy scan from both the command and the settings scan button while
         expect(Activity::query()->count())->toBe(0);
     } finally {
         $lock->release();
+        importScanCmdRemoveDir($tempDir);
+    }
+});
+
+it('flashes accurate Inertia toast severities across AutoImportController::scan() outcomes', function () {
+    $tempDir = importScanCmdCreateTempDir();
+
+    try {
+        // Error: failed > 0 and created === 0
+        $this->mock(AutoImportService::class, function (MockInterface $mock) use ($tempDir): void {
+            $mock->shouldReceive('configuredDirectory')->once()->andReturn($tempDir);
+            $mock->shouldReceive('scan')->once()->andReturn([
+                'busy' => false,
+                'created' => 0,
+                'skipped' => 0,
+                'failed' => 2,
+                'deferred_recent' => 0,
+                'files' => [],
+            ]);
+        });
+
+        $this->from('/settings')
+            ->post(route('settings.auto-import.scan'))
+            ->assertRedirect('/settings')
+            ->assertInertiaFlash('toast', [
+                'type' => 'error',
+                'message' => 'Scanned import folder: 0 imported, 0 skipped, 2 failed.',
+            ]);
+
+        // Warning: failed > 0 and created > 0
+        $this->mock(AutoImportService::class, function (MockInterface $mock) use ($tempDir): void {
+            $mock->shouldReceive('configuredDirectory')->once()->andReturn($tempDir);
+            $mock->shouldReceive('scan')->once()->andReturn([
+                'busy' => false,
+                'created' => 3,
+                'skipped' => 1,
+                'failed' => 1,
+                'deferred_recent' => 0,
+                'files' => [],
+            ]);
+        });
+
+        $this->from('/settings')
+            ->post(route('settings.auto-import.scan'))
+            ->assertRedirect('/settings')
+            ->assertInertiaFlash('toast', [
+                'type' => 'warning',
+                'message' => 'Scanned import folder: 3 imported, 1 skipped, 1 failed.',
+            ]);
+
+        // Info: created === 0 and failed === 0
+        $this->mock(AutoImportService::class, function (MockInterface $mock) use ($tempDir): void {
+            $mock->shouldReceive('configuredDirectory')->once()->andReturn($tempDir);
+            $mock->shouldReceive('scan')->once()->andReturn([
+                'busy' => false,
+                'created' => 0,
+                'skipped' => 2,
+                'failed' => 0,
+                'deferred_recent' => 0,
+                'files' => [],
+            ]);
+        });
+
+        $this->from('/settings')
+            ->post(route('settings.auto-import.scan'))
+            ->assertRedirect('/settings')
+            ->assertInertiaFlash('toast', [
+                'type' => 'info',
+                'message' => 'Scanned import folder: 0 imported, 2 skipped, 0 failed.',
+            ]);
+
+        // Success: created > 0 and failed === 0
+        $this->mock(AutoImportService::class, function (MockInterface $mock) use ($tempDir): void {
+            $mock->shouldReceive('configuredDirectory')->once()->andReturn($tempDir);
+            $mock->shouldReceive('scan')->once()->andReturn([
+                'busy' => false,
+                'created' => 2,
+                'skipped' => 0,
+                'failed' => 0,
+                'deferred_recent' => 0,
+                'files' => [],
+            ]);
+        });
+
+        $this->from('/settings')
+            ->post(route('settings.auto-import.scan'))
+            ->assertRedirect('/settings')
+            ->assertInertiaFlash('toast', [
+                'type' => 'success',
+                'message' => 'Scanned import folder: 2 imported, 0 skipped, 0 failed.',
+            ]);
+    } finally {
         importScanCmdRemoveDir($tempDir);
     }
 });

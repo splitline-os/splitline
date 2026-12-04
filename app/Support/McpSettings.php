@@ -2,10 +2,7 @@
 
 namespace App\Support;
 
-use App\Models\AppSetting;
 use Carbon\CarbonImmutable;
-use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use RuntimeException;
 
 class McpSettings
@@ -26,7 +23,7 @@ class McpSettings
 
     public const int DEFAULT_RATE_LIMIT_PER_MINUTE = 120;
 
-    private static bool $hasAppSettingsTable = false;
+    public function __construct(private readonly AppSettings $settings) {}
 
     public function isEnabled(): bool
     {
@@ -45,14 +42,7 @@ class McpSettings
 
     public function setWebEnabled(bool $enabled): void
     {
-        if (! $this->hasAppSettingsTable()) {
-            return;
-        }
-
-        AppSetting::query()->updateOrCreate(
-            ['key' => self::KEY_WEB_ENABLED],
-            ['value' => $enabled],
-        );
+        $this->settings->set(self::KEY_WEB_ENABLED, $enabled);
     }
 
     public function isTokenManagedByEnv(): bool
@@ -106,7 +96,7 @@ class McpSettings
 
         $token = 'spl_'.bin2hex(random_bytes(24));
 
-        if (! $this->hasAppSettingsTable()) {
+        if (! $this->settings->hasTable()) {
             throw new RuntimeException('The app_settings table is not available.');
         }
 
@@ -116,14 +106,7 @@ class McpSettings
             self::KEY_TOKEN_CREATED_AT => CarbonImmutable::now()->toIso8601String(),
         ];
 
-        DB::transaction(static function () use ($values): void {
-            foreach ($values as $key => $value) {
-                AppSetting::query()->updateOrCreate(
-                    ['key' => $key],
-                    ['value' => $value],
-                );
-            }
-        });
+        $this->settings->setMany($values);
 
         return $token;
     }
@@ -134,19 +117,11 @@ class McpSettings
             throw new RuntimeException('Cannot revoke the MCP token while MCP_TOKEN is set in the environment.');
         }
 
-        if (! $this->hasAppSettingsTable()) {
-            return;
-        }
-
-        DB::transaction(static function (): void {
-            AppSetting::query()
-                ->whereIn('key', [
-                    self::KEY_TOKEN_HASH,
-                    self::KEY_TOKEN_LAST4,
-                    self::KEY_TOKEN_CREATED_AT,
-                ])
-                ->delete();
-        });
+        $this->settings->forgetMany([
+            self::KEY_TOKEN_HASH,
+            self::KEY_TOKEN_LAST4,
+            self::KEY_TOKEN_CREATED_AT,
+        ]);
     }
 
     public function verifyToken(?string $candidate): bool
@@ -365,13 +340,7 @@ class McpSettings
 
     private function dbSetting(string $key, mixed $default = null): mixed
     {
-        $values = $this->dbSettings([$key]);
-
-        if (! array_key_exists($key, $values)) {
-            return $default;
-        }
-
-        return $values[$key];
+        return $this->settings->get($key, $default);
     }
 
     /**
@@ -380,32 +349,6 @@ class McpSettings
      */
     private function dbSettings(array $keys): array
     {
-        if ($keys === [] || ! $this->hasAppSettingsTable()) {
-            return [];
-        }
-
-        /** @var array<string, mixed> $rows */
-        $rows = AppSetting::query()
-            ->whereIn('key', $keys)
-            ->get(['key', 'value'])
-            ->mapWithKeys(static fn (AppSetting $setting): array => [$setting->key => $setting->value])
-            ->all();
-
-        return $rows;
-    }
-
-    private function hasAppSettingsTable(): bool
-    {
-        if (self::$hasAppSettingsTable) {
-            return true;
-        }
-
-        if (Schema::hasTable('app_settings')) {
-            self::$hasAppSettingsTable = true;
-
-            return true;
-        }
-
-        return false;
+        return $this->settings->getMany($keys);
     }
 }

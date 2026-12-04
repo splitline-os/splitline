@@ -123,6 +123,7 @@ class CorrelationAnalysisService
         $payload = $this->correlationService->build(
             sport: $sport,
             range: $range,
+            unitSystem: AppSettings::UNIT_METRIC,
         );
 
         /** @var array<string, mixed> $section */

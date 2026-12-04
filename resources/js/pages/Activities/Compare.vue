@@ -18,7 +18,7 @@ import {
     Zap,
 } from '@lucide/vue';
 import type { EChartsOption } from 'echarts';
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import InfoPopover from '@/components/InfoPopover.vue';
 import BaseChart from '@/components/charts/BaseChart.vue';
 import { useChartTheme } from '@/composables/useChartTheme';
@@ -186,6 +186,16 @@ const usesPace = computed<boolean>(
         baselineMetricMode.value === 'pace_100m',
 );
 
+watch(
+    () => [usesPace.value, props.aligned.has_gap] as const,
+    ([canUsePace, hasGap]) => {
+        if ((!canUsePace || !hasGap) && paceOverlayMode.value === 'gap') {
+            paceOverlayMode.value = 'raw';
+        }
+    },
+    { immediate: true },
+);
+
 const filteredCandidates = computed<ComparisonCandidate[]>(() => {
     const query = candidateSearch.value.trim().toLowerCase();
 
@@ -216,6 +226,7 @@ function navigateWithSelection(
     }
 
     router.get(activitiesCompare.url(), query, {
+        preserveState: true,
         preserveScroll: true,
     });
 }
@@ -922,7 +933,8 @@ function buildOverlayOption(params: {
 const speedOverlayOption = computed<EChartsOption>(() => {
     const isPace = usesPace.value;
     const isSwim = baselineMetricMode.value === 'pace_100m';
-    const useGap = paceOverlayMode.value === 'gap' && props.aligned.has_gap;
+    const useGap =
+        paceOverlayMode.value === 'gap' && isPace && props.aligned.has_gap;
 
     const seriesData = props.aligned.series
         .map((series, index) => {

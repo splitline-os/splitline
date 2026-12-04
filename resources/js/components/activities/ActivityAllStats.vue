@@ -33,6 +33,7 @@ const {
     formatDistance,
     formatElevation,
     formatFluidVolume,
+    formatOscillation,
     formatPace,
     formatPrecip,
     formatShortLength,
@@ -404,10 +405,10 @@ const statGroups = computed<StatGroup[]>(() => {
             value: `${a.avg_vertical_ratio.toFixed(1)} %`,
         });
     }
-    if (a.avg_vertical_oscillation !== null) {
+    if (a.avg_vertical_oscillation !== null && a.avg_vertical_oscillation > 0) {
         dynRows.push({
             label: 'Avg Vertical Oscillation',
-            value: `${a.avg_vertical_oscillation.toFixed(1)} cm`,
+            value: formatOscillation(a.avg_vertical_oscillation),
         });
     }
     if (a.avg_ground_contact_time !== null) {

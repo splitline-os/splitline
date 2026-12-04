@@ -12,21 +12,33 @@ class AutoImportController extends Controller
         $directory = $autoImport->configuredDirectory();
 
         if ($directory === null) {
-            return back()->with('status', 'Auto-import folder is not configured. Set AUTO_IMPORT_DIR in your environment.');
+            $message = 'Auto-import folder is not configured. Set AUTO_IMPORT_DIR in your environment.';
+            $this->flashToast('error', $message);
+
+            return back()->with('status', $message);
         }
 
         if (! is_dir($directory)) {
-            return back()->with('status', "Auto-import folder does not exist: {$directory}");
+            $message = "Auto-import folder does not exist: {$directory}";
+            $this->flashToast('error', $message);
+
+            return back()->with('status', $message);
         }
 
         if (! is_readable($directory)) {
-            return back()->with('status', "Auto-import folder is not readable: {$directory}");
+            $message = "Auto-import folder is not readable: {$directory}";
+            $this->flashToast('error', $message);
+
+            return back()->with('status', $message);
         }
 
         $result = $autoImport->scan();
 
         if ($result['busy']) {
-            return back()->with('status', 'An auto-import folder scan is already running. Try again in a moment.');
+            $message = 'An auto-import folder scan is already running. Try again in a moment.';
+            $this->flashToast('warning', $message);
+
+            return back()->with('status', $message);
         }
 
         $message = sprintf(
@@ -43,6 +55,15 @@ class AutoImportController extends Controller
                 $result['deferred_recent'] === 1 ? 'file is' : 'files are',
             );
         }
+
+        $toastType = match (true) {
+            $result['failed'] > 0 && $result['created'] === 0 => 'error',
+            $result['failed'] > 0 => 'warning',
+            $result['created'] === 0 => 'info',
+            default => 'success',
+        };
+
+        $this->flashToast($toastType, $message);
 
         return back()->with('status', $message);
     }

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Link, useForm, usePage } from '@inertiajs/vue3';
+import { Link, useForm } from '@inertiajs/vue3';
 import {
     ChevronDown,
     ChevronUp,
@@ -44,7 +44,6 @@ const emit = defineEmits<{
     selectRange: [range: HighlightRange | null];
 }>();
 
-const page = usePage();
 const {
     isImperial,
     formatDistance,
@@ -340,9 +339,6 @@ function submitCustomSegment(): void {
         onSuccess: () => {
             creatorOpen.value = false;
             emit('selectRange', null);
-            toast.success(
-                page.props.flash?.status ?? 'Custom segment created.',
-            );
         },
         onError: () => {
             toast.error('Please adjust the segment bounds and try again.');

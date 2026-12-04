@@ -41,7 +41,10 @@ class GearController extends Controller
             $service->backfillActivitiesForSensorSerial($gearItem);
         }
 
-        return back()->with('status', 'Gear item added.');
+        $message = 'Gear item added.';
+        $this->flashToast('success', $message);
+
+        return back()->with('status', $message);
     }
 
     public function update(UpdateGearItemRequest $request, GearItem $gearItem, GearService $service): RedirectResponse
@@ -73,7 +76,10 @@ class GearController extends Controller
             $service->backfillActivitiesForSensorSerial($gearItem);
         }
 
-        return back()->with('status', 'Gear item updated.');
+        $message = 'Gear item updated.';
+        $this->flashToast('success', $message);
+
+        return back()->with('status', $message);
     }
 
     public function toggleRetire(GearItem $gearItem): RedirectResponse
@@ -83,7 +89,10 @@ class GearController extends Controller
                 'retired_at' => null,
             ]);
 
-            return back()->with('status', 'Gear item reactivated.');
+            $message = 'Gear item reactivated.';
+            $this->flashToast('success', $message);
+
+            return back()->with('status', $message);
         }
 
         $timezone = (string) config('app.display_timezone', 'UTC');
@@ -93,14 +102,20 @@ class GearController extends Controller
             'default_sport' => null,
         ]);
 
-        return back()->with('status', 'Gear item retired.');
+        $message = 'Gear item retired.';
+        $this->flashToast('success', $message);
+
+        return back()->with('status', $message);
     }
 
     public function destroy(GearItem $gearItem): RedirectResponse
     {
         $gearItem->delete();
 
-        return back()->with('status', 'Gear item deleted.');
+        $message = 'Gear item deleted.';
+        $this->flashToast('success', $message);
+
+        return back()->with('status', $message);
     }
 
     public function assignToActivity(
@@ -114,10 +129,10 @@ class GearController extends Controller
 
         $service->assignToActivity($activity, $gearItemId);
 
-        return back()->with(
-            'status',
-            $gearItemId !== null ? 'Activity gear updated.' : 'Activity gear cleared.',
-        );
+        $message = $gearItemId !== null ? 'Activity gear updated.' : 'Activity gear cleared.';
+        $this->flashToast('success', $message);
+
+        return back()->with('status', $message);
     }
 
     /**

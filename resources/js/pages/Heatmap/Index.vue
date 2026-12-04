@@ -158,7 +158,7 @@ const {
     sportAccentHex: resolveCatalogAccentHex,
     sportShortLabel,
 } = useSports();
-const { formatDistanceCompact, formatElevation } = useUnits();
+const { isImperial, formatDistanceCompact, formatElevation } = useUnits();
 
 const CLICK_RADIUS_PX = 14;
 
@@ -283,8 +283,11 @@ const decodedTracks = computed<DecodedHeatmapTrack[]>(() =>
 );
 
 const hasTracks = computed<boolean>(() => decodedTracks.value.length > 0);
-const hasActiveFilters = computed<boolean>(
+const hasActiveDataFilters = computed<boolean>(
     () => props.filters.sport !== 'all' || props.filters.timeframe !== 'all',
+);
+const hasResettableState = computed<boolean>(
+    () => hasActiveDataFilters.value || activeOrder.value !== 'newest_on_top',
 );
 const isInspectorOpen = computed<boolean>(
     () => inspectedTracks.value.length > 0,
@@ -493,19 +496,17 @@ function navigateFilters(
 }
 
 function syncOrderUrlParam(): void {
-    if (typeof window === 'undefined') {
-        return;
-    }
+    const query = buildFilterQuery({ order: activeOrder.value });
 
-    const url = new URL(window.location.href);
-
-    if (activeOrder.value === 'newest_on_top') {
-        url.searchParams.delete('order');
-    } else {
-        url.searchParams.set('order', activeOrder.value);
-    }
-
-    window.history.replaceState(window.history.state, '', url.toString());
+    router.replace({
+        url: heatmapIndex.url({ query }),
+        preserveState: true,
+        preserveScroll: true,
+        props: (currentProps) => ({
+            ...currentProps,
+            order: activeOrder.value,
+        }),
+    });
 }
 
 function selectSport(sport: HeatmapSport): void {
@@ -557,12 +558,21 @@ function selectOrder(order: HeatmapOrder): void {
 }
 
 function resetFilters(): void {
+    activeOrder.value = 'newest_on_top';
+
+    if (!hasActiveDataFilters.value) {
+        syncOrderUrlParam();
+
+        return;
+    }
+
     navigateFilters({
         sport: 'all',
         timeframe: 'all',
         end: null,
         from: null,
         to: null,
+        order: 'newest_on_top',
     });
 }
 
@@ -578,12 +588,6 @@ function queueGnssSync(): void {
             preserveScroll: true,
             onStart: () => {
                 isQueueingSync.value = true;
-            },
-            onSuccess: () => {
-                toast.success(
-                    page.props.flash?.status ??
-                        'Requested GPS route data sync.',
-                );
             },
             onError: () => {
                 toast.error('Failed to queue GPS route data sync.');
@@ -1527,8 +1531,10 @@ onBeforeUnmount(() => {
                 </h1>
                 <p class="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
                     Click any route corridor to inspect overlapping activities,
-                    or toggle Explorer Tiles (z14 ~2.4 km squares) to track your
-                    Max Square and Max Cluster.
+                    or toggle Explorer Tiles (z14 ~{{
+                        isImperial ? '1.5 mi' : '2.4 km'
+                    }}
+                    squares) to track your Max Square and Max Cluster.
                 </p>
             </div>
         </header>
@@ -1570,7 +1576,7 @@ onBeforeUnmount(() => {
                 </div>
 
                 <button
-                    v-if="hasActiveFilters"
+                    v-if="hasResettableState"
                     type="button"
                     class="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-zinc-200/90 bg-white px-2.5 py-1.5 font-mono text-[11px] font-medium text-zinc-600 transition-colors hover:border-zinc-300 hover:text-zinc-950 dark:border-zinc-800/90 dark:bg-zinc-900/50 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:text-zinc-100"
                     @click="resetFilters"
@@ -2067,7 +2073,7 @@ onBeforeUnmount(() => {
             </h2>
 
             <p class="mt-1.5 max-w-md text-sm text-zinc-500 dark:text-zinc-400">
-                <template v-if="hasActiveFilters">
+                <template v-if="hasActiveDataFilters">
                     No routes match these filters.
                 </template>
                 <template v-else-if="summary.unsynced_gnss_count > 0">
@@ -2093,7 +2099,7 @@ onBeforeUnmount(() => {
                 class="mt-5 flex flex-wrap items-center justify-center gap-2.5"
             >
                 <button
-                    v-if="hasActiveFilters"
+                    v-if="hasActiveDataFilters"
                     type="button"
                     class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-900 bg-zinc-900 px-3.5 py-2 font-mono text-xs font-medium text-white transition-colors hover:bg-zinc-800 dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
                     @click="resetFilters"

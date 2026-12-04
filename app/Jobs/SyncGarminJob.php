@@ -61,16 +61,16 @@ class SyncGarminJob implements ShouldQueue
      */
     public function failed(?Throwable $exception): void
     {
-        $syncRun = SyncRun::query()->find($this->syncRunId);
+        $now = CarbonImmutable::now();
 
-        if ($syncRun === null || in_array($syncRun->status, ['completed', 'failed'], true)) {
-            return;
-        }
-
-        $syncRun->update([
-            'status' => 'failed',
-            'finished_at' => CarbonImmutable::now(),
-            'error_message' => $exception?->getMessage() ?? 'Garmin sync job failed.',
-        ]);
+        SyncRun::query()
+            ->whereKey($this->syncRunId)
+            ->whereIn('status', ['running', 'queued'])
+            ->update([
+                'status' => 'failed',
+                'finished_at' => $now,
+                'error_message' => ($exception?->getMessage() ?: 'Garmin sync job failed.'),
+                'updated_at' => $now,
+            ]);
     }
 }

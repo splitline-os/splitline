@@ -35,6 +35,7 @@ import {
     discipline as cyclingDiscipline,
     index as cyclingIndex,
 } from '@/routes/cycling';
+import { index as fitnessIndex } from '@/routes/fitness';
 import { index as goalsIndex } from '@/routes/goals';
 import { show as healthShow } from '@/routes/health';
 import {
@@ -2128,11 +2129,12 @@ const hrSparklineOption = computed<EChartsOption>(() => {
             >
                 <div class="flex flex-wrap items-baseline gap-x-6 gap-y-2">
                     <div>
-                        <p
-                            class="font-mono text-[10px] tracking-widest text-zinc-500 uppercase dark:text-zinc-400"
+                        <Link
+                            :href="fitnessIndex.url()"
+                            class="inline-block font-mono text-[10px] tracking-widest text-zinc-500 uppercase transition-colors hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
                         >
                             7-Day Training Load
-                        </p>
+                        </Link>
                         <div
                             class="mt-0.5 flex items-baseline gap-3 tabular-nums"
                         >

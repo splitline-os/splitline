@@ -3066,7 +3066,7 @@ const chartOption = computed<EChartsOption>(() => {
         case 'bar':
         default: {
             const isHydration = props.metric === 'hydration';
-            const hydrationUnitLabel = units.isImperial.value ? 'fl oz' : 'mL';
+            const hydrationUnitLabel = units.volumeUnit.value;
             const rawValues = pts.map((p) =>
                 pickNumber(p, ['value', 'ml', 'hydration_ml', 'hydrationMl']),
             );

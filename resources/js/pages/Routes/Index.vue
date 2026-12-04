@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Head, Link, router, usePage } from '@inertiajs/vue3';
+import { Head, Link, router } from '@inertiajs/vue3';
 import {
     ArrowDownRight,
     ArrowUpRight,
@@ -7,6 +7,7 @@ import {
     Mountain,
     RefreshCw,
     Repeat,
+    RotateCcw,
     Route as RouteIcon,
     Search,
     Trophy,
@@ -31,7 +32,6 @@ import type { MatchedRouteCard, MatchedRoutesIndexProps } from '@/types/routes';
 
 const props = defineProps<MatchedRoutesIndexProps>();
 
-const page = usePage();
 const { getSportMeta, sportBadgeClasses } = useSports();
 const {
     formatDistance,
@@ -87,6 +87,13 @@ const sportPills = computed<
 
     return pills;
 });
+
+const hasActiveFilters = computed<boolean>(
+    () =>
+        (props.filters.sport !== '' && props.filters.sport !== 'all') ||
+        props.filters.search.trim() !== '' ||
+        (props.filters.sort !== '' && props.filters.sort !== 'count'),
+);
 
 const summaryKpis = computed<
     Array<{ label: string; value: string; sub?: string; accentClass: string }>
@@ -191,6 +198,21 @@ function clearSearch(): void {
     applyFilters({ search: '' }, true);
 }
 
+function resetFilters(): void {
+    searchInput.value = '';
+
+    if (searchTimer !== null) {
+        clearTimeout(searchTimer);
+        searchTimer = null;
+    }
+
+    applyFilters({
+        sport: 'all',
+        search: '',
+        sort: 'count',
+    });
+}
+
 function selectSport(sport: string): void {
     applyFilters({ sport });
 }
@@ -212,13 +234,6 @@ function triggerScan(): void {
             preserveScroll: true,
             onStart: () => {
                 isScanning.value = true;
-            },
-            onSuccess: () => {
-                const status = page.props.flash?.status;
-
-                if (status) {
-                    toast.success(status);
-                }
             },
             onError: () => {
                 toast.error('Failed to scan activities for matched routes.');
@@ -393,7 +408,7 @@ function formatDateWithYear(dateStr: string | null): string {
 
         <!-- Sport Filter Bar -->
         <section
-            class="rounded-xl border border-zinc-200/90 bg-white p-3.5 dark:border-zinc-800/90 dark:bg-[#141417]"
+            class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-200/90 bg-white p-3.5 dark:border-zinc-800/90 dark:bg-[#141417]"
         >
             <div class="flex flex-wrap items-center gap-1.5">
                 <button
@@ -424,6 +439,16 @@ function formatDateWithYear(dateStr: string | null): string {
                     <span>{{ pill.label }}</span>
                 </button>
             </div>
+
+            <button
+                v-if="hasActiveFilters"
+                type="button"
+                class="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-zinc-200/90 bg-white px-2.5 py-1.5 font-mono text-[11px] font-medium text-zinc-600 transition-colors hover:border-zinc-300 hover:text-zinc-950 dark:border-zinc-800/90 dark:bg-zinc-900/50 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:text-zinc-100"
+                @click="resetFilters"
+            >
+                <RotateCcw class="size-3" />
+                <span>Reset</span>
+            </button>
         </section>
 
         <!-- Matched Routes Grid -->
@@ -710,10 +735,7 @@ function formatDateWithYear(dateStr: string | null): string {
                     v-if="filters.search || filters.sport !== 'all'"
                     type="button"
                     class="cursor-pointer rounded-lg border border-zinc-200 bg-white px-3.5 py-2 font-mono text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
-                    @click="
-                        searchInput = '';
-                        applyFilters({ sport: 'all', search: '' });
-                    "
+                    @click="resetFilters"
                 >
                     Reset Filters
                 </button>

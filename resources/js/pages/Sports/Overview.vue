@@ -255,12 +255,6 @@ function submitReclassify(
         return;
     }
 
-    const disciplineLabel =
-        props.family.discipline_options.find(
-            (option) => option.value === discipline,
-        )?.label ?? formatActivityTypeKey(discipline);
-    const count = activityIds.length;
-
     router.post(
         bulkReclassify.url(),
         {
@@ -276,11 +270,6 @@ function submitReclassify(
             onSuccess: () => {
                 selectedIds.value = selectedIds.value.filter(
                     (id) => !activityIds.includes(id),
-                );
-                toast.success(
-                    count === 1
-                        ? `Activity reclassified as ${disciplineLabel}.`
-                        : `${formatNumber(count, 0)} activities reclassified as ${disciplineLabel}.`,
                 );
             },
             onError: () => {

@@ -10,6 +10,7 @@ import {
     formatNumber,
     formatShortDate,
 } from '@/lib/format';
+import { show as showActivity } from '@/routes/activities';
 import type {
     EffortContextPayload,
     EffortSummaryBlock,
@@ -510,7 +511,7 @@ const trendOption = computed<EChartsOption>(() => {
                             </span>
                             <Link
                                 v-else
-                                :href="`/activities/${row.id}`"
+                                :href="showActivity.url(row.id)"
                                 class="truncate font-sans text-xs font-medium text-sky-600 hover:underline dark:text-sky-400"
                             >
                                 {{ row.name }}

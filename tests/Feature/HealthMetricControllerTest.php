@@ -65,7 +65,7 @@ it('renders the health metric drilldown page for every supported metric', functi
     'calories' => ['calories', 'orange', 'calories-stacked', 'kcal'],
     'floors' => ['floors', 'teal', 'bar-goal', 'floors'],
     'respiration-spo2' => ['respiration-spo2', 'teal', 'dual-line', 'brpm / %'],
-    'hydration' => ['hydration', 'sky', 'bar', 'mL'],
+    'hydration' => ['hydration', 'sky', 'bar', 'ml'],
 ]);
 
 it('switches date ranges accurately between 7d, 28d, and all', function () {

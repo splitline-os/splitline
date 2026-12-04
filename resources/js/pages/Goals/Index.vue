@@ -450,13 +450,10 @@ function submitForm(): void {
                 : null,
     }));
 
-    const isEditing = editingGoalId.value !== null;
-
     const options = {
         preserveScroll: true,
         onSuccess: () => {
             closeForm();
-            toast.success(isEditing ? 'Goal updated.' : 'Goal created.');
         },
         onError: () => {
             toast.error('Please review the goal details and try again.');
@@ -487,9 +484,6 @@ function toggleArchive(goal: GoalEvaluation): void {
             preserveScroll: true,
             onStart: () => {
                 busyGoalId.value = goal.id;
-            },
-            onSuccess: () => {
-                toast.success(wasActive ? 'Goal archived.' : 'Goal restored.');
             },
             onError: () => {
                 toast.error(
@@ -529,8 +523,6 @@ function executeDelete(goalId: number): void {
             if (editingGoalId.value === goalId) {
                 closeForm();
             }
-
-            toast.success('Goal deleted.');
         },
         onError: () => {
             toast.error('Unable to delete goal.');

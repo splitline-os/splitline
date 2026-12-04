@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { Head, Link, router, usePage } from '@inertiajs/vue3';
+import { Head, Link, router } from '@inertiajs/vue3';
 import {
     Flag,
     MapPin,
     Mountain,
     RefreshCw,
+    RotateCcw,
     Search,
     Star,
     TrendingUp,
@@ -33,7 +34,6 @@ import type { SegmentCard, SegmentsIndexProps } from '@/types/segments';
 
 const props = defineProps<SegmentsIndexProps>();
 
-const page = usePage();
 const { getSportMeta, sportBadgeClasses } = useSports();
 const {
     formatDistance,
@@ -115,12 +115,16 @@ const showCategoryFilters = computed<boolean>(
     () => props.filters.kind === 'all' || props.filters.kind === 'climb',
 );
 
-const hasActiveFilters = computed<boolean>(
+const hasNarrowingFilters = computed<boolean>(
     () =>
         props.filters.kind !== 'all' ||
         props.filters.sport !== 'all' ||
         props.filters.category !== 'all' ||
         props.filters.search.trim() !== '',
+);
+
+const hasActiveFilters = computed<boolean>(
+    () => hasNarrowingFilters.value || props.filters.sort !== 'efforts',
 );
 
 const summaryKpis = computed<
@@ -273,6 +277,7 @@ function resetAllFilters(): void {
         sport: 'all',
         category: 'all',
         search: '',
+        sort: 'efforts',
     });
 }
 
@@ -302,13 +307,6 @@ function triggerScan(): void {
             onStart: () => {
                 isScanning.value = true;
             },
-            onSuccess: () => {
-                const status = page.props.flash?.status;
-
-                if (status) {
-                    toast.success(status);
-                }
-            },
             onError: () => {
                 toast.error('Failed to scan activities for climbs & segments.');
             },
@@ -331,13 +329,6 @@ function toggleStar(segment: SegmentCard): void {
             preserveScroll: true,
             onStart: () => {
                 togglingStarId.value = segment.id;
-            },
-            onSuccess: () => {
-                const status = page.props.flash?.status;
-
-                if (status) {
-                    toast.success(status);
-                }
             },
             onError: () => {
                 toast.error('Failed to update starred state.');
@@ -567,6 +558,16 @@ function formatDateWithYear(dateStr: string | null): string {
                             "
                         />
                         <span>{{ pill.label }}</span>
+                    </button>
+
+                    <button
+                        v-if="hasActiveFilters"
+                        type="button"
+                        class="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-zinc-200/90 bg-white px-2.5 py-1.5 font-mono text-[11px] font-medium text-zinc-600 transition-colors hover:border-zinc-300 hover:text-zinc-950 dark:border-zinc-800/90 dark:bg-zinc-900/50 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:text-zinc-100"
+                        @click="resetAllFilters"
+                    >
+                        <RotateCcw class="size-3" />
+                        <span>Reset</span>
                     </button>
                 </div>
             </div>
@@ -854,7 +855,7 @@ function formatDateWithYear(dateStr: string | null): string {
                 No segments or climbs found
             </h2>
             <p class="mt-1.5 max-w-md text-sm text-zinc-500 dark:text-zinc-400">
-                <template v-if="hasActiveFilters">
+                <template v-if="hasNarrowingFilters">
                     Try clearing your filters or search query to view all
                     segments and climbs.
                 </template>
@@ -892,7 +893,7 @@ function formatDateWithYear(dateStr: string | null): string {
                     </span>
                 </button>
                 <button
-                    v-if="hasActiveFilters"
+                    v-if="hasNarrowingFilters"
                     type="button"
                     class="cursor-pointer rounded-lg border border-zinc-200 bg-white px-3.5 py-2 font-mono text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
                     @click="resetAllFilters"

@@ -38,10 +38,7 @@ import { useAppearance } from '@/composables/useAppearance';
 import { formatRelativeTime } from '@/lib/format';
 import { useSports } from '@/lib/sports';
 import { dashboard } from '@/routes';
-import {
-    compare as activitiesCompare,
-    index as activitiesIndex,
-} from '@/routes/activities';
+import { index as activitiesIndex } from '@/routes/activities';
 import { index as fitnessIndex } from '@/routes/fitness';
 // import { index as gearIndex } from '@/routes/gear';
 import { index as goalsIndex } from '@/routes/goals';
@@ -71,7 +68,6 @@ type StudioNavItem = {
     accentHex?: string;
     exact?: boolean;
     activePrefixes?: string[];
-    excludePrefixes?: string[];
     children?: StudioNavChild[];
 };
 
@@ -156,7 +152,6 @@ const navGroups = computed<StudioNavGroup[]>(() => {
                     label: 'All Activities',
                     href: activitiesIndex.url(),
                     icon: ListFilter,
-                    excludePrefixes: [activitiesCompare.url()],
                 },
                 {
                     key: 'heatmap',
@@ -380,21 +375,8 @@ const lastSyncedLabel = computed<string>(() =>
 const isDarkMode = computed<boolean>(() => resolvedAppearance.value === 'dark');
 
 function isNavActive(
-    item: Pick<
-        StudioNavItem,
-        'href' | 'exact' | 'activePrefixes' | 'excludePrefixes' | 'children'
-    >,
+    item: Pick<StudioNavItem, 'href' | 'exact' | 'activePrefixes' | 'children'>,
 ): boolean {
-    if (
-        item.excludePrefixes?.some(
-            (prefix) =>
-                currentPath.value === prefix ||
-                currentPath.value.startsWith(`${prefix}/`),
-        )
-    ) {
-        return false;
-    }
-
     if (
         item.activePrefixes?.some((prefix) =>
             currentPath.value.startsWith(prefix),

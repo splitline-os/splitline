@@ -254,11 +254,28 @@ class ActivityQueryService
         $sort = $this->normalizeChoice($filters['sort'] ?? null, self::VALID_SORTS, 'date');
         $dir = ($filters['dir'] ?? null) === 'asc' ? 'asc' : 'desc';
 
-        $filteredQuery = $excluded ? Activity::onlyExcluded() : Activity::query();
-        $this->applyFacetFilters($filteredQuery, $search, $sport, $pr, $favorite);
+        $facetQuery = $excluded ? Activity::onlyExcluded() : Activity::query();
+        $this->applyFacetFilters($facetQuery, $search, $sport, $pr, $favorite);
+
+        $filteredQuery = clone $facetQuery;
         $this->applyDateWindowFilter($filteredQuery, $dateWindow);
 
-        $summary = $this->buildSummary($filteredQuery);
+        $resolvedMonth = $this->resolveMonth(
+            $filters['month'] ?? null,
+            $view === 'calendar' ? $facetQuery : $filteredQuery,
+            $today,
+            $timezone,
+        );
+
+        if ($view === 'calendar') {
+            $summaryQuery = (clone $facetQuery)->whereBetween('started_at_local', [
+                $resolvedMonth->startOfMonth()->format('Y-m-d').' 00:00:00',
+                $resolvedMonth->endOfMonth()->format('Y-m-d').' 23:59:59',
+            ]);
+            $summary = $this->buildSummary($summaryQuery);
+        } else {
+            $summary = $this->buildSummary($filteredQuery);
+        }
 
         $listQuery = (clone $filteredQuery)->withExists('stream');
         $this->applySorting($listQuery, $sort, $dir);
@@ -268,7 +285,6 @@ class ActivityQueryService
             ->withQueryString()
             ->through(fn (Activity $activity): array => $this->mapListItem($activity));
 
-        $resolvedMonth = $this->resolveMonth($filters['month'] ?? null, $filteredQuery, $today, $timezone);
         $calendar = $this->buildCalendar($resolvedMonth, $today, $search, $sport, $pr, $favorite, $excluded);
 
         return [

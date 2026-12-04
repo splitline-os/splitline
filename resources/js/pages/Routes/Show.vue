@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Head, Link, router, useForm, usePage } from '@inertiajs/vue3';
+import { Head, Link, router, useForm } from '@inertiajs/vue3';
 import {
     ArrowDown,
     ArrowLeft,
@@ -49,7 +49,6 @@ import type { RouteAttemptItem, MatchedRouteShowProps } from '@/types/routes';
 
 const props = defineProps<MatchedRouteShowProps>();
 
-const page = usePage();
 const theme = useChartTheme();
 const { getSportMeta, sportBadgeClasses } = useSports();
 const {
@@ -144,7 +143,6 @@ function submitRename(): void {
         preserveScroll: true,
         onSuccess: () => {
             isEditingName.value = false;
-            toast.success(page.props.flash?.status ?? 'Route name updated.');
         },
     });
 }
@@ -155,10 +153,6 @@ function resetAutoName(): void {
         preserveScroll: true,
         onSuccess: () => {
             isEditingName.value = false;
-            toast.success(
-                page.props.flash?.status ??
-                    'Route name reset to auto-detected name.',
-            );
         },
     });
 }
@@ -180,9 +174,6 @@ function confirmUnlink(activityId: number): void {
             },
             onSuccess: () => {
                 confirmingUnlinkId.value = null;
-                toast.success(
-                    page.props.flash?.status ?? 'Activity unlinked from route.',
-                );
             },
             onError: () => {
                 toast.error('Failed to unlink activity from route.');

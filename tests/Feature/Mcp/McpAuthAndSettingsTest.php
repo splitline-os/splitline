@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\HandleInertiaRequests;
 use App\Mcp\Servers\SplitlineServer;
 use App\Models\Activity;
 use App\Models\AppSetting;
@@ -853,4 +854,108 @@ it('flushes memoized AppSettings, SportRegistry, and HealthSourceRegistry in Spl
         ->and($appSettings->unitSystem())->toBe('imperial')
         ->and($sportRegistry->resolvedConfig()['mode'])->toBe('custom')
         ->and($healthSourceRegistry->configuredSelection('sleep'))->toBe('garmin_personal');
+});
+
+it('keeps AppSettings memo cache in sync when McpSettings mutates web toggle and tokens', function () {
+    config(['splitline_mcp.token' => '']);
+
+    $appSettings = app(AppSettings::class);
+    $mcpSettings = app(McpSettings::class);
+
+    // Prime AppSettings memo cache before McpSettings writes
+    expect($appSettings->get(McpSettings::KEY_WEB_ENABLED))->toBeNull()
+        ->and($appSettings->get(McpSettings::KEY_TOKEN_HASH))->toBeNull();
+
+    $mcpSettings->setWebEnabled(false);
+
+    expect($appSettings->get(McpSettings::KEY_WEB_ENABLED))->toBeFalse()
+        ->and($mcpSettings->isWebEnabled())->toBeFalse();
+
+    $token = $mcpSettings->generateToken();
+
+    expect($appSettings->get(McpSettings::KEY_TOKEN_HASH))->toBe(hash('sha256', $token))
+        ->and($appSettings->get(McpSettings::KEY_TOKEN_LAST4))->toBe(substr($token, -4))
+        ->and($appSettings->get(McpSettings::KEY_TOKEN_CREATED_AT))->not->toBeNull()
+        ->and($mcpSettings->verifyToken($token))->toBeTrue();
+
+    $mcpSettings->revokeToken();
+
+    expect($appSettings->get(McpSettings::KEY_TOKEN_HASH))->toBeNull()
+        ->and($appSettings->get(McpSettings::KEY_TOKEN_LAST4))->toBeNull()
+        ->and($appSettings->get(McpSettings::KEY_TOKEN_CREATED_AT))->toBeNull()
+        ->and($mcpSettings->hasToken())->toBeFalse();
+});
+
+it('delivers both flash.mcp_new_token and flash.toast on the redirected settings Inertia visit and clears both afterward', function () {
+    config(['splitline_mcp.token' => '']);
+
+    $this->from(route('settings.index'))
+        ->post(route('settings.mcp.token.rotate'))
+        ->assertRedirect(route('settings.index'));
+
+    $inertiaHeaders = [
+        'X-Inertia' => 'true',
+        'X-Inertia-Version' => (string) app(HandleInertiaRequests::class)->version(request()),
+    ];
+
+    $firstVisit = $this->withHeaders($inertiaHeaders)
+        ->get(route('settings.index'))
+        ->assertOk();
+
+    $newToken = $firstVisit->json('flash.mcp_new_token');
+    expect($newToken)->toBeString()->toStartWith('spl_');
+
+    $firstVisit->assertJsonPath('flash.toast', [
+        'type' => 'success',
+        'message' => 'MCP bearer token generated.',
+    ]);
+
+    $this->withHeaders($inertiaHeaders)
+        ->get(route('settings.index'))
+        ->assertOk()
+        ->assertJsonMissingPath('flash.mcp_new_token')
+        ->assertJsonMissingPath('flash.toast');
+});
+
+it('does not poison the AppSettings memo cache when an outer database transaction rolls back', function () {
+    $appSettings = app(AppSettings::class);
+    $appSettings->set('unit_system', AppSettings::UNIT_METRIC);
+    $appSettings->set('rollback_probe', 'initial');
+
+    // Prime memo cache outside transaction
+    expect($appSettings->unitSystem())->toBe(AppSettings::UNIT_METRIC)
+        ->and($appSettings->get('rollback_probe'))->toBe('initial');
+
+    try {
+        DB::transaction(function () use ($appSettings): void {
+            $appSettings->set('unit_system', AppSettings::UNIT_IMPERIAL);
+            $appSettings->setMany(['rollback_probe' => 'mutated', 'temp_key' => 'ephemeral']);
+
+            // Uncommitted writes are still visible inside the active transaction
+            expect($appSettings->unitSystem())->toBe(AppSettings::UNIT_IMPERIAL)
+                ->and($appSettings->get('rollback_probe'))->toBe('mutated')
+                ->and($appSettings->get('temp_key'))->toBe('ephemeral');
+
+            $appSettings->forget('rollback_probe');
+            expect($appSettings->get('rollback_probe'))->toBeNull();
+
+            throw new RuntimeException('Force rollback');
+        });
+    } catch (RuntimeException) {
+        // Expected rollback
+    }
+
+    // After rollback, pre-transaction values remain intact and memo is not poisoned
+    expect($appSettings->unitSystem())->toBe(AppSettings::UNIT_METRIC)
+        ->and($appSettings->get('rollback_probe'))->toBe('initial')
+        ->and($appSettings->get('temp_key'))->toBeNull();
+
+    // Committed outer transaction changes are observed after commit
+    DB::transaction(function () use ($appSettings): void {
+        $appSettings->set('unit_system', AppSettings::UNIT_IMPERIAL);
+        $appSettings->forgetMany(['rollback_probe']);
+    });
+
+    expect($appSettings->unitSystem())->toBe(AppSettings::UNIT_IMPERIAL)
+        ->and($appSettings->get('rollback_probe'))->toBeNull();
 });

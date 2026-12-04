@@ -353,17 +353,25 @@ onBeforeUnmount(() => {
 
 const activeSport = computed<string>(() => props.filters.sport || 'all');
 
-const hasActiveFilters = computed<boolean>(
-    () =>
+const hasActiveFilters = computed<boolean>(() => {
+    const hasFacetFilters =
         Boolean(props.filters.search) ||
         activeSport.value !== 'all' ||
-        props.filters.range !== 'all' ||
         props.filters.pr ||
         props.filters.favorite ||
-        props.filters.excluded ||
+        props.filters.excluded;
+
+    if (props.filters.view === 'calendar') {
+        return hasFacetFilters;
+    }
+
+    return (
+        hasFacetFilters ||
+        props.filters.range !== 'all' ||
         (Boolean(props.filters.sort) && props.filters.sort !== 'date') ||
-        (Boolean(props.filters.dir) && props.filters.dir !== 'desc'),
-);
+        (Boolean(props.filters.dir) && props.filters.dir !== 'desc')
+    );
+});
 
 const csvExportUrl = computed<string>(() => {
     const query: Record<string, string | number> = {
@@ -378,24 +386,42 @@ const csvExportUrl = computed<string>(() => {
         query.sport = props.filters.sport;
     }
 
-    if (props.filters.range) {
-        query.range = props.filters.range;
-    }
+    if (props.filters.view === 'calendar') {
+        const [yearStr, monthStr] = props.calendar.month.split('-');
+        const year = Number(yearStr);
+        const month = Number(monthStr);
 
-    if (props.filters.range === 'custom') {
-        if (props.filters.from) {
-            query.from = props.filters.from;
+        if (
+            Number.isInteger(year) &&
+            Number.isInteger(month) &&
+            month >= 1 &&
+            month <= 12
+        ) {
+            const lastDay = new Date(year, month, 0).getDate();
+            query.range = 'custom';
+            query.from = `${yearStr}-${monthStr}-01`;
+            query.to = `${yearStr}-${monthStr}-${String(lastDay).padStart(2, '0')}`;
+        }
+    } else {
+        if (props.filters.range) {
+            query.range = props.filters.range;
         }
 
-        if (props.filters.to) {
-            query.to = props.filters.to;
+        if (props.filters.range === 'custom') {
+            if (props.filters.from) {
+                query.from = props.filters.from;
+            }
+
+            if (props.filters.to) {
+                query.to = props.filters.to;
+            }
+        } else if (
+            props.filters.range !== 'all' &&
+            !props.dateWindow.isLatest &&
+            props.dateWindow.end
+        ) {
+            query.end = props.dateWindow.end;
         }
-    } else if (
-        props.filters.range !== 'all' &&
-        !props.dateWindow.isLatest &&
-        props.dateWindow.end
-    ) {
-        query.end = props.dateWindow.end;
     }
 
     if (props.filters.pr) {
@@ -461,20 +487,22 @@ function buildQuery(
         query.sport = merged.sport;
     }
 
-    if (merged.range && merged.range !== 'all') {
-        query.range = merged.range;
-    }
-
-    if (merged.range === 'custom') {
-        if (merged.from) {
-            query.from = merged.from;
+    if (merged.view !== 'calendar') {
+        if (merged.range && merged.range !== 'all') {
+            query.range = merged.range;
         }
 
-        if (merged.to) {
-            query.to = merged.to;
+        if (merged.range === 'custom') {
+            if (merged.from) {
+                query.from = merged.from;
+            }
+
+            if (merged.to) {
+                query.to = merged.to;
+            }
+        } else if (merged.range !== 'all' && nextEnd) {
+            query.end = nextEnd;
         }
-    } else if (merged.range !== 'all' && nextEnd) {
-        query.end = nextEnd;
     }
 
     if (merged.pr) {
@@ -495,14 +523,14 @@ function buildQuery(
         if (merged.month) {
             query.month = merged.month;
         }
-    }
+    } else {
+        if (merged.sort && merged.sort !== 'date') {
+            query.sort = merged.sort;
+        }
 
-    if (merged.sort && merged.sort !== 'date') {
-        query.sort = merged.sort;
-    }
-
-    if (merged.dir && (merged.sort !== 'date' || merged.dir !== 'desc')) {
-        query.dir = merged.dir;
+        if (merged.dir && (merged.sort !== 'date' || merged.dir !== 'desc')) {
+            query.dir = merged.dir;
+        }
     }
 
     return query;
@@ -610,6 +638,9 @@ function setView(view: 'table' | 'calendar'): void {
     applyFilters({
         view,
         month: view === 'calendar' ? props.calendar.month : props.filters.month,
+        ...(view === 'calendar'
+            ? { range: 'all', end: null, from: null, to: null }
+            : {}),
     });
 }
 
@@ -938,6 +969,7 @@ const summaryKpis = computed<
                 class="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-100 pt-3 dark:border-zinc-800/80"
             >
                 <DateRangeControl
+                    v-if="filters.view !== 'calendar'"
                     :presets="DATE_RANGES"
                     :window="dateWindow"
                     popover-align="left"

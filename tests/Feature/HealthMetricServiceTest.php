@@ -51,7 +51,7 @@ it('supports all 14 metrics with expected metadata and rejects unknown metrics',
     'calories' => ['calories', 'orange', 'calories-stacked', 'kcal'],
     'floors' => ['floors', 'teal', 'bar-goal', 'floors'],
     'respiration-spo2' => ['respiration-spo2', 'teal', 'dual-line', 'brpm / %'],
-    'hydration' => ['hydration', 'sky', 'bar', 'mL'],
+    'hydration' => ['hydration', 'sky', 'bar', 'ml'],
 ]);
 
 it('rejects unsupported metrics and defaults unknown ranges to 28d', function () {
@@ -128,7 +128,7 @@ it('filters points by range and computes accurate summaries across models', func
 
     $hydration = $service->forMetric('hydration', '28d');
     expect($hydration['points'])->toHaveCount(2)
-        ->and($hydration['summary']['average'])->toBe('2,000 mL')
+        ->and($hydration['summary']['average'])->toBe('2,000 ml')
         ->and($hydration['summary']['extraValue'])->toBe('2.00 L');
 });
 

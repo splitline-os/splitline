@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Models\AppSetting;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 class AppSettings
@@ -20,6 +21,8 @@ class AppSettings
     /** @var array<string, mixed>|null */
     private ?array $memo = null;
 
+    private ?int $memoTransactionLevel = null;
+
     private ?bool $tableExists = null;
 
     public function get(string $key, mixed $default = null): mixed
@@ -31,6 +34,28 @@ class AppSettings
         }
 
         return $all[$key];
+    }
+
+    /**
+     * @param  list<string>  $keys
+     * @return array<string, mixed>
+     */
+    public function getMany(array $keys): array
+    {
+        if ($keys === []) {
+            return [];
+        }
+
+        $all = $this->all();
+        $result = [];
+
+        foreach ($keys as $key) {
+            if (array_key_exists($key, $all)) {
+                $result[$key] = $all[$key];
+            }
+        }
+
+        return $result;
     }
 
     public function set(string $key, mixed $value): void
@@ -45,7 +70,12 @@ class AppSettings
         );
 
         if ($this->memo !== null) {
-            $this->memo[$key] = $value;
+            if (DB::transactionLevel() !== $this->memoTransactionLevel) {
+                $this->memo = null;
+                $this->memoTransactionLevel = null;
+            } else {
+                $this->memo[$key] = $value;
+            }
         }
     }
 
@@ -54,8 +84,28 @@ class AppSettings
      */
     public function setMany(array $values): void
     {
-        foreach ($values as $key => $value) {
-            $this->set($key, $value);
+        if ($values === [] || ! $this->hasTable()) {
+            return;
+        }
+
+        DB::transaction(static function () use ($values): void {
+            foreach ($values as $key => $value) {
+                AppSetting::query()->updateOrCreate(
+                    ['key' => $key],
+                    ['value' => $value],
+                );
+            }
+        });
+
+        if ($this->memo !== null) {
+            if (DB::transactionLevel() !== $this->memoTransactionLevel) {
+                $this->memo = null;
+                $this->memoTransactionLevel = null;
+            } else {
+                foreach ($values as $key => $value) {
+                    $this->memo[$key] = $value;
+                }
+            }
         }
     }
 
@@ -68,13 +118,42 @@ class AppSettings
         AppSetting::query()->where('key', $key)->delete();
 
         if ($this->memo !== null) {
-            unset($this->memo[$key]);
+            if (DB::transactionLevel() !== $this->memoTransactionLevel) {
+                $this->memo = null;
+                $this->memoTransactionLevel = null;
+            } else {
+                unset($this->memo[$key]);
+            }
+        }
+    }
+
+    /**
+     * @param  list<string>  $keys
+     */
+    public function forgetMany(array $keys): void
+    {
+        if ($keys === [] || ! $this->hasTable()) {
+            return;
+        }
+
+        AppSetting::query()->whereIn('key', $keys)->delete();
+
+        if ($this->memo !== null) {
+            if (DB::transactionLevel() !== $this->memoTransactionLevel) {
+                $this->memo = null;
+                $this->memoTransactionLevel = null;
+            } else {
+                foreach ($keys as $key) {
+                    unset($this->memo[$key]);
+                }
+            }
         }
     }
 
     public function flushMemo(): void
     {
         $this->memo = null;
+        $this->memoTransactionLevel = null;
         $this->tableExists = null;
     }
 
@@ -126,11 +205,15 @@ class AppSettings
      */
     public function all(): array
     {
-        if ($this->memo !== null) {
+        $transactionLevel = DB::transactionLevel();
+
+        if ($this->memo !== null && $this->memoTransactionLevel === $transactionLevel) {
             return $this->memo;
         }
 
         if (! $this->hasTable()) {
+            $this->memoTransactionLevel = $transactionLevel;
+
             return $this->memo = [];
         }
 
@@ -140,10 +223,12 @@ class AppSettings
             ->mapWithKeys(fn (AppSetting $setting): array => [$setting->key => $setting->value])
             ->all();
 
+        $this->memoTransactionLevel = $transactionLevel;
+
         return $this->memo = $rows;
     }
 
-    private function hasTable(): bool
+    public function hasTable(): bool
     {
         if ($this->tableExists === null) {
             $this->tableExists = Schema::hasTable('app_settings');

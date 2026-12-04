@@ -47,6 +47,9 @@ const {
     distanceUnit,
     tempFromC,
     distanceFromMeters,
+    speedFromKmh,
+    efficiencyFactorUnit,
+    efficiencyFactorFromMetric,
     formatTemp,
     formatDistanceCompact,
     formatPace,
@@ -274,10 +277,37 @@ const CORRELATION_STRENGTH_LABELS: Record<CorrelationStrength, string> = {
     inconclusive: 'Not significant',
 };
 
+const efUnit = computed<string>(() =>
+    efficiencyFactorUnit(props.summary.ef_metric),
+);
+
+function convertEf(value: number | null | undefined): number | null {
+    return efficiencyFactorFromMetric(value, props.summary.ef_metric);
+}
+
+function formatEf(value: number | null | undefined): string {
+    const converted = efficiencyFactorFromMetric(
+        value,
+        props.summary.ef_metric,
+    );
+
+    return converted !== null ? formatNumber(converted, 2) : '—';
+}
+
+function formatSignedWindKmh(kmh: number): string {
+    const converted = speedFromKmh(kmh);
+
+    if (Math.abs(converted) < 0.05) {
+        return formatSpeedKmh(0, 1);
+    }
+
+    return `${converted > 0 ? '+' : ''}${formatSpeedKmh(kmh, 1)}`;
+}
+
 const efBasisLabel = computed<string>(() =>
     props.summary.ef_metric === 'power'
-        ? 'power-based (W/bpm)'
-        : 'speed-based (m/min/bpm)',
+        ? `power-based (${efUnit.value})`
+        : `speed-based (${efUnit.value})`,
 );
 
 function formatPValue(pValue: number): string {
@@ -438,7 +468,7 @@ const sleepChartOption = computed<EChartsOption>(() => {
                         `<strong>${escapeHtml(item.activity_name)}</strong>`,
                         `<span style="opacity:0.75">${formatShortDate(item.date)} · Click to open</span>`,
                         `Sleep: ${item.sleep_hours !== null ? `${formatNumber(item.sleep_hours, 1)}h` : '—'}${item.sleep_score !== null ? ` (score ${item.sleep_score})` : ''}`,
-                        `Efficiency Factor: ${item.efficiency_factor !== null ? formatNumber(item.efficiency_factor, 2) : '—'}`,
+                        `Efficiency Factor: ${formatEf(item.efficiency_factor)}`,
                         `Decoupling: ${item.decoupling_pct !== null ? `${formatSigned(item.decoupling_pct, 1)}%` : '—'}`,
                         item.avg_hr !== null
                             ? `Avg HR: ${item.avg_hr} bpm`
@@ -467,7 +497,9 @@ const sleepChartOption = computed<EChartsOption>(() => {
             yAxis: {
                 type: 'value',
                 scale: true,
-                name: isEfY ? 'Efficiency Factor' : 'Decoupling (%)',
+                name: isEfY
+                    ? `Efficiency Factor (${efUnit.value})`
+                    : 'Decoupling (%)',
                 nameGap: 12,
                 nameTextStyle: { ...axisLabelStyle, align: 'left' },
                 axisLabel: axisLabelStyle,
@@ -488,7 +520,9 @@ const sleepChartOption = computed<EChartsOption>(() => {
                     },
                     data: points.map((pt) => [
                         isScoreX ? pt.sleep_score : pt.sleep_hours,
-                        isEfY ? pt.efficiency_factor : pt.decoupling_pct,
+                        isEfY
+                            ? convertEf(pt.efficiency_factor)
+                            : pt.decoupling_pct,
                     ]),
                 },
             ],
@@ -534,7 +568,7 @@ const sleepChartOption = computed<EChartsOption>(() => {
 
                 return [
                     `<strong>${escapeHtml(bucket.label)}</strong> (${bucket.count} ${bucket.count === 1 ? 'day' : 'days'})`,
-                    `Avg EF: ${bucket.avg_ef !== null ? formatNumber(bucket.avg_ef, 2) : '—'}`,
+                    `Avg EF: ${formatEf(bucket.avg_ef)}`,
                     `Avg Decoupling: ${bucket.avg_decoupling !== null ? `${formatSigned(bucket.avg_decoupling, 1)}%` : '—'}`,
                     `Avg HR: ${bucket.avg_hr !== null ? `${formatNumber(bucket.avg_hr, 0)} bpm` : '—'}`,
                 ].join('<br/>');
@@ -551,7 +585,7 @@ const sleepChartOption = computed<EChartsOption>(() => {
             {
                 type: 'value',
                 scale: true,
-                name: 'Avg EF',
+                name: `Avg EF (${efUnit.value})`,
                 nameGap: 12,
                 nameTextStyle: { ...axisLabelStyle, align: 'left' },
                 axisLabel: axisLabelStyle,
@@ -573,7 +607,7 @@ const sleepChartOption = computed<EChartsOption>(() => {
                 yAxisIndex: 0,
                 barMaxWidth: 34,
                 itemStyle: { color: '#6366f1', borderRadius: [4, 4, 0, 0] },
-                data: buckets.map((b) => b.avg_ef),
+                data: buckets.map((b) => convertEf(b.avg_ef)),
             },
             {
                 name: 'Avg Decoupling %',
@@ -655,7 +689,7 @@ const hrvChartOption = computed<EChartsOption>(() => {
                         `<span style="opacity:0.75">${formatShortDate(item.date)} · Click to open</span>`,
                         `Overnight HRV: ${item.hrv !== null ? `${item.hrv} ms` : '—'}${item.status ? ` (${escapeHtml(item.status)})` : ''}`,
                         item.rhr !== null ? `Resting HR: ${item.rhr} bpm` : '',
-                        `Efficiency Factor: ${item.efficiency_factor !== null ? formatNumber(item.efficiency_factor, 2) : '—'}`,
+                        `Efficiency Factor: ${formatEf(item.efficiency_factor)}`,
                         `Decoupling: ${item.decoupling_pct !== null ? `${formatSigned(item.decoupling_pct, 1)}%` : '—'}`,
                     ]
                         .filter(Boolean)
@@ -681,7 +715,9 @@ const hrvChartOption = computed<EChartsOption>(() => {
             yAxis: {
                 type: 'value',
                 scale: true,
-                name: isEfY ? 'Efficiency Factor' : 'Decoupling (%)',
+                name: isEfY
+                    ? `Efficiency Factor (${efUnit.value})`
+                    : 'Decoupling (%)',
                 nameGap: 12,
                 nameTextStyle: { ...axisLabelStyle, align: 'left' },
                 axisLabel: axisLabelStyle,
@@ -700,7 +736,9 @@ const hrvChartOption = computed<EChartsOption>(() => {
                     },
                     data: points.map((pt) => [
                         pt.hrv,
-                        isEfY ? pt.efficiency_factor : pt.decoupling_pct,
+                        isEfY
+                            ? convertEf(pt.efficiency_factor)
+                            : pt.decoupling_pct,
                     ]),
                 },
             ],
@@ -746,7 +784,7 @@ const hrvChartOption = computed<EChartsOption>(() => {
 
                 return [
                     `<strong>${escapeHtml(bucket.label)}</strong> (${bucket.count} ${bucket.count === 1 ? 'day' : 'days'})`,
-                    `Avg EF: ${bucket.avg_ef !== null ? formatNumber(bucket.avg_ef, 2) : '—'}`,
+                    `Avg EF: ${formatEf(bucket.avg_ef)}`,
                     `Avg Decoupling: ${bucket.avg_decoupling !== null ? `${formatSigned(bucket.avg_decoupling, 1)}%` : '—'}`,
                     `Avg HRV: ${bucket.avg_hrv !== null ? `${formatNumber(bucket.avg_hrv, 0)} ms` : '—'}`,
                     `Avg RHR: ${bucket.avg_rhr !== null ? `${formatNumber(bucket.avg_rhr, 0)} bpm` : '—'}`,
@@ -764,7 +802,7 @@ const hrvChartOption = computed<EChartsOption>(() => {
             {
                 type: 'value',
                 scale: true,
-                name: 'Avg EF',
+                name: `Avg EF (${efUnit.value})`,
                 nameGap: 12,
                 nameTextStyle: { ...axisLabelStyle, align: 'left' },
                 axisLabel: axisLabelStyle,
@@ -786,7 +824,7 @@ const hrvChartOption = computed<EChartsOption>(() => {
                 yAxisIndex: 0,
                 barMaxWidth: 36,
                 itemStyle: { color: '#8b5cf6', borderRadius: [4, 4, 0, 0] },
-                data: buckets.map((b) => b.avg_ef),
+                data: buckets.map((b) => convertEf(b.avg_ef)),
             },
             {
                 name: 'Avg Decoupling %',
@@ -887,7 +925,7 @@ const weatherChartOption = computed<EChartsOption>(() => {
                         `<strong>${escapeHtml(item.activity_name)}</strong>`,
                         `<span style="opacity:0.75">${formatShortDate(item.date)} · Click to open</span>`,
                         `Temp: ${formatTemp(item.temperature_c, 1)}${item.dew_point_c !== null ? ` · Dew point ${formatTemp(item.dew_point_c, 1)}` : ''}`,
-                        `Efficiency Factor: ${item.efficiency_factor !== null ? formatNumber(item.efficiency_factor, 2) : '—'}`,
+                        `Efficiency Factor: ${formatEf(item.efficiency_factor)}`,
                         `Decoupling: ${item.decoupling_pct !== null ? `${formatSigned(item.decoupling_pct, 1)}%` : '—'}`,
                         item.avg_speed !== null && hasComparableSpeed.value
                             ? `${usePaceFormat.value ? 'Avg Pace' : 'Avg Speed'}: ${formatSpeedOrPace(item.avg_speed)}`
@@ -916,7 +954,9 @@ const weatherChartOption = computed<EChartsOption>(() => {
             yAxis: {
                 type: 'value',
                 scale: true,
-                name: isEfY ? 'Efficiency Factor' : 'Decoupling (%)',
+                name: isEfY
+                    ? `Efficiency Factor (${efUnit.value})`
+                    : 'Decoupling (%)',
                 nameGap: 12,
                 nameTextStyle: { ...axisLabelStyle, align: 'left' },
                 axisLabel: axisLabelStyle,
@@ -931,7 +971,9 @@ const weatherChartOption = computed<EChartsOption>(() => {
                     data: points.map((pt) => ({
                         value: [
                             Number(tempFromC(pt.temperature_c).toFixed(1)),
-                            isEfY ? pt.efficiency_factor : pt.decoupling_pct,
+                            isEfY
+                                ? convertEf(pt.efficiency_factor)
+                                : pt.decoupling_pct,
                         ],
                         itemStyle: {
                             color: tempPointColor(pt.temperature_c),
@@ -989,7 +1031,7 @@ const weatherChartOption = computed<EChartsOption>(() => {
 
                 return [
                     `<strong>${escapeHtml(bandLabel)}</strong> (${bucket.count} ${bucket.count === 1 ? 'session' : 'sessions'})`,
-                    `Avg EF: ${bucket.avg_ef !== null ? formatNumber(bucket.avg_ef, 2) : '—'}`,
+                    `Avg EF: ${formatEf(bucket.avg_ef)}`,
                     `Avg Decoupling: ${bucket.avg_decoupling !== null ? `${formatSigned(bucket.avg_decoupling, 1)}%` : '—'}`,
                     hasComparableSpeed.value
                         ? `${usePaceFormat.value ? 'Avg Pace' : 'Avg Speed'}: ${formatSpeedOrPace(bucket.avg_speed)}`
@@ -1014,7 +1056,7 @@ const weatherChartOption = computed<EChartsOption>(() => {
             {
                 type: 'value',
                 scale: true,
-                name: 'Avg EF',
+                name: `Avg EF (${efUnit.value})`,
                 nameGap: 12,
                 nameTextStyle: { ...axisLabelStyle, align: 'left' },
                 axisLabel: axisLabelStyle,
@@ -1036,7 +1078,7 @@ const weatherChartOption = computed<EChartsOption>(() => {
                 yAxisIndex: 0,
                 barMaxWidth: 34,
                 data: buckets.map((b, idx) => ({
-                    value: b.avg_ef,
+                    value: convertEf(b.avg_ef),
                     itemStyle: {
                         color: [
                             '#0ea5e9',
@@ -1267,7 +1309,7 @@ const dayOfWeekChartOption = computed<EChartsOption>(() => {
                 return [
                     `<strong>${escapeHtml(bucket.label)}</strong> (${bucket.count} ${bucket.count === 1 ? 'session' : 'sessions'})`,
                     `Total Distance: ${formatDistanceCompact(bucket.total_distance_meters, 1)}`,
-                    `Avg EF: ${bucket.avg_ef !== null ? formatNumber(bucket.avg_ef, 2) : '—'}`,
+                    `Avg EF: ${formatEf(bucket.avg_ef)}`,
                     `Avg Decoupling: ${bucket.avg_decoupling !== null ? `${formatSigned(bucket.avg_decoupling, 1)}%` : '—'}`,
                     `Avg HR: ${bucket.avg_hr !== null ? `${formatNumber(bucket.avg_hr, 0)} bpm` : '—'}`,
                 ].join('<br/>');
@@ -1292,7 +1334,7 @@ const dayOfWeekChartOption = computed<EChartsOption>(() => {
             {
                 type: 'value',
                 scale: true,
-                name: 'Avg EF',
+                name: `Avg EF (${efUnit.value})`,
                 nameGap: 12,
                 nameTextStyle: { ...axisLabelStyle, align: 'right' },
                 axisLabel: axisLabelStyle,
@@ -1321,7 +1363,7 @@ const dayOfWeekChartOption = computed<EChartsOption>(() => {
                 symbolSize: 7,
                 lineStyle: { color: '#10b981', width: 2 },
                 itemStyle: { color: '#10b981' },
-                data: buckets.map((b) => b.avg_ef),
+                data: buckets.map((b) => convertEf(b.avg_ef)),
             },
         ],
     };
@@ -1371,7 +1413,7 @@ const timeOfDayChartOption = computed<EChartsOption>(() => {
                 return [
                     `<strong>${escapeHtml(bucket.label)}</strong> (${bucket.count} ${bucket.count === 1 ? 'session' : 'sessions'})`,
                     `Total Distance: ${formatDistanceCompact(bucket.total_distance_meters, 1)}`,
-                    `Avg EF: ${bucket.avg_ef !== null ? formatNumber(bucket.avg_ef, 2) : '—'}`,
+                    `Avg EF: ${formatEf(bucket.avg_ef)}`,
                     `Avg Decoupling: ${bucket.avg_decoupling !== null ? `${formatSigned(bucket.avg_decoupling, 1)}%` : '—'}`,
                     hasComparableSpeed.value
                         ? `${usePaceFormat.value ? 'Avg Pace' : 'Avg Speed'}: ${formatSpeedOrPace(bucket.avg_speed)}`
@@ -1400,7 +1442,7 @@ const timeOfDayChartOption = computed<EChartsOption>(() => {
             {
                 type: 'value',
                 scale: true,
-                name: 'Avg EF',
+                name: `Avg EF (${efUnit.value})`,
                 nameGap: 12,
                 nameTextStyle: { ...axisLabelStyle, align: 'right' },
                 axisLabel: axisLabelStyle,
@@ -1425,7 +1467,7 @@ const timeOfDayChartOption = computed<EChartsOption>(() => {
                 symbolSize: 7,
                 lineStyle: { color: '#6366f1', width: 2 },
                 itemStyle: { color: '#6366f1' },
-                data: buckets.map((b) => b.avg_ef),
+                data: buckets.map((b) => convertEf(b.avg_ef)),
             },
         ],
     };
@@ -1596,7 +1638,7 @@ function windBadgeTone(key: string): string {
                         >
                             {{
                                 summary.best_sleep_bucket.avg_ef !== null
-                                    ? `${formatNumber(summary.best_sleep_bucket.avg_ef, 2)} EF`
+                                    ? `${formatEf(summary.best_sleep_bucket.avg_ef)} EF`
                                     : '—'
                             }}
                             · {{ summary.best_sleep_bucket.count }} days
@@ -1655,7 +1697,7 @@ function windBadgeTone(key: string): string {
                         >
                             {{
                                 summary.optimal_temp_bucket.avg_ef !== null
-                                    ? `${formatNumber(summary.optimal_temp_bucket.avg_ef, 2)} EF`
+                                    ? `${formatEf(summary.optimal_temp_bucket.avg_ef)} EF`
                                     : '—'
                             }}
                             · {{ summary.optimal_temp_bucket.count }} sessions
@@ -1706,7 +1748,7 @@ function windBadgeTone(key: string): string {
                         >
                             {{
                                 summary.peak_time_of_day.avg_ef !== null
-                                    ? `${formatNumber(summary.peak_time_of_day.avg_ef, 2)} EF`
+                                    ? `${formatEf(summary.peak_time_of_day.avg_ef)} EF`
                                     : '—'
                             }}
                             · {{ summary.peak_time_of_day.count }} sessions
@@ -2570,11 +2612,7 @@ function windBadgeTone(key: string): string {
                                         Avg EF
                                     </span>
                                     <span class="font-semibold">
-                                        {{
-                                            wind.avg_ef !== null
-                                                ? formatNumber(wind.avg_ef, 2)
-                                                : '—'
-                                        }}
+                                        {{ formatEf(wind.avg_ef) }}
                                     </span>
                                 </div>
                                 <div>
@@ -2603,11 +2641,9 @@ function windBadgeTone(key: string): string {
                                 class="mt-1.5 font-mono text-[10px] tabular-nums opacity-75"
                             >
                                 Net wind:
-                                {{ wind.avg_effective_wind_kmh >= 0 ? '+' : ''
-                                }}{{
-                                    formatSpeedKmh(
+                                {{
+                                    formatSignedWindKmh(
                                         wind.avg_effective_wind_kmh,
-                                        1,
                                     )
                                 }}
                             </p>

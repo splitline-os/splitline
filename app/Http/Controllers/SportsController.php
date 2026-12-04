@@ -167,7 +167,10 @@ class SportsController extends Controller
         $label = $this->disciplineLabel($discipline, is_string($singleCategory) ? $singleCategory : null);
         $noun = $count === 1 ? 'activity' : 'activities';
 
-        return back()->with('status', "Reclassified {$count} {$noun} as {$label}.");
+        $message = "Reclassified {$count} {$noun} as {$label}.";
+        $this->flashToast('success', $message);
+
+        return back()->with('status', $message);
     }
 
     private function renderEndurance(
