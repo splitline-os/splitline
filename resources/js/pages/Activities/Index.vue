@@ -18,12 +18,16 @@ import {
     Trophy,
     X,
 } from '@lucide/vue';
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { restore as restoreActivityAction } from '@/actions/App/Http/Controllers/ActivityController';
 import DateRangeControl, {
     type DateRangePreset,
     type DateWindowMeta,
 } from '@/components/DateRangeControl.vue';
+import SportFilterPills, {
+    type SportFilterPillOption,
+} from '@/components/SportFilterPills.vue';
+import { useDebouncedSearch } from '@/composables/useDebouncedSearch';
 import {
     formatDateWithYear,
     formatDurationClock,
@@ -177,12 +181,6 @@ const {
     formatRateForMode,
 } = useUnits();
 
-interface SportFilterPill {
-    value: string;
-    label: string;
-    accentHex: string | null;
-}
-
 const FALLBACK_SPORT_KEYS = [
     'running',
     'cycling',
@@ -192,40 +190,24 @@ const FALLBACK_SPORT_KEYS = [
     'cardio',
 ] as const;
 
-const sportPills = computed<SportFilterPill[]>(() => {
-    const items: SportFilterPill[] = [
-        {
-            value: 'all',
-            label: 'All Sports',
-            accentHex: null,
-        },
-    ];
-
+const sportPillOptions = computed<SportFilterPillOption[]>(() => {
     if (props.available_sports && props.available_sports.length > 0) {
-        for (const sport of props.available_sports) {
-            items.push({
-                value: sport.key,
-                label: sport.label,
-                accentHex: sport.accent_hex,
-            });
-        }
-
-        return items;
+        return props.available_sports;
     }
 
-    for (const key of FALLBACK_SPORT_KEYS) {
+    return FALLBACK_SPORT_KEYS.flatMap((key) => {
         const meta = DEFAULT_SPORT_CATALOG[key];
 
-        if (meta) {
-            items.push({
-                value: meta.key,
-                label: meta.label,
-                accentHex: meta.accent_hex,
-            });
-        }
-    }
-
-    return items;
+        return meta
+            ? [
+                  {
+                      key: meta.key,
+                      label: meta.label,
+                      accent_hex: meta.accent_hex,
+                  },
+              ]
+            : [];
+    });
 });
 
 const DATE_RANGES: DateRangePreset[] = [
@@ -238,7 +220,15 @@ const DATE_RANGES: DateRangePreset[] = [
 
 const WEEKDAY_HEADERS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
-const searchInput = ref<string>(props.filters.search ?? '');
+const {
+    searchInput,
+    onSearchInput,
+    clearSearch,
+    reset: resetSearch,
+} = useDebouncedSearch(
+    () => props.filters.search ?? '',
+    (query) => applyFilters({ search: query }, { replace: true }),
+);
 const selectedCompareIds = ref<number[]>([]);
 const selectedCompareNames = ref<Record<number, string>>({});
 const restoringActivityId = ref<number | null>(null);
@@ -324,24 +314,6 @@ function clearCompareSelection(): void {
     selectedCompareIds.value = [];
     selectedCompareNames.value = {};
 }
-
-let searchTimer: number | null = null;
-
-watch(
-    () => props.filters.search,
-    (next) => {
-        if ((next ?? '') !== searchInput.value) {
-            searchInput.value = next ?? '';
-        }
-    },
-);
-
-onBeforeUnmount(() => {
-    if (searchTimer !== null) {
-        window.clearTimeout(searchTimer);
-        searchTimer = null;
-    }
-});
 
 const activeSport = computed<string>(() => props.filters.sport || 'all');
 
@@ -539,29 +511,8 @@ function applyFilters(
     });
 }
 
-function onSearchInput(): void {
-    if (searchTimer !== null) {
-        window.clearTimeout(searchTimer);
-    }
-
-    searchTimer = window.setTimeout(() => {
-        applyFilters({ search: searchInput.value }, { replace: true });
-    }, 300);
-}
-
-function clearSearch(): void {
-    searchInput.value = '';
-
-    if (searchTimer !== null) {
-        window.clearTimeout(searchTimer);
-        searchTimer = null;
-    }
-
-    applyFilters({ search: '' }, { replace: true });
-}
-
-function selectSport(sport: string): void {
-    applyFilters({ sport });
+function selectSport(sport: string | null): void {
+    applyFilters({ sport: sport ?? 'all' });
 }
 
 function selectRange(range: string): void {
@@ -652,7 +603,7 @@ function toggleSort(column: string): void {
 }
 
 function resetFilters(): void {
-    searchInput.value = '';
+    resetSearch();
 
     applyFilters({
         search: '',
@@ -669,19 +620,12 @@ function resetFilters(): void {
     });
 }
 
-function isSportPillActive(pillValue: string): boolean {
-    if (pillValue === 'all') {
-        return activeSport.value === 'all';
+function ariaSortFor(column: string): 'ascending' | 'descending' | undefined {
+    if (props.filters.sort !== column) {
+        return undefined;
     }
 
-    if (activeSport.value === pillValue) {
-        return true;
-    }
-
-    return (
-        activeSport.value !== 'all' &&
-        getSportMeta(activeSport.value).key === pillValue
-    );
+    return props.filters.dir === 'asc' ? 'ascending' : 'descending';
 }
 
 function resolveSportMeta(
@@ -908,35 +852,13 @@ const summaryKpis = computed<
             class="space-y-3 rounded-xl border border-zinc-200/90 bg-white p-4 dark:border-zinc-800/90 dark:bg-[#141417]"
         >
             <!-- Sport & Discipline Pills -->
-            <div class="flex flex-wrap items-center gap-1.5">
-                <button
-                    v-for="pill in sportPills"
-                    :key="pill.value"
-                    type="button"
-                    class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-mono text-[11px] font-medium transition-colors"
-                    :class="
-                        isSportPillActive(pill.value)
-                            ? 'border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950'
-                            : 'border-zinc-200/90 bg-white text-zinc-600 hover:border-zinc-300 hover:text-zinc-950 dark:border-zinc-800/90 dark:bg-zinc-900/50 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:text-zinc-100'
-                    "
-                    @click="selectSport(pill.value)"
-                >
-                    <span
-                        class="size-1.5 rounded-full"
-                        :class="
-                            pill.accentHex
-                                ? undefined
-                                : 'bg-zinc-400 dark:bg-zinc-500'
-                        "
-                        :style="
-                            pill.accentHex
-                                ? { backgroundColor: pill.accentHex }
-                                : undefined
-                        "
-                    />
-                    <span>{{ pill.label }}</span>
-                </button>
-            </div>
+            <SportFilterPills
+                :options="sportPillOptions"
+                :selected="activeSport"
+                all-label="All Sports"
+                size="md"
+                @select="selectSport"
+            />
 
             <!-- Date Range & Facet Toggles -->
             <div
@@ -1086,6 +1008,7 @@ const summaryKpis = computed<
                                 />
                             </th>
                             <th
+                                :aria-sort="ariaSortFor('date')"
                                 class="px-4 py-2.5 font-medium whitespace-nowrap"
                             >
                                 <button
@@ -1117,6 +1040,7 @@ const summaryKpis = computed<
                                 Activity
                             </th>
                             <th
+                                :aria-sort="ariaSortFor('distance')"
                                 class="px-4 py-2.5 text-right font-medium whitespace-nowrap"
                             >
                                 <button
@@ -1143,6 +1067,7 @@ const summaryKpis = computed<
                                 </button>
                             </th>
                             <th
+                                :aria-sort="ariaSortFor('duration')"
                                 class="px-4 py-2.5 text-right font-medium whitespace-nowrap"
                             >
                                 <button
@@ -1174,6 +1099,7 @@ const summaryKpis = computed<
                                 Pace / Speed
                             </th>
                             <th
+                                :aria-sort="ariaSortFor('elevation')"
                                 class="px-4 py-2.5 text-right font-medium whitespace-nowrap"
                             >
                                 <button
@@ -1200,6 +1126,7 @@ const summaryKpis = computed<
                                 </button>
                             </th>
                             <th
+                                :aria-sort="ariaSortFor('hr')"
                                 class="px-4 py-2.5 text-right font-medium whitespace-nowrap"
                             >
                                 <button
@@ -1226,6 +1153,7 @@ const summaryKpis = computed<
                                 </button>
                             </th>
                             <th
+                                :aria-sort="ariaSortFor('load')"
                                 class="px-4 py-2.5 text-right font-medium whitespace-nowrap"
                             >
                                 <button

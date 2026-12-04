@@ -14,8 +14,10 @@ import {
 } from '@lucide/vue';
 import { computed, ref, watch } from 'vue';
 import { toast } from 'vue-sonner';
+import OsmAttributionFooter from '@/components/OsmAttributionFooter.vue';
 import { rankBadgeClass } from '@/lib/badges';
 import { formatDurationClock } from '@/lib/format';
+import { haversineMeters } from '@/lib/geo';
 import { climbCategoryMeta, formatGrade } from '@/lib/segments';
 import { useUnits } from '@/lib/units';
 import { show as showSegment, store as storeSegment } from '@/routes/segments';
@@ -60,28 +62,6 @@ interface GnssEntry {
     distance: number;
     time: number;
     altitude: number | null;
-}
-
-const EARTH_RADIUS_METERS = 6371000;
-
-function haversineMeters(
-    lat1: number,
-    lng1: number,
-    lat2: number,
-    lng2: number,
-): number {
-    const phi1 = (lat1 * Math.PI) / 180;
-    const phi2 = (lat2 * Math.PI) / 180;
-    const dPhi = ((lat2 - lat1) * Math.PI) / 180;
-    const dLambda = ((lng2 - lng1) * Math.PI) / 180;
-    const a =
-        Math.sin(dPhi / 2) * Math.sin(dPhi / 2) +
-        Math.cos(phi1) *
-            Math.cos(phi2) *
-            Math.sin(dLambda / 2) *
-            Math.sin(dLambda / 2);
-
-    return 2 * EARTH_RADIUS_METERS * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
 const gnssEntries = computed<GnssEntry[]>(() => {
@@ -906,19 +886,6 @@ function formatEffortSpeedOrPace(speedMps: number | null): string {
         </section>
 
         <!-- ODbL Place Naming Attribution -->
-        <p
-            v-if="hasOsmAttribution"
-            class="text-right font-mono text-[11px] text-zinc-500 dark:text-zinc-400"
-        >
-            Place names &copy;
-            <a
-                href="https://www.openstreetmap.org/copyright"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="underline decoration-zinc-300 underline-offset-2 transition-colors hover:text-zinc-700 dark:decoration-zinc-700 dark:hover:text-zinc-200"
-            >
-                OpenStreetMap contributors (ODbL)
-            </a>
-        </p>
+        <OsmAttributionFooter :show="hasOsmAttribution" />
     </div>
 </template>

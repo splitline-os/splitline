@@ -17,6 +17,7 @@ import {
 } from '@lucide/vue';
 import { computed, nextTick, ref } from 'vue';
 import { toast } from 'vue-sonner';
+import InlineConfirmButton from '@/components/InlineConfirmButton.vue';
 import { formatNumber } from '@/lib/format';
 import {
     formatGoalPaceLabel as formatSharedGoalPaceLabel,
@@ -464,8 +465,13 @@ function executeDelete(goalId: number): void {
             toast.error('Unable to delete goal.');
         },
         onFinish: () => {
-            busyGoalId.value = null;
-            confirmDeleteId.value = null;
+            if (busyGoalId.value === goalId) {
+                busyGoalId.value = null;
+            }
+
+            if (confirmDeleteId.value === goalId) {
+                confirmDeleteId.value = null;
+            }
         },
     });
 }
@@ -1030,27 +1036,16 @@ function formatDaysRemaining(days: number): string {
                                 </div>
 
                                 <div class="flex shrink-0 items-center gap-1">
-                                    <template
+                                    <InlineConfirmButton
                                         v-if="confirmDeleteId === goal.id"
-                                    >
-                                        <button
-                                            type="button"
-                                            class="inline-flex h-7 cursor-pointer items-center justify-center rounded-md border border-zinc-200 bg-white px-2.5 font-mono text-[11px] font-medium text-zinc-600 transition-colors hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
-                                            @click="confirmDeleteId = null"
-                                        >
-                                            Cancel
-                                        </button>
-                                        <button
-                                            type="button"
-                                            :disabled="busyGoalId === goal.id"
-                                            class="inline-flex h-7 cursor-pointer items-center justify-center gap-1 rounded-md bg-rose-500/15 px-2.5 font-mono text-[11px] font-medium text-rose-600 transition-colors hover:bg-rose-500/25 disabled:opacity-50 dark:text-rose-400"
-                                            aria-label="Confirm delete goal"
-                                            title="Click to confirm delete"
-                                            @click="requestDelete(goal.id)"
-                                        >
-                                            Confirm Delete
-                                        </button>
-                                    </template>
+                                        size="sm"
+                                        :busy="busyGoalId === goal.id"
+                                        confirm-label="Confirm Delete"
+                                        busy-label="Deleting..."
+                                        confirm-aria-label="Confirm delete goal"
+                                        @confirm="requestDelete(goal.id)"
+                                        @cancel="confirmDeleteId = null"
+                                    />
                                     <template v-else>
                                         <button
                                             type="button"
@@ -1296,23 +1291,16 @@ function formatDaysRemaining(days: number): string {
                     </div>
 
                     <div class="flex shrink-0 items-center gap-2">
-                        <template v-if="confirmDeleteId === goal.id">
-                            <button
-                                type="button"
-                                class="inline-flex h-7 cursor-pointer items-center justify-center rounded-md border border-zinc-200 bg-white px-2.5 font-mono text-[11px] font-medium text-zinc-600 transition-colors hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
-                                @click="confirmDeleteId = null"
-                            >
-                                Cancel
-                            </button>
-                            <button
-                                type="button"
-                                :disabled="busyGoalId === goal.id"
-                                class="inline-flex h-7 cursor-pointer items-center justify-center gap-1 rounded-md bg-rose-500/15 px-2.5 font-mono text-[11px] font-medium text-rose-600 transition-colors hover:bg-rose-500/25 disabled:opacity-50 dark:text-rose-400"
-                                @click="requestDelete(goal.id)"
-                            >
-                                Confirm Delete
-                            </button>
-                        </template>
+                        <InlineConfirmButton
+                            v-if="confirmDeleteId === goal.id"
+                            size="sm"
+                            :busy="busyGoalId === goal.id"
+                            confirm-label="Confirm Delete"
+                            busy-label="Deleting..."
+                            confirm-aria-label="Confirm delete goal"
+                            @confirm="requestDelete(goal.id)"
+                            @cancel="confirmDeleteId = null"
+                        />
                         <template v-else>
                             <button
                                 type="button"

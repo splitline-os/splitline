@@ -17,9 +17,7 @@ import {
     Mountain,
     MountainSnow,
     Navigation,
-    RefreshCw,
     Route,
-    Settings,
     Sparkles,
     Sun,
     Target,
@@ -28,13 +26,18 @@ import {
     Trophy,
     Waves,
     // Wrench,
-    X,
     Zap,
 } from '@lucide/vue';
 import type { Component } from 'vue';
-import { computed, onUnmounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import SplitlineMark from '@/components/SplitlineMark.vue';
+import StudioSidebarContent, {
+    type StudioNavGroup,
+    type StudioNavItem,
+} from '@/components/StudioSidebarContent.vue';
 import { Toaster } from '@/components/ui/sonner';
 import { useAppearance } from '@/composables/useAppearance';
+import { useBodyScrollLock } from '@/composables/useBodyScrollLock';
 import { formatRelativeTime } from '@/lib/format';
 import { useSports } from '@/lib/sports';
 import { dashboard } from '@/routes';
@@ -51,30 +54,6 @@ import { index as settingsIndex } from '@/routes/settings';
 import { status as syncStatus, store as syncStore } from '@/routes/sync';
 import { useEnrichmentQueueFeed } from '@/composables/useEnrichmentQueueFeed';
 import type { EnrichmentQueueJobs } from '@/types/global';
-
-type StudioNavChild = {
-    key: string;
-    label: string;
-    href: string;
-    icon: Component;
-    accentHex?: string;
-};
-
-type StudioNavItem = {
-    key: string;
-    label: string;
-    href: string;
-    icon: Component;
-    accentHex?: string;
-    exact?: boolean;
-    activePrefixes?: string[];
-    children?: StudioNavChild[];
-};
-
-type StudioNavGroup = {
-    title: string;
-    items: StudioNavItem[];
-};
 
 const SPORT_ICON_MAP: Record<string, Component> = {
     footprints: Footprints,
@@ -532,6 +511,16 @@ watch(
     { immediate: true },
 );
 
+useBodyScrollLock(mobileDrawerOpen);
+
+let desktopMediaQuery: MediaQueryList | null = null;
+
+function handleDesktopMediaChange(event: MediaQueryListEvent): void {
+    if (event.matches && mobileDrawerOpen.value) {
+        mobileDrawerOpen.value = false;
+    }
+}
+
 function handleDrawerKeydown(event: KeyboardEvent): void {
     if (event.key === 'Escape' && mobileDrawerOpen.value) {
         mobileDrawerOpen.value = false;
@@ -544,18 +533,28 @@ watch(mobileDrawerOpen, (open) => {
     }
 
     if (open) {
-        document.body.style.overflow = 'hidden';
         document.addEventListener('keydown', handleDrawerKeydown);
     } else {
-        document.body.style.overflow = '';
         document.removeEventListener('keydown', handleDrawerKeydown);
+    }
+});
+
+onMounted(() => {
+    if (
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function'
+    ) {
+        desktopMediaQuery = window.matchMedia('(min-width: 768px)');
+        desktopMediaQuery.addEventListener('change', handleDesktopMediaChange);
     }
 });
 
 onUnmounted(() => {
     stopSyncPolling();
+    desktopMediaQuery?.removeEventListener('change', handleDesktopMediaChange);
+    desktopMediaQuery = null;
+
     if (typeof document !== 'undefined') {
-        document.body.style.overflow = '';
         document.removeEventListener('keydown', handleDrawerKeydown);
     }
 });
@@ -581,32 +580,7 @@ watch(
                 prefetch
                 class="flex items-center gap-2.5"
             >
-                <svg
-                    viewBox="0 0 64 64"
-                    fill="none"
-                    class="size-6 shrink-0"
-                    aria-hidden="true"
-                >
-                    <rect
-                        width="64"
-                        height="64"
-                        rx="14"
-                        class="fill-zinc-900 dark:fill-zinc-100"
-                    />
-                    <path
-                        d="M12 41L23 41L29 22L36 44L42 29L52 29"
-                        stroke="#10B981"
-                        stroke-width="4.5"
-                        stroke-linecap="round"
-                        stroke-linejoin="round"
-                    />
-                    <circle
-                        cx="52"
-                        cy="29"
-                        r="3.5"
-                        class="fill-zinc-100 dark:fill-zinc-950"
-                    />
-                </svg>
+                <SplitlineMark />
                 <span class="text-sm font-semibold tracking-tight">
                     {{ appName }}
                 </span>
@@ -674,238 +648,28 @@ watch(
             <aside
                 class="relative z-10 flex h-full w-64 max-w-[80vw] flex-col justify-between overflow-y-auto border-r border-zinc-200/90 bg-white p-4 dark:border-zinc-800/80 dark:bg-[#141417]"
             >
-                <div>
-                    <div class="flex items-center justify-between px-2.5 py-2">
-                        <Link
-                            :href="dashboardHref"
-                            prefetch
-                            class="flex items-center gap-2.5"
-                        >
-                            <svg
-                                viewBox="0 0 64 64"
-                                fill="none"
-                                class="size-6 shrink-0"
-                                aria-hidden="true"
-                            >
-                                <rect
-                                    width="64"
-                                    height="64"
-                                    rx="14"
-                                    class="fill-zinc-900 dark:fill-zinc-100"
-                                />
-                                <path
-                                    d="M12 41L23 41L29 22L36 44L42 29L52 29"
-                                    stroke="#10B981"
-                                    stroke-width="4.5"
-                                    stroke-linecap="round"
-                                    stroke-linejoin="round"
-                                />
-                                <circle
-                                    cx="52"
-                                    cy="29"
-                                    r="3.5"
-                                    class="fill-zinc-100 dark:fill-zinc-950"
-                                />
-                            </svg>
-                            <span class="text-sm font-semibold tracking-tight">
-                                {{ appName }}
-                            </span>
-                        </Link>
-                        <button
-                            type="button"
-                            class="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
-                            aria-label="Close navigation menu"
-                            @click="mobileDrawerOpen = false"
-                        >
-                            <X class="size-4" />
-                        </button>
-                    </div>
-
-                    <nav class="mt-5 space-y-5">
-                        <div v-for="group in navGroups" :key="group.title">
-                            <p
-                                class="px-2.5 font-mono text-[10px] tracking-widest text-zinc-400 uppercase dark:text-zinc-500"
-                            >
-                                {{ group.title }}
-                            </p>
-                            <div class="mt-1.5 space-y-0.5">
-                                <template
-                                    v-for="item in group.items"
-                                    :key="item.key"
-                                >
-                                    <Link
-                                        :href="item.href"
-                                        prefetch
-                                        :aria-current="
-                                            isNavActive(item)
-                                                ? 'page'
-                                                : undefined
-                                        "
-                                        :class="[
-                                            'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium transition-colors',
-                                            isNavActive(item)
-                                                ? 'bg-zinc-100 text-zinc-950 dark:bg-zinc-800 dark:text-white'
-                                                : 'text-zinc-600 hover:bg-zinc-100/70 hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-800/60 dark:hover:text-white',
-                                        ]"
-                                    >
-                                        <component
-                                            :is="item.icon"
-                                            class="size-4 shrink-0"
-                                            :style="
-                                                item.accentHex
-                                                    ? { color: item.accentHex }
-                                                    : undefined
-                                            "
-                                        />
-                                        <span class="truncate">{{
-                                            item.label
-                                        }}</span>
-                                    </Link>
-
-                                    <div
-                                        v-if="
-                                            item.children &&
-                                            item.children.length > 0
-                                        "
-                                        class="mt-0.5 ml-3 space-y-0.5 border-l border-zinc-200/80 pl-2.5 dark:border-zinc-800"
-                                    >
-                                        <Link
-                                            v-for="child in item.children"
-                                            :key="child.key"
-                                            :href="child.href"
-                                            prefetch
-                                            :aria-current="
-                                                isNavActive({
-                                                    href: child.href,
-                                                })
-                                                    ? 'page'
-                                                    : undefined
-                                            "
-                                            :class="[
-                                                'flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-medium transition-colors',
-                                                isNavActive({
-                                                    href: child.href,
-                                                })
-                                                    ? 'bg-zinc-100 text-zinc-950 dark:bg-zinc-800 dark:text-white'
-                                                    : 'text-zinc-500 hover:bg-zinc-100/70 hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-800/60 dark:hover:text-white',
-                                            ]"
-                                        >
-                                            <component
-                                                :is="child.icon"
-                                                class="size-3.5 shrink-0"
-                                                :style="
-                                                    child.accentHex
-                                                        ? {
-                                                              color: child.accentHex,
-                                                          }
-                                                        : undefined
-                                                "
-                                            />
-                                            <span class="truncate">{{
-                                                child.label
-                                            }}</span>
-                                        </Link>
-                                    </div>
-                                </template>
-                            </div>
-                        </div>
-                    </nav>
-                </div>
-
-                <!-- Mobile Rail Footer -->
-                <div class="mt-4 space-y-2.5">
-                    <div
-                        class="rounded-lg border border-zinc-200 bg-[#f7f7f5] p-3 dark:border-zinc-800 dark:bg-zinc-900/60"
-                        :title="
-                            isSyncFailed && sync?.error_message
-                                ? sync.error_message
-                                : syncButtonTooltip
-                        "
-                    >
-                        <div
-                            class="flex items-center justify-between font-mono text-[11px]"
-                        >
-                            <span
-                                class="flex items-center gap-1.5 text-zinc-700 dark:text-zinc-300"
-                            >
-                                <span
-                                    :class="[
-                                        'size-1.5 rounded-full',
-                                        syncDotClass,
-                                    ]"
-                                />
-                                {{ syncLabel }}
-                            </span>
-                            <span class="text-zinc-400 dark:text-zinc-500">
-                                {{ lastSyncedLabel }}
-                            </span>
-                        </div>
-                        <p
-                            v-if="isSyncFailed && sync?.error_message"
-                            class="mt-1.5 line-clamp-2 text-[10px] leading-snug text-rose-600 dark:text-rose-400"
-                        >
-                            {{ sync.error_message }}
-                        </p>
-                        <Link
-                            v-if="hasActiveEnrichments"
-                            :href="settingsHref"
-                            prefetch
-                            class="mt-1.5 flex items-center gap-1.5 font-mono text-[10px] text-sky-600 transition-colors hover:text-sky-700 dark:text-sky-400 dark:hover:text-sky-300"
-                            :title="enrichmentTooltip"
-                        >
-                            <span
-                                class="size-1.5 animate-pulse rounded-full bg-sky-500"
-                            />
-                            <span class="truncate tabular-nums">
-                                Processing · {{ activeEnrichmentJobs }}
-                                {{
-                                    activeEnrichmentJobs === 1 ? 'job' : 'jobs'
-                                }}
-                            </span>
-                        </Link>
-                        <button
-                            type="button"
-                            :disabled="isSyncing || !isProviderConfigured"
-                            class="mt-2.5 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-200 bg-white py-1.5 text-xs font-medium text-zinc-900 transition-colors hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700"
-                            @click="triggerSync"
-                        >
-                            <RefreshCw
-                                :class="['size-3', isSyncing && 'animate-spin']"
-                            />
-                            {{ isSyncing ? 'Syncing...' : 'Sync Now' }}
-                        </button>
-                    </div>
-
-                    <div class="flex items-center justify-between gap-1.5">
-                        <Link
-                            :href="settingsHref"
-                            prefetch
-                            :aria-current="
-                                isNavActive({ href: settingsHref })
-                                    ? 'page'
-                                    : undefined
-                            "
-                            :class="[
-                                'flex flex-1 items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors',
-                                isNavActive({ href: settingsHref })
-                                    ? 'bg-zinc-100 text-zinc-950 dark:bg-zinc-800 dark:text-white'
-                                    : 'text-zinc-500 hover:bg-zinc-100/70 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/60 dark:hover:text-zinc-100',
-                            ]"
-                        >
-                            <Settings class="size-3.5" />
-                            <span>Settings</span>
-                        </Link>
-                    </div>
-
-                    <div
-                        class="flex items-center justify-between gap-2 px-2.5 pt-0.5 font-mono text-[10px] text-zinc-500 dark:text-zinc-400"
-                    >
-                        <span>Version</span>
-                        <span class="truncate" :title="appVersion">
-                            {{ appVersion }}
-                        </span>
-                    </div>
-                </div>
+                <StudioSidebarContent
+                    :app-name="appName"
+                    :app-version="appVersion"
+                    :dashboard-href="dashboardHref"
+                    :settings-href="settingsHref"
+                    :nav-groups="navGroups"
+                    :is-nav-active="isNavActive"
+                    :is-syncing="isSyncing"
+                    :is-sync-failed="isSyncFailed"
+                    :is-provider-configured="isProviderConfigured"
+                    :sync-label="syncLabel"
+                    :sync-dot-class="syncDotClass"
+                    :sync-error-message="sync?.error_message"
+                    :sync-button-tooltip="syncButtonTooltip"
+                    :last-synced-label="lastSyncedLabel"
+                    :has-active-enrichments="hasActiveEnrichments"
+                    :active-enrichment-jobs="activeEnrichmentJobs"
+                    :enrichment-tooltip="enrichmentTooltip"
+                    show-close-button
+                    @close="mobileDrawerOpen = false"
+                    @trigger-sync="triggerSync"
+                />
             </aside>
         </div>
 
@@ -913,235 +677,30 @@ watch(
         <aside
             class="sticky top-0 hidden h-screen w-56 shrink-0 border-r border-zinc-200/90 bg-white p-4 md:flex md:flex-col md:justify-between dark:border-zinc-800/80 dark:bg-[#141417]"
         >
-            <div class="overflow-y-auto">
-                <Link
-                    :href="dashboardHref"
-                    prefetch
-                    class="flex items-center gap-2.5 px-2.5 py-2"
-                >
-                    <svg
-                        viewBox="0 0 64 64"
-                        fill="none"
-                        class="size-6 shrink-0"
-                        aria-hidden="true"
-                    >
-                        <rect
-                            width="64"
-                            height="64"
-                            rx="14"
-                            class="fill-zinc-900 dark:fill-zinc-100"
-                        />
-                        <path
-                            d="M12 41L23 41L29 22L36 44L42 29L52 29"
-                            stroke="#10B981"
-                            stroke-width="4.5"
-                            stroke-linecap="round"
-                            stroke-linejoin="round"
-                        />
-                        <circle
-                            cx="52"
-                            cy="29"
-                            r="3.5"
-                            class="fill-zinc-100 dark:fill-zinc-950"
-                        />
-                    </svg>
-                    <span class="text-sm font-semibold tracking-tight">
-                        {{ appName }}
-                    </span>
-                </Link>
-
-                <nav class="mt-5 space-y-5">
-                    <div v-for="group in navGroups" :key="group.title">
-                        <p
-                            class="px-2.5 font-mono text-[10px] tracking-widest text-zinc-400 uppercase dark:text-zinc-500"
-                        >
-                            {{ group.title }}
-                        </p>
-                        <div class="mt-1.5 space-y-0.5">
-                            <template
-                                v-for="item in group.items"
-                                :key="item.key"
-                            >
-                                <Link
-                                    :href="item.href"
-                                    prefetch
-                                    :aria-current="
-                                        isNavActive(item) ? 'page' : undefined
-                                    "
-                                    :class="[
-                                        'flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm font-medium transition-colors',
-                                        isNavActive(item)
-                                            ? 'bg-zinc-100 text-zinc-950 dark:bg-zinc-800 dark:text-white'
-                                            : 'text-zinc-600 hover:bg-zinc-100/70 hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-800/60 dark:hover:text-white',
-                                    ]"
-                                >
-                                    <component
-                                        :is="item.icon"
-                                        class="size-4 shrink-0"
-                                        :style="
-                                            item.accentHex
-                                                ? { color: item.accentHex }
-                                                : undefined
-                                        "
-                                    />
-                                    <span class="truncate">{{
-                                        item.label
-                                    }}</span>
-                                </Link>
-
-                                <div
-                                    v-if="
-                                        item.children &&
-                                        item.children.length > 0
-                                    "
-                                    class="mt-0.5 ml-3 space-y-0.5 border-l border-zinc-200/80 pl-2.5 dark:border-zinc-800"
-                                >
-                                    <Link
-                                        v-for="child in item.children"
-                                        :key="child.key"
-                                        :href="child.href"
-                                        prefetch
-                                        :aria-current="
-                                            isNavActive({ href: child.href })
-                                                ? 'page'
-                                                : undefined
-                                        "
-                                        :class="[
-                                            'flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-medium transition-colors',
-                                            isNavActive({ href: child.href })
-                                                ? 'bg-zinc-100 text-zinc-950 dark:bg-zinc-800 dark:text-white'
-                                                : 'text-zinc-500 hover:bg-zinc-100/70 hover:text-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-800/60 dark:hover:text-white',
-                                        ]"
-                                    >
-                                        <component
-                                            :is="child.icon"
-                                            class="size-3.5 shrink-0"
-                                            :style="
-                                                child.accentHex
-                                                    ? {
-                                                          color: child.accentHex,
-                                                      }
-                                                    : undefined
-                                            "
-                                        />
-                                        <span class="truncate">{{
-                                            child.label
-                                        }}</span>
-                                    </Link>
-                                </div>
-                            </template>
-                        </div>
-                    </div>
-                </nav>
-            </div>
-
-            <!-- Rail Footer -->
-            <div class="mt-4 space-y-2.5">
-                <div
-                    class="rounded-lg border border-zinc-200 bg-[#f7f7f5] p-3 dark:border-zinc-800 dark:bg-zinc-900/60"
-                    :title="
-                        isSyncFailed && sync?.error_message
-                            ? sync.error_message
-                            : syncButtonTooltip
-                    "
-                >
-                    <div
-                        class="flex items-center justify-between font-mono text-[11px]"
-                    >
-                        <span
-                            class="flex items-center gap-1.5 text-zinc-700 dark:text-zinc-300"
-                        >
-                            <span
-                                :class="['size-1.5 rounded-full', syncDotClass]"
-                            />
-                            {{ syncLabel }}
-                        </span>
-                        <span class="text-zinc-400 dark:text-zinc-500">
-                            {{ lastSyncedLabel }}
-                        </span>
-                    </div>
-                    <p
-                        v-if="isSyncFailed && sync?.error_message"
-                        class="mt-1.5 line-clamp-2 text-[10px] leading-snug text-rose-600 dark:text-rose-400"
-                    >
-                        {{ sync.error_message }}
-                    </p>
-                    <Link
-                        v-if="hasActiveEnrichments"
-                        :href="settingsHref"
-                        prefetch
-                        class="mt-1.5 flex items-center gap-1.5 font-mono text-[10px] text-sky-600 transition-colors hover:text-sky-700 dark:text-sky-400 dark:hover:text-sky-300"
-                        :title="enrichmentTooltip"
-                    >
-                        <span
-                            class="size-1.5 animate-pulse rounded-full bg-sky-500"
-                        />
-                        <span class="truncate tabular-nums">
-                            Processing · {{ activeEnrichmentJobs }}
-                            {{ activeEnrichmentJobs === 1 ? 'job' : 'jobs' }}
-                        </span>
-                    </Link>
-                    <button
-                        type="button"
-                        :disabled="isSyncing || !isProviderConfigured"
-                        class="mt-2.5 flex w-full cursor-pointer items-center justify-center gap-1.5 rounded-md border border-zinc-200 bg-white py-1.5 text-xs font-medium text-zinc-900 transition-colors hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700"
-                        @click="triggerSync"
-                    >
-                        <RefreshCw
-                            :class="['size-3', isSyncing && 'animate-spin']"
-                        />
-                        {{ isSyncing ? 'Syncing...' : 'Sync Now' }}
-                    </button>
-                </div>
-
-                <div class="flex items-center justify-between gap-1.5">
-                    <Link
-                        :href="settingsHref"
-                        prefetch
-                        :aria-current="
-                            isNavActive({ href: settingsHref })
-                                ? 'page'
-                                : undefined
-                        "
-                        :class="[
-                            'flex flex-1 items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors',
-                            isNavActive({ href: settingsHref })
-                                ? 'bg-zinc-100 text-zinc-950 dark:bg-zinc-800 dark:text-white'
-                                : 'text-zinc-500 hover:bg-zinc-100/70 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/60 dark:hover:text-zinc-100',
-                        ]"
-                    >
-                        <Settings class="size-3.5" />
-                        <span>Settings</span>
-                    </Link>
-                    <button
-                        type="button"
-                        class="inline-flex size-7 cursor-pointer items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-600 transition-colors hover:bg-zinc-50 hover:text-zinc-900 dark:border-zinc-800 dark:bg-zinc-900/60 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
-                        :aria-label="
-                            isDarkMode
-                                ? 'Switch to light mode'
-                                : 'Switch to dark mode'
-                        "
-                        :title="
-                            isDarkMode
-                                ? 'Switch to light mode'
-                                : 'Switch to dark mode'
-                        "
-                        @click="toggleTheme"
-                    >
-                        <Sun v-if="isDarkMode" class="size-3.5" />
-                        <Moon v-else class="size-3.5" />
-                    </button>
-                </div>
-
-                <div
-                    class="flex items-center justify-between gap-2 px-2.5 pt-0.5 font-mono text-[10px] text-zinc-500 dark:text-zinc-400"
-                >
-                    <span>Version</span>
-                    <span class="truncate" :title="appVersion">
-                        {{ appVersion }}
-                    </span>
-                </div>
-            </div>
+            <StudioSidebarContent
+                :app-name="appName"
+                :app-version="appVersion"
+                :dashboard-href="dashboardHref"
+                :settings-href="settingsHref"
+                :nav-groups="navGroups"
+                :is-nav-active="isNavActive"
+                :is-syncing="isSyncing"
+                :is-sync-failed="isSyncFailed"
+                :is-provider-configured="isProviderConfigured"
+                :sync-label="syncLabel"
+                :sync-dot-class="syncDotClass"
+                :sync-error-message="sync?.error_message"
+                :sync-button-tooltip="syncButtonTooltip"
+                :last-synced-label="lastSyncedLabel"
+                :has-active-enrichments="hasActiveEnrichments"
+                :active-enrichment-jobs="activeEnrichmentJobs"
+                :enrichment-tooltip="enrichmentTooltip"
+                :is-dark-mode="isDarkMode"
+                show-theme-toggle
+                scrollable-nav
+                @trigger-sync="triggerSync"
+                @toggle-theme="toggleTheme"
+            />
         </aside>
 
         <!-- Main Workspace -->

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { Calendar, ChevronLeft, ChevronRight, RotateCcw, X } from '@lucide/vue';
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
+import { useDismissable } from '@/composables/useDismissable';
 
 export interface DateRangePreset {
     value: string;
@@ -45,6 +46,8 @@ const emit = defineEmits<{
 }>();
 
 const rootRef = ref<HTMLElement | null>(null);
+const lastTriggerRef = ref<HTMLElement | null>(null);
+const fromInputRef = ref<HTMLInputElement | null>(null);
 const popoverOpen = ref<boolean>(false);
 const draftFrom = ref<string>(props.window.from ?? props.window.start ?? '');
 const draftTo = ref<string>(props.window.to ?? props.window.end ?? '');
@@ -118,24 +121,32 @@ function syncDraftsFromWindow(): void {
     }
 }
 
-function toggleCustomPopover(): void {
+function toggleCustomPopover(event?: MouseEvent): void {
     if (popoverOpen.value) {
         popoverOpen.value = false;
 
         return;
     }
 
+    if (event?.currentTarget instanceof HTMLElement) {
+        lastTriggerRef.value = event.currentTarget;
+    }
+
     syncDraftsFromWindow();
     popoverOpen.value = true;
 }
 
-function closePopover(): void {
+function closePopover(restoreFocus = false): void {
     popoverOpen.value = false;
+
+    if (restoreFocus) {
+        lastTriggerRef.value?.focus();
+    }
 }
 
-function onPresetClick(value: string): void {
+function onPresetClick(value: string, event?: MouseEvent): void {
     if (value === 'custom') {
-        toggleCustomPopover();
+        toggleCustomPopover(event);
 
         return;
     }
@@ -192,37 +203,29 @@ function submitCustomRange(): void {
         draftTo.value = to;
     }
 
-    popoverOpen.value = false;
+    closePopover(true);
     emit('applyCustom', {
         from: from !== '' ? from : null,
         to: to !== '' ? to : null,
     });
 }
 
-function onDocumentPointerDown(event: PointerEvent): void {
-    if (!popoverOpen.value || !rootRef.value) {
+watch(popoverOpen, async (open) => {
+    if (!open) {
         return;
     }
 
-    if (!rootRef.value.contains(event.target as Node)) {
-        popoverOpen.value = false;
-    }
-}
-
-function onDocumentKeydown(event: KeyboardEvent): void {
-    if (event.key === 'Escape' && popoverOpen.value) {
-        popoverOpen.value = false;
-    }
-}
-
-onMounted(() => {
-    document.addEventListener('pointerdown', onDocumentPointerDown);
-    document.addEventListener('keydown', onDocumentKeydown);
+    await nextTick();
+    fromInputRef.value?.focus();
 });
 
-onBeforeUnmount(() => {
-    document.removeEventListener('pointerdown', onDocumentPointerDown);
-    document.removeEventListener('keydown', onDocumentKeydown);
+useDismissable({
+    isOpen: popoverOpen,
+    containers: rootRef,
+    onDismiss: () => {
+        popoverOpen.value = false;
+    },
+    restoreFocusTo: lastTriggerRef,
 });
 </script>
 
@@ -265,7 +268,7 @@ onBeforeUnmount(() => {
                           ? 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100'
                           : 'text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100',
                 ]"
-                @click="onPresetClick(preset.value)"
+                @click="onPresetClick(preset.value, $event)"
             >
                 {{ preset.label }}
             </button>
@@ -308,7 +311,7 @@ onBeforeUnmount(() => {
                         ? 'h-8 max-w-[232px] text-xs sm:w-[232px]'
                         : 'h-7 max-w-[218px] text-[11px] sm:w-[218px]',
                 ]"
-                @click="toggleCustomPopover"
+                @click="toggleCustomPopover($event)"
             >
                 <Calendar
                     class="size-3 shrink-0 text-zinc-400 dark:text-zinc-500"
@@ -354,6 +357,8 @@ onBeforeUnmount(() => {
         <!-- Floating Custom Date Range Popover -->
         <form
             v-if="popoverOpen"
+            role="dialog"
+            aria-label="Custom date range"
             :class="[
                 'absolute top-full z-40 mt-1.5 w-[296px] max-w-[calc(100vw-2rem)] rounded-xl border border-zinc-200/90 bg-white p-3.5 shadow-lg dark:border-zinc-800 dark:bg-[#141417]',
                 popoverAlign === 'right' ? 'right-0' : 'left-0',
@@ -370,7 +375,7 @@ onBeforeUnmount(() => {
                     type="button"
                     aria-label="Close custom date range"
                     class="inline-flex size-6 cursor-pointer items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-500 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
-                    @click="closePopover"
+                    @click="closePopover(true)"
                 >
                     <X class="size-3.5" />
                 </button>
@@ -384,6 +389,7 @@ onBeforeUnmount(() => {
                         From
                     </span>
                     <input
+                        ref="fromInputRef"
                         v-model="draftFrom"
                         type="date"
                         :max="maxDate"
@@ -412,7 +418,7 @@ onBeforeUnmount(() => {
                 <button
                     type="button"
                     class="cursor-pointer rounded-lg border border-zinc-200/90 bg-white px-2.5 py-1.5 font-mono text-[11px] font-medium text-zinc-600 transition-colors hover:border-zinc-300 hover:text-zinc-950 dark:border-zinc-800 dark:bg-zinc-900/60 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:text-zinc-100"
-                    @click="closePopover"
+                    @click="closePopover(true)"
                 >
                     Cancel
                 </button>

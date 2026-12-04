@@ -3,6 +3,7 @@
 namespace App\Services\Heatmap;
 
 use App\Models\Activity;
+use App\Support\Geo;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
@@ -52,8 +53,6 @@ class ExplorerTileService
      * (tunnel, ferry, signal loss, bad first fix), so no tiles are credited between them.
      */
     private const float MAX_INTERPOLATION_METERS = 2000.0;
-
-    private const float EARTH_RADIUS_METERS = 6371008.8;
 
     private const int KEY_SHIFT = 20;
 
@@ -165,7 +164,7 @@ class ExplorerTileService
                 $hasPrev
                 && abs($x - $prevX) + abs($y - $prevY) > 1
                 && abs($fx - $prevFx) <= $n / 2.0
-                && $this->haversineMeters($prevLat, $prevLng, $lat, $lng) <= self::MAX_INTERPOLATION_METERS
+                && Geo::haversineMeters($prevLat, $prevLng, $lat, $lng) <= self::MAX_INTERPOLATION_METERS
             ) {
                 $this->walkGrid($prevFx, $prevFy, $fx, $fy, $maxCoord, $trackTiles);
             }
@@ -290,7 +289,7 @@ class ExplorerTileService
                             ? json_decode($row->polyline, true)
                             : $row->polyline;
 
-                        $this->recordPolyline(HeatmapService::normalizePolyline($rawPolyline), $tileVisits);
+                        $this->recordPolyline(Geo::normalizePolyline($rawPolyline), $tileVisits);
                     }
                 },
                 'activity_streams.id',
@@ -366,16 +365,6 @@ class ExplorerTileService
                 max(0, min($maxCoord, $y)),
             )] = true;
         }
-    }
-
-    private function haversineMeters(float $latA, float $lngA, float $latB, float $lngB): float
-    {
-        $dLat = deg2rad($latB - $latA);
-        $dLng = deg2rad($lngB - $lngA);
-        $a = sin($dLat / 2.0) ** 2
-            + cos(deg2rad($latA)) * cos(deg2rad($latB)) * sin($dLng / 2.0) ** 2;
-
-        return 2.0 * self::EARTH_RADIUS_METERS * asin(min(1.0, sqrt($a)));
     }
 
     /**

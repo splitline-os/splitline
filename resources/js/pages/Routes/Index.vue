@@ -13,9 +13,12 @@ import {
     Trophy,
     X,
 } from '@lucide/vue';
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, ref } from 'vue';
 import { toast } from 'vue-sonner';
+import OsmAttributionFooter from '@/components/OsmAttributionFooter.vue';
+import SportFilterPills from '@/components/SportFilterPills.vue';
 import RouteMiniMap from '@/components/routes/RouteMiniMap.vue';
+import { useDebouncedSearch } from '@/composables/useDebouncedSearch';
 import {
     formatDateWithYear,
     formatDurationClock,
@@ -41,24 +44,16 @@ const {
     formatRateForMode,
 } = useUnits();
 
-const searchInput = ref<string>(props.filters.search ?? '');
 const isScanning = ref<boolean>(false);
-let searchTimer: ReturnType<typeof setTimeout> | null = null;
-
-watch(
-    () => props.filters.search,
-    (next) => {
-        if (next !== searchInput.value) {
-            searchInput.value = next ?? '';
-        }
-    },
+const {
+    searchInput,
+    onSearchInput,
+    clearSearch,
+    reset: resetSearch,
+} = useDebouncedSearch(
+    () => props.filters.search ?? '',
+    (query) => applyFilters({ search: query }, true),
 );
-
-onBeforeUnmount(() => {
-    if (searchTimer !== null) {
-        clearTimeout(searchTimer);
-    }
-});
 
 const sortOptions = [
     { value: 'count', label: 'Most Repeated' },
@@ -67,33 +62,12 @@ const sortOptions = [
     { value: 'elevation', label: 'Most Climbing' },
 ] as const;
 
-const sportPills = computed<
-    Array<{ value: string; label: string; accentHex: string | null }>
->(() => {
-    const pills: Array<{
-        value: string;
-        label: string;
-        accentHex: string | null;
-    }> = [{ value: 'all', label: 'All Sports', accentHex: null }];
-
-    for (const sport of props.available_sports ?? []) {
-        pills.push({
-            value: sport.key,
-            label: sport.short_label || sport.label,
-            accentHex: sport.accent_hex,
-        });
-    }
-
-    return pills;
-});
-
 const hasActiveFilters = computed<boolean>(
     () =>
         (props.filters.sport !== '' && props.filters.sport !== 'all') ||
         props.filters.search.trim() !== '' ||
         (props.filters.sort !== '' && props.filters.sort !== 'count'),
 );
-
 const summaryKpis = computed<
     Array<{ label: string; value: string; sub?: string; accentClass: string }>
 >(() => [
@@ -125,18 +99,6 @@ const summaryKpis = computed<
         accentClass: 'bg-indigo-500',
     },
 ]);
-
-function isSportActive(value: string): boolean {
-    if (value === 'all') {
-        return !props.filters.sport || props.filters.sport === 'all';
-    }
-
-    return (
-        props.filters.sport === value ||
-        (props.filters.sport !== 'all' &&
-            getSportMeta(props.filters.sport).key === value)
-    );
-}
 
 function buildQuery(
     overrides: Partial<{ sport: string; search: string; sort: string }>,
@@ -176,34 +138,8 @@ function applyFilters(
     });
 }
 
-function onSearchInput(): void {
-    if (searchTimer !== null) {
-        clearTimeout(searchTimer);
-    }
-
-    searchTimer = setTimeout(() => {
-        applyFilters({ search: searchInput.value }, true);
-    }, 300);
-}
-
-function clearSearch(): void {
-    searchInput.value = '';
-
-    if (searchTimer !== null) {
-        clearTimeout(searchTimer);
-        searchTimer = null;
-    }
-
-    applyFilters({ search: '' }, true);
-}
-
 function resetFilters(): void {
-    searchInput.value = '';
-
-    if (searchTimer !== null) {
-        clearTimeout(searchTimer);
-        searchTimer = null;
-    }
+    resetSearch();
 
     applyFilters({
         sport: 'all',
@@ -212,8 +148,8 @@ function resetFilters(): void {
     });
 }
 
-function selectSport(sport: string): void {
-    applyFilters({ sport });
+function selectSport(sport: string | null): void {
+    applyFilters({ sport: sport ?? 'all' });
 }
 
 function onSortChange(event: Event): void {
@@ -376,35 +312,14 @@ function formatRouteDate(dateStr: string | null): string {
         <section
             class="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-200/90 bg-white p-3.5 dark:border-zinc-800/90 dark:bg-[#141417]"
         >
-            <div class="flex flex-wrap items-center gap-1.5">
-                <button
-                    v-for="pill in sportPills"
-                    :key="pill.value"
-                    type="button"
-                    class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-mono text-[11px] font-medium transition-colors"
-                    :class="
-                        isSportActive(pill.value)
-                            ? 'border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950'
-                            : 'border-zinc-200/90 bg-white text-zinc-600 hover:border-zinc-300 hover:text-zinc-950 dark:border-zinc-800/90 dark:bg-zinc-900/50 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:text-zinc-100'
-                    "
-                    @click="selectSport(pill.value)"
-                >
-                    <span
-                        class="size-1.5 rounded-full"
-                        :class="
-                            pill.accentHex
-                                ? undefined
-                                : 'bg-zinc-400 dark:bg-zinc-500'
-                        "
-                        :style="
-                            pill.accentHex
-                                ? { backgroundColor: pill.accentHex }
-                                : undefined
-                        "
-                    />
-                    <span>{{ pill.label }}</span>
-                </button>
-            </div>
+            <SportFilterPills
+                :options="available_sports ?? []"
+                :selected="filters.sport"
+                all-label="All Sports"
+                size="md"
+                label-mode="short"
+                @select="selectSport"
+            />
 
             <button
                 v-if="hasActiveFilters"
@@ -709,18 +624,6 @@ function formatRouteDate(dateStr: string | null): string {
         </section>
 
         <!-- ODbL Place Naming Attribution -->
-        <p
-            class="text-right font-mono text-[11px] text-zinc-400 dark:text-zinc-500"
-        >
-            Place names &copy;
-            <a
-                href="https://www.openstreetmap.org/copyright"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="underline decoration-zinc-300 underline-offset-2 transition-colors hover:text-zinc-600 dark:decoration-zinc-700 dark:hover:text-zinc-300"
-            >
-                OpenStreetMap contributors (ODbL)
-            </a>
-        </p>
+        <OsmAttributionFooter />
     </div>
 </template>

@@ -5,6 +5,7 @@ namespace App\Services\Heatmap;
 use App\Models\Activity;
 use App\Support\AppSettings;
 use App\Support\DateWindowResolver;
+use App\Support\Geo;
 use App\Support\SportRegistry;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
@@ -387,38 +388,6 @@ class HeatmapService
      */
     public static function normalizePolyline(mixed $rawPolyline): array
     {
-        if (! is_array($rawPolyline)) {
-            return [];
-        }
-
-        $points = [];
-
-        foreach ($rawPolyline as $point) {
-            if (! is_array($point) || ! array_key_exists(0, $point) || ! array_key_exists(1, $point)) {
-                continue;
-            }
-
-            $rawLat = $point[0];
-            $rawLng = $point[1];
-
-            if (! is_numeric($rawLat) || ! is_numeric($rawLng)) {
-                continue;
-            }
-
-            $lat = (float) $rawLat;
-            $lng = (float) $rawLng;
-
-            if (! is_finite($lat) || ! is_finite($lng)) {
-                continue;
-            }
-
-            if ($lat < -90.0 || $lat > 90.0 || $lng < -180.0 || $lng > 180.0) {
-                continue;
-            }
-
-            $points[] = [round($lat, 5), round($lng, 5)];
-        }
-
-        return $points;
+        return Geo::normalizePolyline($rawPolyline);
     }
 }

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { Link, router } from '@inertiajs/vue3';
 import { ArrowUpRight, X } from '@lucide/vue';
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import type {
     AnnualActivitySummaryPayload,
     AnnualSummaryDailyEntry,
@@ -19,6 +19,7 @@ import {
     parseIsoDateParts,
 } from '@/components/charts/annualSummaryTypes';
 import { useChartTheme } from '@/composables/useChartTheme';
+import { useDismissable } from '@/composables/useDismissable';
 import { formatDurationHuman, formatNumber } from '@/lib/format';
 import { resolveActivitySportKey, useSports } from '@/lib/sports';
 import { useUnits } from '@/lib/units';
@@ -121,6 +122,8 @@ const selectedMetric = ref<AnnualSummaryMetricKey>(props.defaultMetric);
 const granularity = ref<Granularity>('day');
 const containerRef = ref<HTMLElement | null>(null);
 const popoverRef = ref<HTMLElement | null>(null);
+const popoverCloseRef = ref<HTMLButtonElement | null>(null);
+const lastActivatedCellRef = ref<HTMLElement | SVGElement | null>(null);
 const tooltip = ref<TooltipState | null>(null);
 const selectedDay = ref<SelectedDayPopover | null>(null);
 
@@ -171,11 +174,15 @@ function activityAccent(item: AnnualSummaryDayActivity): string {
     return sportAccentHex(key);
 }
 
-function closeSelectedDay(): void {
+function closeSelectedDay(restoreFocus = false): void {
     selectedDay.value = null;
+
+    if (restoreFocus && lastActivatedCellRef.value?.isConnected) {
+        lastActivatedCellRef.value.focus();
+    }
 }
 
-function onDayClick(event: MouseEvent, cell: DayCell): void {
+function onDayActivate(event: MouseEvent | KeyboardEvent, cell: DayCell): void {
     if (cell.activities <= 0) {
         selectedDay.value = null;
 
@@ -197,7 +204,7 @@ function onDayClick(event: MouseEvent, cell: DayCell): void {
     }
 
     if (selectedDay.value?.iso === cell.iso) {
-        selectedDay.value = null;
+        closeSelectedDay(false);
 
         return;
     }
@@ -208,9 +215,30 @@ function onDayClick(event: MouseEvent, cell: DayCell): void {
         return;
     }
 
+    const triggerEl =
+        event.currentTarget instanceof HTMLElement ||
+        event.currentTarget instanceof SVGElement
+            ? event.currentTarget
+            : null;
+    lastActivatedCellRef.value = triggerEl;
+
+    const isSynthesizedOrKeyboard =
+        !(event instanceof MouseEvent) || event.detail === 0;
     const rect = container.getBoundingClientRect();
-    const x = event.clientX - rect.left;
-    const y = event.clientY - rect.top;
+    let x: number;
+    let y: number;
+
+    if (!isSynthesizedOrKeyboard && event instanceof MouseEvent) {
+        x = event.clientX - rect.left;
+        y = event.clientY - rect.top;
+    } else if (event.currentTarget instanceof Element) {
+        const cellRect = event.currentTarget.getBoundingClientRect();
+        x = cellRect.left + cellRect.width / 2 - rect.left;
+        y = cellRect.top + cellRect.height / 2 - rect.top;
+    } else {
+        x = rect.width / 2;
+        y = rect.height / 2;
+    }
 
     tooltip.value = null;
     selectedDay.value = {
@@ -222,6 +250,48 @@ function onDayClick(event: MouseEvent, cell: DayCell): void {
         alignRight: x > rect.width * 0.55,
         placeAbove: y > rect.height * 0.62,
     };
+
+    if (isSynthesizedOrKeyboard) {
+        void nextTick(() => {
+            popoverCloseRef.value?.focus();
+        });
+    }
+}
+
+function dayCellAriaLabel(cell: DayCell): string {
+    const countLabel = `${cell.activities} ${cell.activities === 1 ? 'activity' : 'activities'}`;
+
+    if (cell.value <= 0) {
+        return `${cell.label}, ${countLabel}`;
+    }
+
+    const valueText = formatMetricDaily(
+        cell.value,
+        selectedMetric.value,
+        units.value,
+    );
+
+    return `${cell.label}, ${countLabel}, ${valueText}`;
+}
+
+function rangeCellAriaLabel(
+    label: string,
+    value: number,
+    activities: number,
+): string {
+    const countLabel = `${activities} ${activities === 1 ? 'activity' : 'activities'}`;
+
+    if (value <= 0) {
+        return `${label}, ${countLabel}`;
+    }
+
+    const valueText = formatMetricTotal(
+        value,
+        selectedMetric.value,
+        units.value,
+    );
+
+    return `${label}, ${countLabel}, ${valueText}`;
 }
 
 function openRangeActivities(
@@ -237,38 +307,14 @@ function openRangeActivities(
     router.visit(activitiesRangeUrl(from, to));
 }
 
-function onDocumentPointerDown(event: PointerEvent): void {
-    if (!selectedDay.value) {
-        return;
-    }
-
-    const target = event.target as Node | null;
-
-    if (popoverRef.value && target && popoverRef.value.contains(target)) {
-        return;
-    }
-
-    if (target instanceof Element && target.closest('[data-heatmap-day]')) {
-        return;
-    }
-
-    selectedDay.value = null;
-}
-
-function onDocumentKeydown(event: KeyboardEvent): void {
-    if (event.key === 'Escape' && selectedDay.value) {
+useDismissable({
+    isOpen: () => selectedDay.value !== null,
+    containers: popoverRef,
+    ignoreSelector: '[data-heatmap-day]',
+    onDismiss: () => {
         selectedDay.value = null;
-    }
-}
-
-onMounted(() => {
-    document.addEventListener('pointerdown', onDocumentPointerDown);
-    document.addEventListener('keydown', onDocumentKeydown);
-});
-
-onBeforeUnmount(() => {
-    document.removeEventListener('pointerdown', onDocumentPointerDown);
-    document.removeEventListener('keydown', onDocumentKeydown);
+    },
+    restoreFocusTo: lastActivatedCellRef,
 });
 
 const HEAT_STOPS: Array<{ stop: number; rgb: [number, number, number] }> = [
@@ -904,7 +950,7 @@ function isLightHeatText(value: number): boolean {
                         <svg
                             :viewBox="`0 0 ${GRID_WIDTH} ${GRID_HEIGHT}`"
                             class="block h-auto w-full"
-                            role="img"
+                            role="group"
                             :aria-label="`${grid.year} daily activity heatmap`"
                         >
                             <!-- Day Cells -->
@@ -915,6 +961,15 @@ function isLightHeatText(value: number): boolean {
                                 :y="cell.row * CELL_SIZE"
                                 :width="CELL_SIZE"
                                 :height="CELL_SIZE"
+                                :tabindex="cell.activities > 0 ? 0 : undefined"
+                                :role="
+                                    cell.activities > 0 ? 'button' : undefined
+                                "
+                                :aria-label="
+                                    cell.activities > 0
+                                        ? dayCellAriaLabel(cell)
+                                        : undefined
+                                "
                                 :data-heatmap-day="
                                     cell.activities > 0 ? cell.iso : undefined
                                 "
@@ -938,10 +993,16 @@ function isLightHeatText(value: number): boolean {
                                 "
                                 :class="
                                     cell.activities > 0
-                                        ? 'cursor-pointer transition-opacity hover:opacity-80'
+                                        ? 'cursor-pointer transition-opacity hover:opacity-80 focus-visible:stroke-zinc-950 focus-visible:stroke-[1.75] focus-visible:outline-2 focus-visible:outline-zinc-500 dark:focus-visible:stroke-zinc-50'
                                         : 'cursor-default'
                                 "
-                                @click="onDayClick($event, cell)"
+                                @click="onDayActivate($event, cell)"
+                                @keydown.enter.prevent="
+                                    onDayActivate($event, cell)
+                                "
+                                @keydown.space.prevent="
+                                    onDayActivate($event, cell)
+                                "
                                 @mousemove="
                                     showTooltip(
                                         $event,
@@ -1011,10 +1072,21 @@ function isLightHeatText(value: number): boolean {
                         <div
                             v-for="week in row.weeks"
                             :key="week.index"
+                            :tabindex="week.activities > 0 ? 0 : undefined"
+                            :role="week.activities > 0 ? 'button' : undefined"
+                            :aria-label="
+                                week.activities > 0
+                                    ? rangeCellAriaLabel(
+                                          week.label,
+                                          week.value,
+                                          week.activities,
+                                      )
+                                    : undefined
+                            "
                             :class="[
                                 'h-7 rounded-[2px] border border-zinc-200/70 transition-opacity dark:border-zinc-800/80',
                                 week.activities > 0
-                                    ? 'cursor-pointer hover:opacity-80'
+                                    ? 'cursor-pointer hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-zinc-500'
                                     : 'cursor-default',
                             ]"
                             :style="{
@@ -1027,6 +1099,20 @@ function isLightHeatText(value: number): boolean {
                                         : emptyCellColor(week.isFuture),
                             }"
                             @click="
+                                openRangeActivities(
+                                    week.startIso,
+                                    week.endIso,
+                                    week.activities,
+                                )
+                            "
+                            @keydown.enter.prevent="
+                                openRangeActivities(
+                                    week.startIso,
+                                    week.endIso,
+                                    week.activities,
+                                )
+                            "
+                            @keydown.space.prevent="
                                 openRangeActivities(
                                     week.startIso,
                                     week.endIso,
@@ -1076,10 +1162,21 @@ function isLightHeatText(value: number): boolean {
                         <div
                             v-for="month in row.months"
                             :key="month.month"
+                            :tabindex="month.activities > 0 ? 0 : undefined"
+                            :role="month.activities > 0 ? 'button' : undefined"
+                            :aria-label="
+                                month.activities > 0
+                                    ? rangeCellAriaLabel(
+                                          month.label,
+                                          month.value,
+                                          month.activities,
+                                      )
+                                    : undefined
+                            "
                             class="flex h-9 items-center justify-center rounded border border-zinc-200/70 font-mono text-[10px] font-medium tabular-nums transition-opacity dark:border-zinc-800/80"
                             :class="[
                                 month.activities > 0
-                                    ? 'cursor-pointer hover:opacity-85'
+                                    ? 'cursor-pointer hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-zinc-500'
                                     : 'cursor-default',
                                 isLightHeatText(month.value)
                                     ? 'text-white'
@@ -1095,6 +1192,20 @@ function isLightHeatText(value: number): boolean {
                                         : emptyCellColor(month.isFuture),
                             }"
                             @click="
+                                openRangeActivities(
+                                    month.startIso,
+                                    month.endIso,
+                                    month.activities,
+                                )
+                            "
+                            @keydown.enter.prevent="
+                                openRangeActivities(
+                                    month.startIso,
+                                    month.endIso,
+                                    month.activities,
+                                )
+                            "
+                            @keydown.space.prevent="
                                 openRangeActivities(
                                     month.startIso,
                                     month.endIso,
@@ -1126,11 +1237,38 @@ function isLightHeatText(value: number): boolean {
                 <div
                     v-for="row in yearRows"
                     :key="row.year"
+                    :tabindex="row.activities > 0 ? 0 : undefined"
+                    :role="row.activities > 0 ? 'button' : undefined"
+                    :aria-label="
+                        row.activities > 0
+                            ? rangeCellAriaLabel(
+                                  String(row.year),
+                                  row.value,
+                                  row.activities,
+                              )
+                            : undefined
+                    "
                     :class="[
-                        'flex items-center gap-3',
-                        row.activities > 0 ? 'cursor-pointer' : '',
+                        'flex items-center gap-3 rounded-md',
+                        row.activities > 0
+                            ? 'cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-500'
+                            : '',
                     ]"
                     @click="
+                        openRangeActivities(
+                            row.startIso,
+                            row.endIso,
+                            row.activities,
+                        )
+                    "
+                    @keydown.enter.prevent="
+                        openRangeActivities(
+                            row.startIso,
+                            row.endIso,
+                            row.activities,
+                        )
+                    "
+                    @keydown.space.prevent="
                         openRangeActivities(
                             row.startIso,
                             row.endIso,
@@ -1265,10 +1403,11 @@ function isLightHeatText(value: number): boolean {
                 </div>
 
                 <button
+                    ref="popoverCloseRef"
                     type="button"
                     aria-label="Close day activities"
                     class="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-500 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
-                    @click="closeSelectedDay"
+                    @click="closeSelectedDay(true)"
                 >
                     <X class="size-3.5" />
                 </button>
@@ -1282,7 +1421,7 @@ function isLightHeatText(value: number): boolean {
                     :key="item.id"
                     :href="showActivity.url(item.id)"
                     class="group flex items-start justify-between gap-2 px-3 py-2 transition-colors hover:bg-[#f7f7f5] dark:hover:bg-zinc-900/70"
-                    @click="closeSelectedDay"
+                    @click="closeSelectedDay(false)"
                 >
                     <div class="min-w-0 flex-1">
                         <div class="flex items-center gap-1.5">
@@ -1327,7 +1466,7 @@ function isLightHeatText(value: number): boolean {
                 <Link
                     :href="activitiesRangeUrl(selectedDay.iso, selectedDay.iso)"
                     class="inline-flex items-center gap-1 font-mono text-[11px] font-medium text-zinc-600 transition-colors hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100"
-                    @click="closeSelectedDay"
+                    @click="closeSelectedDay(false)"
                 >
                     <span>View day in All Activities</span>
                     <ArrowUpRight class="size-3" />

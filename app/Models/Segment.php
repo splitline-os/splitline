@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\AwaitingGeocoding;
 use App\Support\AppSettings;
 use Carbon\CarbonImmutable;
 use Database\Factories\SegmentFactory;
@@ -59,6 +60,8 @@ use Illuminate\Database\Eloquent\SoftDeletes;
  */
 class Segment extends Model
 {
+    use AwaitingGeocoding;
+
     /** @use HasFactory<SegmentFactory> */
     use HasFactory;
 
@@ -291,16 +294,22 @@ class Segment extends Model
      */
     public function scopeAwaitingGeocoding(Builder $query, ?int $minEfforts = null): Builder
     {
-        $retryCutoff = CarbonImmutable::now('UTC')->subDays(max(1, (int) config('services.nominatim.retry_failed_days', 7)));
+        return $this->applyAwaitingGeocodingRetryWindow(
+            $this->applyAwaitingGeocodingConstraints($query, $minEfforts),
+        );
+    }
 
+    /**
+     * Restrict awaiting-geocoding queries to visible segments that have not been geocoded yet.
+     *
+     * @param  Builder<self>  $query
+     * @return Builder<self>
+     */
+    protected function applyAwaitingGeocodingConstraints(Builder $query, ?int $minEfforts = null): Builder
+    {
         return $query
             ->visible($minEfforts)
-            ->whereNull('geocoded_at')
-            ->where(function (Builder $attemptQuery) use ($retryCutoff): void {
-                $attemptQuery
-                    ->whereNull('geocode_attempted_at')
-                    ->orWhere('geocode_attempted_at', '<', $retryCutoff);
-            });
+            ->whereNull($this->qualifyColumn('geocoded_at'));
     }
 
     /**

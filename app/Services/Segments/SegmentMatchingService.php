@@ -11,8 +11,8 @@ use App\Models\Segment;
 use App\Models\SegmentEffort;
 use App\Models\WeightMeasurement;
 use App\Services\Heatmap\HeatmapService;
-use App\Services\Routes\RouteMatchingService;
 use App\Support\AppSettings;
+use App\Support\Geo;
 use App\Support\HealthSourceRegistry;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
@@ -1318,7 +1318,7 @@ class SegmentMatchingService
                 continue;
             }
 
-            $entryStartDist = RouteMatchingService::haversineMeters(
+            $entryStartDist = Geo::haversineMeters(
                 $points[$cursor]['lat'],
                 $points[$cursor]['lng'],
                 $startLat,
@@ -1343,7 +1343,7 @@ class SegmentMatchingService
                     break;
                 }
 
-                $d = RouteMatchingService::haversineMeters(
+                $d = Geo::haversineMeters(
                     $points[$nextIdx]['lat'],
                     $points[$nextIdx]['lng'],
                     $startLat,
@@ -1382,7 +1382,7 @@ class SegmentMatchingService
                     continue;
                 }
 
-                $exitDist = RouteMatchingService::haversineMeters(
+                $exitDist = Geo::haversineMeters(
                     $points[$j]['lat'],
                     $points[$j]['lng'],
                     $endLat,
@@ -1412,7 +1412,7 @@ class SegmentMatchingService
                         break;
                     }
 
-                    $ed = RouteMatchingService::haversineMeters(
+                    $ed = Geo::haversineMeters(
                         $points[$nextExit]['lat'],
                         $points[$nextExit]['lng'],
                         $endLat,
@@ -1482,21 +1482,7 @@ class SegmentMatchingService
      */
     public function computeCumulativeDistances(array $points): array
     {
-        $cumulative = [0.0];
-        $running = 0.0;
-        $count = count($points);
-
-        for ($i = 1; $i < $count; $i++) {
-            $running += RouteMatchingService::haversineMeters(
-                $points[$i - 1][0],
-                $points[$i - 1][1],
-                $points[$i][0],
-                $points[$i][1],
-            );
-            $cumulative[] = $running;
-        }
-
-        return $cumulative;
+        return Geo::computeCumulativeDistances($points);
     }
 
     /**
@@ -1508,30 +1494,7 @@ class SegmentMatchingService
      */
     public function resampleWaypoints(array $points, array $cumulativeDistances, int $count = self::WAYPOINT_COUNT): array
     {
-        $pointCount = count($points);
-        $totalDistance = $cumulativeDistances[$pointCount - 1];
-        $waypoints = [];
-        $segmentIdx = 0;
-
-        for ($k = 0; $k < $count; $k++) {
-            $target = $count > 1 ? ($k / ($count - 1)) * $totalDistance : 0.0;
-
-            while ($segmentIdx < $pointCount - 2 && $cumulativeDistances[$segmentIdx + 1] < $target) {
-                $segmentIdx++;
-            }
-
-            $d0 = $cumulativeDistances[$segmentIdx];
-            $d1 = $cumulativeDistances[$segmentIdx + 1];
-            $span = $d1 - $d0;
-            $fraction = $span > 0.0 ? min(1.0, max(0.0, ($target - $d0) / $span)) : 0.0;
-
-            $lat = $points[$segmentIdx][0] + ($points[$segmentIdx + 1][0] - $points[$segmentIdx][0]) * $fraction;
-            $lng = $points[$segmentIdx][1] + ($points[$segmentIdx + 1][1] - $points[$segmentIdx][1]) * $fraction;
-
-            $waypoints[] = [round($lat, 5), round($lng, 5)];
-        }
-
-        return $waypoints;
+        return Geo::resampleWaypoints($points, $cumulativeDistances, $count);
     }
 
     /**
@@ -1542,22 +1505,7 @@ class SegmentMatchingService
      */
     public function simplifyForPreview(array $points, int $maxPoints = self::PREVIEW_MAX_POINTS): array
     {
-        $count = count($points);
-
-        if ($count <= $maxPoints) {
-            return $points;
-        }
-
-        $result = [];
-        $step = ($count - 1) / ($maxPoints - 1);
-
-        for ($i = 0; $i < $maxPoints; $i++) {
-            $idx = (int) round($i * $step);
-            $idx = min($count - 1, max(0, $idx));
-            $result[] = $points[$idx];
-        }
-
-        return $result;
+        return Geo::downsamplePolyline($points, $maxPoints);
     }
 
     /**
@@ -1566,30 +1514,7 @@ class SegmentMatchingService
      */
     public function computeBoundingBox(array $points): array
     {
-        $minLat = $points[0][0];
-        $maxLat = $points[0][0];
-        $minLng = $points[0][1];
-        $maxLng = $points[0][1];
-
-        foreach ($points as [$lat, $lng]) {
-            if ($lat < $minLat) {
-                $minLat = $lat;
-            }
-
-            if ($lat > $maxLat) {
-                $maxLat = $lat;
-            }
-
-            if ($lng < $minLng) {
-                $minLng = $lng;
-            }
-
-            if ($lng > $maxLng) {
-                $maxLng = $lng;
-            }
-        }
-
-        return [$minLat, $maxLat, $minLng, $maxLng];
+        return Geo::computeBoundingBox($points);
     }
 
     /**
@@ -1632,7 +1557,7 @@ class SegmentMatchingService
             }
 
             if ($prevLat !== null && $prevLng !== null) {
-                $cumulativeFallback += RouteMatchingService::haversineMeters($prevLat, $prevLng, $lat, $lng);
+                $cumulativeFallback += Geo::haversineMeters($prevLat, $prevLng, $lat, $lng);
             }
 
             $prevLat = $lat;
@@ -1765,13 +1690,13 @@ class SegmentMatchingService
             ),
         );
 
-        $startDist = RouteMatchingService::haversineMeters($startLatA, $startLngA, $startLatB, $startLngB);
+        $startDist = Geo::haversineMeters($startLatA, $startLngA, $startLatB, $startLngB);
 
         if ($startDist > $endpointCap) {
             return null;
         }
 
-        $endDist = RouteMatchingService::haversineMeters($endLatA, $endLngA, $endLatB, $endLngB);
+        $endDist = Geo::haversineMeters($endLatA, $endLngA, $endLatB, $endLngB);
 
         if ($endDist > $endpointCap) {
             return null;
@@ -2030,13 +1955,13 @@ class SegmentMatchingService
                     continue;
                 }
 
-                $endpointSum += RouteMatchingService::haversineMeters(
+                $endpointSum += Geo::haversineMeters(
                     $sample[$i]['start_lat'],
                     $sample[$i]['start_lng'],
                     $sample[$j]['start_lat'],
                     $sample[$j]['start_lng'],
                 );
-                $endpointSum += RouteMatchingService::haversineMeters(
+                $endpointSum += Geo::haversineMeters(
                     $sample[$i]['end_lat'],
                     $sample[$i]['end_lng'],
                     $sample[$j]['end_lat'],
@@ -2269,7 +2194,7 @@ class SegmentMatchingService
         $max = 0.0;
 
         for ($i = 0; $i < $count; $i++) {
-            $d = RouteMatchingService::haversineMeters($a[$i][0], $a[$i][1], $b[$i][0], $b[$i][1]);
+            $d = Geo::haversineMeters($a[$i][0], $a[$i][1], $b[$i][0], $b[$i][1]);
             $sum += $d;
 
             if ($d > $max) {

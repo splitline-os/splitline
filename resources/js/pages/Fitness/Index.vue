@@ -21,7 +21,12 @@ import BaseChart from '@/components/charts/BaseChart.vue';
 import DateRangeControl, {
     type DateRangePreset,
 } from '@/components/DateRangeControl.vue';
+import SportFilterPills from '@/components/SportFilterPills.vue';
 import { useChartTheme } from '@/composables/useChartTheme';
+import {
+    buildDateWindowQuery,
+    useDateWindowFilter,
+} from '@/composables/useDateWindowFilter';
 import {
     formatDurationClock,
     formatNumber,
@@ -82,33 +87,6 @@ const HEALTH_OVERLAYS: Array<{
     },
 ];
 
-interface SportPill {
-    value: string;
-    label: string;
-    accentHex: string | null;
-}
-
-const sportPills = computed<SportPill[]>(() => [
-    { value: 'all', label: 'All Sports', accentHex: null },
-    ...props.available_sports.map((sport) => ({
-        value: sport.key,
-        label: sport.short_label || sport.label,
-        accentHex: sport.accent_hex,
-    })),
-]);
-
-function isSportActive(value: string): boolean {
-    if (value === 'all') {
-        return !props.filters.sport || props.filters.sport === 'all';
-    }
-
-    return (
-        props.filters.sport === value ||
-        (props.filters.sport !== 'all' &&
-            getSportMeta(props.filters.sport).key === value)
-    );
-}
-
 interface QueryOverrides {
     sport?: string;
     range?: string;
@@ -142,21 +120,18 @@ function buildQuery(
         query.sport = nextSport;
     }
 
-    if (nextRange && nextRange !== '180d') {
-        query.range = nextRange;
-    }
-
-    if (nextRange === 'custom') {
-        if (nextFrom) {
-            query.from = nextFrom;
-        }
-
-        if (nextTo) {
-            query.to = nextTo;
-        }
-    } else if (nextRange !== 'all' && nextEnd) {
-        query.end = nextEnd;
-    }
+    Object.assign(
+        query,
+        buildDateWindowQuery(
+            {
+                range: nextRange,
+                end: nextEnd,
+                from: nextFrom,
+                to: nextTo,
+            },
+            { defaultRange: '180d' },
+        ),
+    );
 
     if (nextProjectionDays && nextProjectionDays !== 14) {
         query.projection_days = nextProjectionDays;
@@ -172,29 +147,25 @@ function navigate(overrides: QueryOverrides): void {
     });
 }
 
-function selectSport(sport: string): void {
-    navigate({ sport });
+function selectSport(sport: string | null): void {
+    navigate({ sport: sport ?? 'all' });
 }
 
-function selectPreset(range: string): void {
-    navigate({ range, end: null, from: null, to: null });
-}
-
-function stepWindow(end: string | null): void {
-    navigate({ end });
-}
-
-function applyCustomRange(payload: {
-    from: string | null;
-    to: string | null;
-}): void {
-    navigate({
-        range: 'custom',
-        end: null,
-        from: payload.from,
-        to: payload.to,
-    });
-}
+const {
+    selectPreset,
+    step: stepWindow,
+    applyCustom: applyCustomRange,
+} = useDateWindowFilter({
+    window: () => props.dateWindow,
+    defaultRange: '180d',
+    onNavigate: (_query, next) =>
+        navigate({
+            range: next.range,
+            end: next.end,
+            from: next.from,
+            to: next.to,
+        }),
+});
 
 function selectProjectionDays(days: number): void {
     if (days === props.filters.projection_days) {
@@ -340,11 +311,7 @@ const pmcChartOption = computed<EChartsOption>(() => {
     const history = props.daily;
     const projected = activeProjectionPoints.value;
     const monoFont = theme.fontFamilyMono;
-    const axisLabelStyle = {
-        color: theme.mutedColor.value,
-        fontFamily: monoFont,
-        fontSize: 11,
-    };
+    const axisLabelStyle = theme.axisLabelStyle();
 
     const historyLen = history.length;
     const allDates = [
@@ -441,18 +408,18 @@ const pmcChartOption = computed<EChartsOption>(() => {
             type: 'value',
             name: 'CTL / ATL / Load',
             nameGap: 14,
-            nameTextStyle: { ...axisLabelStyle, align: 'left' },
+            nameTextStyle: theme.axisLabelStyle({ align: 'left' }),
             min: 0,
             axisLabel: axisLabelStyle,
-            splitLine: { lineStyle: { color: theme.gridLineColor.value } },
+            splitLine: theme.splitLineStyle(),
         },
         {
             type: 'value',
             name: 'Form (TSB)',
             nameGap: 14,
-            nameTextStyle: { ...axisLabelStyle, align: 'right' },
+            nameTextStyle: theme.axisLabelStyle({ align: 'right' }),
             axisLabel: axisLabelStyle,
-            splitLine: { show: false },
+            splitLine: theme.splitLineStyle({ show: false }),
         },
     ];
 
@@ -464,18 +431,16 @@ const pmcChartOption = computed<EChartsOption>(() => {
             scale: true,
             name: `${activeOverlayMeta.value.label} (${activeOverlayMeta.value.unit})`,
             nameGap: 14,
-            nameTextStyle: {
+            nameTextStyle: theme.axisLabelStyle({
                 color: activeOverlayMeta.value.color,
-                fontFamily: monoFont,
                 fontSize: 10,
                 align: 'right',
-            },
-            axisLabel: {
+            }),
+            axisLabel: theme.axisLabelStyle({
                 color: activeOverlayMeta.value.color,
-                fontFamily: monoFont,
                 fontSize: 10,
-            },
-            splitLine: { show: false },
+            }),
+            splitLine: theme.splitLineStyle({ show: false }),
         });
     }
 
@@ -672,13 +637,7 @@ const pmcChartOption = computed<EChartsOption>(() => {
             bottom: 12,
             containLabel: true,
         },
-        legend: {
-            top: 0,
-            left: 0,
-            padding: [0, 0, 0, 0],
-            icon: 'roundRect',
-            itemWidth: 10,
-            itemHeight: 6,
+        legend: theme.baseLegend({
             data: [
                 'Fitness (CTL)',
                 'Fatigue (ATL)',
@@ -686,12 +645,7 @@ const pmcChartOption = computed<EChartsOption>(() => {
                 'Daily Load',
                 ...(hasOverlay ? [activeOverlayMeta.value.label] : []),
             ],
-            textStyle: {
-                color: theme.mutedColor.value,
-                fontFamily: monoFont,
-                fontSize: 11,
-            },
-        },
+        }),
         tooltip: {
             trigger: 'axis',
             axisPointer: {
@@ -699,8 +653,10 @@ const pmcChartOption = computed<EChartsOption>(() => {
                 lineStyle: { color: theme.mutedColor.value, type: 'dashed' },
             },
             formatter: (params: unknown) => {
-                const list = Array.isArray(params) ? params : [params];
-                const first = list[0] as { dataIndex?: number } | undefined;
+                const list = theme.normalizeTooltipParams<{
+                    dataIndex?: number;
+                }>(params);
+                const first = list[0];
                 const idx = first?.dataIndex;
 
                 if (idx === undefined || idx < 0 || idx >= allDates.length) {
@@ -780,11 +736,7 @@ const pmcChartOption = computed<EChartsOption>(() => {
 const acwrChartOption = computed<EChartsOption>(() => {
     const items = props.daily;
     const monoFont = theme.fontFamilyMono;
-    const axisLabelStyle = {
-        color: theme.mutedColor.value,
-        fontFamily: monoFont,
-        fontSize: 11,
-    };
+    const axisLabelStyle = theme.axisLabelStyle();
 
     if (acwrView.value === 'ramp') {
         return {
@@ -800,8 +752,10 @@ const acwrChartOption = computed<EChartsOption>(() => {
                 trigger: 'axis',
                 axisPointer: { type: 'shadow' },
                 formatter: (params: unknown) => {
-                    const list = Array.isArray(params) ? params : [params];
-                    const first = list[0] as { dataIndex?: number } | undefined;
+                    const list = theme.normalizeTooltipParams<{
+                        dataIndex?: number;
+                    }>(params);
+                    const first = list[0];
                     const day =
                         first?.dataIndex !== undefined
                             ? items[first.dataIndex]
@@ -829,9 +783,9 @@ const acwrChartOption = computed<EChartsOption>(() => {
                 type: 'value',
                 name: 'CTL Δ / 7d',
                 nameGap: 12,
-                nameTextStyle: { ...axisLabelStyle, align: 'left' },
+                nameTextStyle: theme.axisLabelStyle({ align: 'left' }),
                 axisLabel: axisLabelStyle,
-                splitLine: { lineStyle: { color: theme.gridLineColor.value } },
+                splitLine: theme.splitLineStyle(),
             },
             series: [
                 {
@@ -899,8 +853,10 @@ const acwrChartOption = computed<EChartsOption>(() => {
                 lineStyle: { color: theme.mutedColor.value, type: 'dashed' },
             },
             formatter: (params: unknown) => {
-                const list = Array.isArray(params) ? params : [params];
-                const first = list[0] as { dataIndex?: number } | undefined;
+                const list = theme.normalizeTooltipParams<{
+                    dataIndex?: number;
+                }>(params);
+                const first = list[0];
                 const day =
                     first?.dataIndex !== undefined
                         ? items[first.dataIndex]
@@ -931,9 +887,9 @@ const acwrChartOption = computed<EChartsOption>(() => {
             max: yMax,
             name: 'ATL / CTL',
             nameGap: 12,
-            nameTextStyle: { ...axisLabelStyle, align: 'left' },
+            nameTextStyle: theme.axisLabelStyle({ align: 'left' }),
             axisLabel: axisLabelStyle,
-            splitLine: { lineStyle: { color: theme.gridLineColor.value } },
+            splitLine: theme.splitLineStyle(),
         },
         series: [
             {
@@ -1011,12 +967,7 @@ const acwrChartOption = computed<EChartsOption>(() => {
 
 const weeklySportChartOption = computed<EChartsOption>(() => {
     const weeks = props.weekly_sport_load;
-    const monoFont = theme.fontFamilyMono;
-    const axisLabelStyle = {
-        color: theme.mutedColor.value,
-        fontFamily: monoFont,
-        fontSize: 11,
-    };
+    const axisLabelStyle = theme.axisLabelStyle();
 
     return {
         animation: false,
@@ -1027,25 +978,15 @@ const weeklySportChartOption = computed<EChartsOption>(() => {
             bottom: 12,
             containLabel: true,
         },
-        legend: {
-            top: 0,
-            left: 0,
-            padding: [0, 0, 0, 0],
-            icon: 'roundRect',
-            itemWidth: 10,
-            itemHeight: 6,
-            textStyle: {
-                color: theme.mutedColor.value,
-                fontFamily: monoFont,
-                fontSize: 11,
-            },
-        },
+        legend: theme.baseLegend(),
         tooltip: {
             trigger: 'axis',
             axisPointer: { type: 'shadow' },
             formatter: (params: unknown) => {
-                const list = Array.isArray(params) ? params : [params];
-                const first = list[0] as { dataIndex?: number } | undefined;
+                const list = theme.normalizeTooltipParams<{
+                    dataIndex?: number;
+                }>(params);
+                const first = list[0];
                 const week =
                     first?.dataIndex !== undefined
                         ? weeks[first.dataIndex]
@@ -1075,9 +1016,9 @@ const weeklySportChartOption = computed<EChartsOption>(() => {
             type: 'value',
             name: 'Weekly Load',
             nameGap: 12,
-            nameTextStyle: { ...axisLabelStyle, align: 'left' },
+            nameTextStyle: theme.axisLabelStyle({ align: 'left' }),
             axisLabel: axisLabelStyle,
-            splitLine: { lineStyle: { color: theme.gridLineColor.value } },
+            splitLine: theme.splitLineStyle(),
         },
         series: [
             {
@@ -1151,39 +1092,15 @@ const weeklySportChartOption = computed<EChartsOption>(() => {
         <section
             class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-200/90 bg-white p-3.5 dark:border-zinc-800/90 dark:bg-[#141417]"
         >
-            <div
-                class="flex flex-wrap items-center gap-1.5"
-                role="group"
+            <SportFilterPills
+                :options="available_sports"
+                :selected="filters.sport"
+                all-label="All Sports"
+                size="md"
+                label-mode="short"
                 aria-label="Filter training load by sport"
-            >
-                <button
-                    v-for="pill in sportPills"
-                    :key="pill.value"
-                    type="button"
-                    class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-mono text-[11px] font-medium transition-colors"
-                    :class="
-                        isSportActive(pill.value)
-                            ? 'border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950'
-                            : 'border-zinc-200/90 bg-white text-zinc-600 hover:border-zinc-300 hover:text-zinc-950 dark:border-zinc-800/90 dark:bg-zinc-900/50 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:text-zinc-100'
-                    "
-                    @click="selectSport(pill.value)"
-                >
-                    <span
-                        class="size-1.5 rounded-full"
-                        :class="
-                            pill.accentHex
-                                ? undefined
-                                : 'bg-zinc-400 dark:bg-zinc-500'
-                        "
-                        :style="
-                            pill.accentHex
-                                ? { backgroundColor: pill.accentHex }
-                                : undefined
-                        "
-                    />
-                    <span>{{ pill.label }}</span>
-                </button>
-            </div>
+                @select="selectSport"
+            />
 
             <button
                 v-if="hasActiveFilter"

@@ -42,7 +42,14 @@ import DateRangeControl, {
     type DateRangePreset,
     type DateWindowMeta,
 } from '@/components/DateRangeControl.vue';
+import SportFilterPills, {
+    type SportFilterPillOption,
+} from '@/components/SportFilterPills.vue';
 import { useChartTheme } from '@/composables/useChartTheme';
+import {
+    buildDateWindowQuery,
+    useDateWindowFilter,
+} from '@/composables/useDateWindowFilter';
 import {
     formatDateWithYear,
     formatDurationClock,
@@ -233,19 +240,7 @@ let map: MapLibreMap | null = null;
 let resizeObserver: ResizeObserver | null = null;
 let styleReady = false;
 
-const sportFilterChips = computed<
-    Array<{
-        value: HeatmapSport;
-        label: string;
-        accentHex: string | null;
-    }>
->(() => {
-    const chips: Array<{
-        value: HeatmapSport;
-        label: string;
-        accentHex: string | null;
-    }> = [{ value: 'all', label: 'All Sports', accentHex: null }];
-
+const sportFilterOptions = computed<SportFilterPillOption[]>(() => {
     const source =
         props.available_sports && props.available_sports.length > 0
             ? props.available_sports
@@ -260,15 +255,12 @@ const sportFilterChips = computed<
                   };
               });
 
-    for (const sport of source) {
-        chips.push({
-            value: sport.key,
-            label: sport.short_label || sport.label,
-            accentHex: sport.accent_hex || resolveCatalogAccentHex(sport.key),
-        });
-    }
-
-    return chips;
+    return source.map((sport) => ({
+        key: sport.key,
+        label: sport.label,
+        short_label: sport.short_label,
+        accent_hex: sport.accent_hex || resolveCatalogAccentHex(sport.key),
+    }));
 });
 
 const decodedTracks = computed<DecodedHeatmapTrack[]>(() =>
@@ -440,21 +432,18 @@ function buildFilterQuery(
         query.sport = nextSport;
     }
 
-    if (nextTimeframe !== 'all') {
-        query.timeframe = nextTimeframe;
-    }
-
-    if (nextTimeframe === 'custom') {
-        if (nextFrom) {
-            query.from = nextFrom;
-        }
-
-        if (nextTo) {
-            query.to = nextTo;
-        }
-    } else if (nextTimeframe !== 'all' && nextEnd) {
-        query.end = nextEnd;
-    }
+    Object.assign(
+        query,
+        buildDateWindowQuery(
+            {
+                range: nextTimeframe,
+                end: nextEnd,
+                from: nextFrom,
+                to: nextTo,
+            },
+            { rangeKey: 'timeframe', defaultRange: 'all' },
+        ),
+    );
 
     if (nextOrder !== 'newest_on_top') {
         query.order = nextOrder;
@@ -495,43 +484,32 @@ function syncOrderUrlParam(): void {
     });
 }
 
-function selectSport(sport: HeatmapSport): void {
-    if (sport === props.filters.sport) {
+function selectSport(sport: string | null): void {
+    const nextSport = (sport ?? 'all') as HeatmapSport;
+
+    if (nextSport === props.filters.sport) {
         return;
     }
 
-    navigateFilters({ sport });
+    navigateFilters({ sport: nextSport });
 }
 
-function selectTimeframe(timeframe: string): void {
-    navigateFilters({
-        timeframe: timeframe as HeatmapTimeframe,
-        end: null,
-        from: null,
-        to: null,
-    });
-}
-
-function stepTimeframe(end: string | null): void {
-    navigateFilters({
-        timeframe: props.filters.timeframe,
-        end,
-        from: null,
-        to: null,
-    });
-}
-
-function applyCustomTimeframe(payload: {
-    from: string | null;
-    to: string | null;
-}): void {
-    navigateFilters({
-        timeframe: 'custom',
-        end: null,
-        from: payload.from,
-        to: payload.to,
-    });
-}
+const {
+    selectPreset: selectTimeframe,
+    step: stepTimeframe,
+    applyCustom: applyCustomTimeframe,
+} = useDateWindowFilter({
+    window: () => props.dateWindow,
+    rangeKey: 'timeframe',
+    defaultRange: 'all',
+    onNavigate: (_query, next) =>
+        navigateFilters({
+            timeframe: next.range as HeatmapTimeframe,
+            end: next.end,
+            from: next.from,
+            to: next.to,
+        }),
+});
 
 function selectOrder(order: HeatmapOrder): void {
     if (order === activeOrder.value) {
@@ -1531,35 +1509,14 @@ onBeforeUnmount(() => {
         >
             <!-- Row 1: Sport Filter Pills + Reset -->
             <div class="flex flex-wrap items-center justify-between gap-2">
-                <div class="flex flex-wrap items-center gap-1.5">
-                    <button
-                        v-for="pill in sportFilterChips"
-                        :key="pill.value"
-                        type="button"
-                        class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-mono text-[11px] font-medium transition-colors"
-                        :class="
-                            filters.sport === pill.value
-                                ? 'border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950'
-                                : 'border-zinc-200/90 bg-white text-zinc-600 hover:border-zinc-300 hover:text-zinc-950 dark:border-zinc-800/90 dark:bg-zinc-900/50 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:text-zinc-100'
-                        "
-                        @click="selectSport(pill.value)"
-                    >
-                        <span
-                            class="size-1.5 rounded-full"
-                            :class="
-                                pill.accentHex === null
-                                    ? 'bg-zinc-400 dark:bg-zinc-500'
-                                    : ''
-                            "
-                            :style="
-                                pill.accentHex !== null
-                                    ? { backgroundColor: pill.accentHex }
-                                    : undefined
-                            "
-                        />
-                        <span>{{ pill.label }}</span>
-                    </button>
-                </div>
+                <SportFilterPills
+                    :options="sportFilterOptions"
+                    :selected="filters.sport"
+                    all-label="All Sports"
+                    size="md"
+                    label-mode="short"
+                    @select="selectSport"
+                />
 
                 <button
                     v-if="hasResettableState"

@@ -8,6 +8,7 @@ use App\Models\ActivityRouteFingerprint;
 use App\Models\ActivityStream;
 use App\Models\RouteCluster;
 use App\Services\Heatmap\HeatmapService;
+use App\Support\Geo;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
@@ -59,8 +60,6 @@ class RouteMatchingService
     public const float ENDPOINT_MAX_METERS = 300.0;
 
     public const float MAX_RELATIVE_DISTANCE_DIFF = 0.12;
-
-    private const float EARTH_RADIUS_METERS = 6371000.0;
 
     /**
      * Stream columns required for fingerprinting (avoids hydrating large per-second `series` payloads).
@@ -472,22 +471,7 @@ class RouteMatchingService
      */
     public static function downsamplePolyline(array $points, int $maxPoints): array
     {
-        $count = count($points);
-
-        if ($count <= $maxPoints || $maxPoints < 2) {
-            return $points;
-        }
-
-        $result = [];
-        $step = ($count - 1) / ($maxPoints - 1);
-
-        for ($i = 0; $i < $maxPoints; $i++) {
-            $idx = (int) round($i * $step);
-            $idx = min($count - 1, max(0, $idx));
-            $result[] = $points[$idx];
-        }
-
-        return $result;
+        return Geo::downsamplePolyline($points, $maxPoints);
     }
 
     /**
@@ -495,20 +479,7 @@ class RouteMatchingService
      */
     public static function haversineMeters(float $lat1, float $lng1, float $lat2, float $lng2): float
     {
-        $phi1 = deg2rad($lat1);
-        $phi2 = deg2rad($lat2);
-        $dPhi = deg2rad($lat2 - $lat1);
-        $dLambda = deg2rad($lng2 - $lng1);
-
-        $sinHalfPhi = sin($dPhi / 2.0);
-        $sinHalfLambda = sin($dLambda / 2.0);
-
-        $a = ($sinHalfPhi * $sinHalfPhi)
-            + (cos($phi1) * cos($phi2) * $sinHalfLambda * $sinHalfLambda);
-
-        $clampedA = min(1.0, max(0.0, $a));
-
-        return 2.0 * self::EARTH_RADIUS_METERS * atan2(sqrt($clampedA), sqrt(1.0 - $clampedA));
+        return Geo::haversineMeters($lat1, $lng1, $lat2, $lng2);
     }
 
     /**
@@ -762,13 +733,13 @@ class RouteMatchingService
      */
     private function buildFingerprintData(Activity $activity, mixed $rawPolyline): ?array
     {
-        $points = $this->normalizePolyline($rawPolyline);
+        $points = Geo::normalizePolyline($rawPolyline);
 
         if (count($points) < self::MIN_POLYLINE_POINTS) {
             return null;
         }
 
-        $cumulativeDistances = $this->computeCumulativeDistances($points);
+        $cumulativeDistances = Geo::computeCumulativeDistances($points);
         $totalPolyDistance = $cumulativeDistances[count($cumulativeDistances) - 1];
 
         if ($totalPolyDistance <= 0.0) {
@@ -777,8 +748,8 @@ class RouteMatchingService
 
         $start = $points[0];
         $end = $points[count($points) - 1];
-        $startToEndMeters = round(self::haversineMeters($start[0], $start[1], $end[0], $end[1]), 1);
-        [$bboxMinLat, $bboxMaxLat, $bboxMinLng, $bboxMaxLng] = $this->computeBoundingBox($points);
+        $startToEndMeters = round(Geo::haversineMeters($start[0], $start[1], $end[0], $end[1]), 1);
+        [$bboxMinLat, $bboxMaxLat, $bboxMinLng, $bboxMaxLng] = Geo::computeBoundingBox($points);
 
         return [
             'start_lat' => $start[0],
@@ -792,9 +763,9 @@ class RouteMatchingService
             'distance_meters' => round($activity->distance_meters, 1),
             'start_to_end_meters' => $startToEndMeters,
             'is_loop' => $startToEndMeters <= self::LOOP_THRESHOLD_METERS,
-            'waypoints' => $this->resampleWaypoints($points, $cumulativeDistances, self::WAYPOINT_COUNT),
+            'waypoints' => Geo::resampleWaypoints($points, $cumulativeDistances, self::WAYPOINT_COUNT),
             'encoded_preview_polyline' => HeatmapService::encodePolyline(
-                self::downsamplePolyline($points, self::PREVIEW_MAX_POINTS),
+                Geo::downsamplePolyline($points, self::PREVIEW_MAX_POINTS),
             ),
             'is_unlinked' => false,
             'computed_at' => CarbonImmutable::now('UTC'),
@@ -969,136 +940,6 @@ class RouteMatchingService
                 ->whereKey($preserved->modelKeys())
                 ->update(['preserved_name_override' => null]);
         });
-    }
-
-    /**
-     * @return list<array{0: float, 1: float}>
-     */
-    private function normalizePolyline(mixed $rawPolyline): array
-    {
-        if (! is_array($rawPolyline)) {
-            return [];
-        }
-
-        $points = [];
-
-        foreach ($rawPolyline as $point) {
-            if (! is_array($point) || ! array_key_exists(0, $point) || ! array_key_exists(1, $point)) {
-                continue;
-            }
-
-            $rawLat = $point[0];
-            $rawLng = $point[1];
-
-            if (! is_numeric($rawLat) || ! is_numeric($rawLng)) {
-                continue;
-            }
-
-            $lat = (float) $rawLat;
-            $lng = (float) $rawLng;
-
-            if (! is_finite($lat) || ! is_finite($lng)) {
-                continue;
-            }
-
-            if ($lat < -90.0 || $lat > 90.0 || $lng < -180.0 || $lng > 180.0) {
-                continue;
-            }
-
-            $points[] = [round($lat, 5), round($lng, 5)];
-        }
-
-        return $points;
-    }
-
-    /**
-     * @param  list<array{0: float, 1: float}>  $points
-     * @return list<float>
-     */
-    private function computeCumulativeDistances(array $points): array
-    {
-        $cumulative = [0.0];
-        $running = 0.0;
-        $count = count($points);
-
-        for ($i = 1; $i < $count; $i++) {
-            $running += self::haversineMeters(
-                $points[$i - 1][0],
-                $points[$i - 1][1],
-                $points[$i][0],
-                $points[$i][1],
-            );
-            $cumulative[] = $running;
-        }
-
-        return $cumulative;
-    }
-
-    /**
-     * Resample a polyline into N evenly spaced [lat, lng] waypoints by cumulative Haversine distance.
-     *
-     * @param  list<array{0: float, 1: float}>  $points
-     * @param  list<float>  $cumulativeDistances
-     * @return list<array{0: float, 1: float}>
-     */
-    private function resampleWaypoints(array $points, array $cumulativeDistances, int $count): array
-    {
-        $pointCount = count($points);
-        $totalDistance = $cumulativeDistances[$pointCount - 1];
-        $waypoints = [];
-        $segmentIdx = 0;
-
-        for ($k = 0; $k < $count; $k++) {
-            $target = $count > 1 ? ($k / ($count - 1)) * $totalDistance : 0.0;
-
-            while ($segmentIdx < $pointCount - 2 && $cumulativeDistances[$segmentIdx + 1] < $target) {
-                $segmentIdx++;
-            }
-
-            $d0 = $cumulativeDistances[$segmentIdx];
-            $d1 = $cumulativeDistances[$segmentIdx + 1];
-            $span = $d1 - $d0;
-            $fraction = $span > 0.0 ? min(1.0, max(0.0, ($target - $d0) / $span)) : 0.0;
-
-            $lat = $points[$segmentIdx][0] + ($points[$segmentIdx + 1][0] - $points[$segmentIdx][0]) * $fraction;
-            $lng = $points[$segmentIdx][1] + ($points[$segmentIdx + 1][1] - $points[$segmentIdx][1]) * $fraction;
-
-            $waypoints[] = [round($lat, 5), round($lng, 5)];
-        }
-
-        return $waypoints;
-    }
-
-    /**
-     * @param  list<array{0: float, 1: float}>  $points
-     * @return array{0: float, 1: float, 2: float, 3: float}
-     */
-    private function computeBoundingBox(array $points): array
-    {
-        $minLat = $points[0][0];
-        $maxLat = $points[0][0];
-        $minLng = $points[0][1];
-        $maxLng = $points[0][1];
-
-        foreach ($points as [$lat, $lng]) {
-            if ($lat < $minLat) {
-                $minLat = $lat;
-            }
-
-            if ($lat > $maxLat) {
-                $maxLat = $lat;
-            }
-
-            if ($lng < $minLng) {
-                $minLng = $lng;
-            }
-
-            if ($lng > $maxLng) {
-                $maxLng = $lng;
-            }
-        }
-
-        return [$minLat, $maxLat, $minLng, $maxLng];
     }
 
     /**

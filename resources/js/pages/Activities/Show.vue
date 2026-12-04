@@ -18,7 +18,14 @@ import {
     Wind,
     X,
 } from '@lucide/vue';
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import {
+    computed,
+    nextTick,
+    onBeforeUnmount,
+    onMounted,
+    ref,
+    watch,
+} from 'vue';
 import InfoPopover from '@/components/InfoPopover.vue';
 import type { MetricGlossaryTopic } from '@/lib/metricGlossary';
 import {
@@ -55,6 +62,7 @@ import ActivityWeatherCard from '@/components/activities/ActivityWeatherCard.vue
 import ActivityWorkoutExecutionCard from '@/components/activities/ActivityWorkoutExecutionCard.vue';
 import ActivityZonesAndPower from '@/components/activities/ActivityZonesAndPower.vue';
 import ActivityMap from '@/components/maps/ActivityMap.vue';
+import { useBodyScrollLock } from '@/composables/useBodyScrollLock';
 import {
     formatDurationClock,
     formatExecutionRating,
@@ -216,17 +224,86 @@ const isSyncingWeather = ref<boolean>(false);
 const isTogglingFavorite = ref<boolean>(false);
 const isUpdatingExclusion = ref<boolean>(false);
 const excludeModalOpen = ref<boolean>(false);
+const excludeModalPanelRef = ref<HTMLElement | null>(null);
+const excludeModalCloseRef = ref<HTMLButtonElement | null>(null);
+let excludeModalPreviousFocus: HTMLElement | null = null;
 const shareModalOpen = ref<boolean>(false);
 
+useBodyScrollLock(excludeModalOpen);
+
+const FOCUSABLE_SELECTOR =
+    'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"]):not([disabled])';
+
 function handleModalKeyDown(event: KeyboardEvent): void {
-    if (
-        event.key === 'Escape' &&
-        excludeModalOpen.value &&
-        !isUpdatingExclusion.value
-    ) {
-        excludeModalOpen.value = false;
+    if (!excludeModalOpen.value) {
+        return;
+    }
+
+    if (event.key === 'Escape') {
+        if (!isUpdatingExclusion.value) {
+            excludeModalOpen.value = false;
+        }
+
+        return;
+    }
+
+    if (event.key !== 'Tab') {
+        return;
+    }
+
+    const panel = excludeModalPanelRef.value;
+
+    if (!panel) {
+        return;
+    }
+
+    const focusables = Array.from(
+        panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR),
+    ).filter((el) => el.getClientRects().length > 0);
+
+    if (focusables.length === 0) {
+        event.preventDefault();
+
+        return;
+    }
+
+    const first = focusables[0];
+    const last = focusables[focusables.length - 1];
+    const active = document.activeElement;
+
+    if (event.shiftKey) {
+        if (!panel.contains(active) || active === first) {
+            event.preventDefault();
+            last.focus();
+        }
+    } else if (!panel.contains(active) || active === last) {
+        event.preventDefault();
+        first.focus();
     }
 }
+
+watch(excludeModalOpen, async (isOpen) => {
+    if (typeof document === 'undefined') {
+        return;
+    }
+
+    if (isOpen) {
+        excludeModalPreviousFocus =
+            document.activeElement instanceof HTMLElement
+                ? document.activeElement
+                : null;
+        await nextTick();
+        excludeModalCloseRef.value?.focus();
+    } else {
+        if (excludeModalPreviousFocus?.isConnected) {
+            excludeModalPreviousFocus.focus();
+        } else {
+            headerActionsRef.value?.focusTrigger();
+        }
+
+        excludeModalPreviousFocus = null;
+    }
+});
 
 onMounted(() => {
     document.addEventListener('keydown', handleModalKeyDown);
@@ -2396,89 +2473,95 @@ watch(tabs, (availableTabs) => {
         />
 
         <!-- Exclude Confirmation Modal -->
-        <div
-            v-if="excludeModalOpen"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="exclude-activity-title"
-            class="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/60 p-4 backdrop-blur-xs"
-            @click.self="!isUpdatingExclusion && (excludeModalOpen = false)"
-        >
+        <Teleport to="body">
             <div
-                class="w-full max-w-md rounded-xl border border-zinc-200/90 bg-white p-5 shadow-2xl dark:border-zinc-800/90 dark:bg-[#141417]"
+                v-if="excludeModalOpen"
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="exclude-activity-title"
+                class="fixed inset-0 z-50 flex items-center justify-center bg-zinc-950/60 p-4 backdrop-blur-xs"
+                @click.self="!isUpdatingExclusion && (excludeModalOpen = false)"
             >
-                <div class="flex items-start justify-between gap-3">
-                    <div class="flex items-center gap-2.5">
-                        <span
-                            class="inline-flex size-8 items-center justify-center rounded-lg bg-rose-500/10 text-rose-600 dark:text-rose-400"
-                        >
-                            <EyeOff class="size-4" />
-                        </span>
-                        <h2
-                            id="exclude-activity-title"
-                            class="text-base font-semibold text-zinc-900 dark:text-zinc-100"
-                        >
-                            Exclude activity from stats?
-                        </h2>
-                    </div>
-                    <button
-                        type="button"
-                        :disabled="isUpdatingExclusion"
-                        aria-label="Close dialog"
-                        class="cursor-pointer rounded-md p-1 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700 disabled:opacity-50 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
-                        @click="excludeModalOpen = false"
-                    >
-                        <X class="size-4" />
-                    </button>
-                </div>
-
-                <p class="mt-3 text-sm text-zinc-600 dark:text-zinc-400">
-                    <span class="font-medium text-zinc-900 dark:text-zinc-100">
-                        {{ activity.name }}
-                    </span>
-                    will be removed from all dashboards, totals, PRs, gear
-                    mileage, matched routes, and segments.
-                </p>
-
-                <ul
-                    class="mt-3 space-y-1.5 rounded-lg border border-zinc-200/80 bg-[#f7f7f5] px-3.5 py-2.5 text-xs text-zinc-600 dark:border-zinc-800/80 dark:bg-zinc-900/60 dark:text-zinc-400"
+                <div
+                    ref="excludeModalPanelRef"
+                    class="w-full max-w-md rounded-xl border border-zinc-200/90 bg-white p-5 shadow-2xl dark:border-zinc-800/90 dark:bg-[#141417]"
                 >
-                    <li>
-                        • Future Garmin syncs and file imports will skip it
-                        automatically.
-                    </li>
-                    <li>
-                        • Its telemetry is kept intact so you can inspect or
-                        restore it anytime from the Excluded filter.
-                    </li>
-                </ul>
+                    <div class="flex items-start justify-between gap-3">
+                        <div class="flex items-center gap-2.5">
+                            <span
+                                class="inline-flex size-8 items-center justify-center rounded-lg bg-rose-500/10 text-rose-600 dark:text-rose-400"
+                            >
+                                <EyeOff class="size-4" />
+                            </span>
+                            <h2
+                                id="exclude-activity-title"
+                                class="text-base font-semibold text-zinc-900 dark:text-zinc-100"
+                            >
+                                Exclude activity from stats?
+                            </h2>
+                        </div>
+                        <button
+                            ref="excludeModalCloseRef"
+                            type="button"
+                            :disabled="isUpdatingExclusion"
+                            aria-label="Close dialog"
+                            class="cursor-pointer rounded-md p-1 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700 disabled:opacity-50 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
+                            @click="excludeModalOpen = false"
+                        >
+                            <X class="size-4" />
+                        </button>
+                    </div>
 
-                <div class="mt-5 flex items-center justify-end gap-2">
-                    <button
-                        type="button"
-                        :disabled="isUpdatingExclusion"
-                        class="inline-flex h-8 cursor-pointer items-center rounded-lg border border-zinc-200/90 bg-white px-3 font-mono text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-50 disabled:opacity-60 dark:border-zinc-800/90 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
-                        @click="excludeModalOpen = false"
-                    >
-                        Cancel
-                    </button>
-                    <button
-                        type="button"
-                        :disabled="isUpdatingExclusion"
-                        class="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-rose-600 px-3 font-mono text-xs font-medium text-white transition-colors hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-rose-500 dark:hover:bg-rose-600"
-                        @click="confirmExcludeActivity"
-                    >
-                        <EyeOff class="size-3.5" />
-                        <span>
-                            {{
-                                isUpdatingExclusion
-                                    ? 'Excluding...'
-                                    : 'Exclude from stats'
-                            }}
+                    <p class="mt-3 text-sm text-zinc-600 dark:text-zinc-400">
+                        <span
+                            class="font-medium text-zinc-900 dark:text-zinc-100"
+                        >
+                            {{ activity.name }}
                         </span>
-                    </button>
+                        will be removed from all dashboards, totals, PRs, gear
+                        mileage, matched routes, and segments.
+                    </p>
+
+                    <ul
+                        class="mt-3 space-y-1.5 rounded-lg border border-zinc-200/80 bg-[#f7f7f5] px-3.5 py-2.5 text-xs text-zinc-600 dark:border-zinc-800/80 dark:bg-zinc-900/60 dark:text-zinc-400"
+                    >
+                        <li>
+                            • Future Garmin syncs and file imports will skip it
+                            automatically.
+                        </li>
+                        <li>
+                            • Its telemetry is kept intact so you can inspect or
+                            restore it anytime from the Excluded filter.
+                        </li>
+                    </ul>
+
+                    <div class="mt-5 flex items-center justify-end gap-2">
+                        <button
+                            type="button"
+                            :disabled="isUpdatingExclusion"
+                            class="inline-flex h-8 cursor-pointer items-center rounded-lg border border-zinc-200/90 bg-white px-3 font-mono text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-50 disabled:opacity-60 dark:border-zinc-800/90 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
+                            @click="excludeModalOpen = false"
+                        >
+                            Cancel
+                        </button>
+                        <button
+                            type="button"
+                            :disabled="isUpdatingExclusion"
+                            class="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-rose-600 px-3 font-mono text-xs font-medium text-white transition-colors hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-rose-500 dark:hover:bg-rose-600"
+                            @click="confirmExcludeActivity"
+                        >
+                            <EyeOff class="size-3.5" />
+                            <span>
+                                {{
+                                    isUpdatingExclusion
+                                        ? 'Excluding...'
+                                        : 'Exclude from stats'
+                                }}
+                            </span>
+                        </button>
+                    </div>
                 </div>
             </div>
-        </div>
+        </Teleport>
     </div>
 </template>

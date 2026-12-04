@@ -1,3 +1,4 @@
+import { createEquirectangularProjector } from '@/lib/geo';
 import { computeSegmentBearing } from '@/lib/wind';
 
 export interface SvgPoint {
@@ -172,45 +173,18 @@ export function computeGeoRouteArrows(
 
     const boundsSource =
         boundsVertices && boundsVertices.length > 0 ? boundsVertices : vertices;
+    const projector = createEquirectangularProjector(boundsSource, {
+        width: virtualWidth,
+        height: virtualHeight,
+        padding: virtualPadding,
+        minSpan: 1e-7,
+    });
 
-    let minLat = Number.POSITIVE_INFINITY;
-    let maxLat = Number.NEGATIVE_INFINITY;
-    let minLng = Number.POSITIVE_INFINITY;
-    let maxLng = Number.NEGATIVE_INFINITY;
-
-    for (const v of boundsSource) {
-        if (v.lat < minLat) {
-            minLat = v.lat;
-        }
-        if (v.lat > maxLat) {
-            maxLat = v.lat;
-        }
-        if (v.lng < minLng) {
-            minLng = v.lng;
-        }
-        if (v.lng > maxLng) {
-            maxLng = v.lng;
-        }
+    if (!projector) {
+        return [];
     }
 
-    const midLatRad = (((minLat + maxLat) / 2) * Math.PI) / 180;
-    const cosLat = Math.max(0.2, Math.cos(midLatRad));
-    const spanX = Math.max(1e-7, (maxLng - minLng) * cosLat);
-    const spanY = Math.max(1e-7, maxLat - minLat);
-
-    const innerW = Math.max(1, virtualWidth - virtualPadding * 2);
-    const innerH = Math.max(1, virtualHeight - virtualPadding * 2);
-    const scale = Math.min(innerW / spanX, innerH / spanY);
-
-    const drawnW = spanX * scale;
-    const drawnH = spanY * scale;
-    const offsetX = (virtualWidth - drawnW) / 2;
-    const offsetY = (virtualHeight - drawnH) / 2;
-
-    const projectLatLng = (lat: number, lng: number): SvgPoint => ({
-        x: offsetX + (lng - minLng) * cosLat * scale,
-        y: offsetY + (maxLat - lat) * scale,
-    });
+    const projectLatLng = projector.project;
 
     const projX = new Float64Array(vertices.length);
     const projY = new Float64Array(vertices.length);

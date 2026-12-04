@@ -8,6 +8,23 @@ import {
 } from '@lucide/vue';
 import { computed } from 'vue';
 import InfoPopover from '@/components/InfoPopover.vue';
+import StackedBar, {
+    type StackedBarSegment,
+} from '@/components/activities/StackedBar.vue';
+import {
+    buildHrIntensityBarSegments,
+    formatDecouplingPct,
+    formatSplitDirection,
+    getDecouplingBadge,
+    getDerivedMetricMeta,
+    getHrIntensitySegments,
+    getPacingBadge,
+    hasAnyDerivedMetrics,
+    hasDerivedDecoupling,
+    hasDerivedEfficiencyFactor,
+    hasDerivedHrSplit,
+    hasDerivedPacing,
+} from '@/lib/derivedMetrics';
 import { formatNumber } from '@/lib/format';
 import { useUnits } from '@/lib/units';
 import type { ActivityDerivedMetricsPayload } from '@/types/activity';
@@ -18,40 +35,24 @@ const props = defineProps<{
 
 const { efficiencyFactorFromMetric, efficiencyFactorUnit } = useUnits();
 
-const hasDecoupling = computed<boolean>(
-    () =>
-        props.derivedMetrics !== null &&
-        props.derivedMetrics.decoupling_pct !== null &&
-        Number.isFinite(props.derivedMetrics.decoupling_pct),
+const hasDecoupling = computed<boolean>(() =>
+    hasDerivedDecoupling(props.derivedMetrics),
 );
 
-const hasEf = computed<boolean>(
-    () =>
-        props.derivedMetrics !== null &&
-        props.derivedMetrics.efficiency_factor !== null &&
-        Number.isFinite(props.derivedMetrics.efficiency_factor),
+const hasEf = computed<boolean>(() =>
+    hasDerivedEfficiencyFactor(props.derivedMetrics),
 );
 
-const hasPacing = computed<boolean>(
-    () =>
-        props.derivedMetrics !== null &&
-        props.derivedMetrics.pacing_strategy !== null,
+const hasPacing = computed<boolean>(() =>
+    hasDerivedPacing(props.derivedMetrics),
 );
 
-const hasHrSplit = computed<boolean>(
-    () =>
-        props.derivedMetrics !== null &&
-        props.derivedMetrics.hr_low_pct !== null &&
-        props.derivedMetrics.hr_moderate_pct !== null &&
-        props.derivedMetrics.hr_high_pct !== null,
+const hasHrSplit = computed<boolean>(() =>
+    hasDerivedHrSplit(props.derivedMetrics),
 );
 
-const isVisible = computed<boolean>(
-    () =>
-        hasDecoupling.value ||
-        hasEf.value ||
-        hasPacing.value ||
-        hasHrSplit.value,
+const isVisible = computed<boolean>(() =>
+    hasAnyDerivedMetrics(props.derivedMetrics),
 );
 
 const visibleTileCount = computed<number>(
@@ -78,41 +79,12 @@ const gridColsClass = computed<string>(() => {
     return 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-4';
 });
 
-const metricMeta = computed<{
-    code: string;
-    efUnit: string;
-    subtitle: string;
-    basisDescription: string;
-}>(() => {
-    const metric = props.derivedMetrics?.decoupling_metric;
-
-    if (metric === 'power') {
-        return {
-            code: 'Pw:Hr',
-            efUnit: 'W/bpm',
-            subtitle: 'Power vs Heart Rate',
-            basisDescription: 'Normalized Power ÷ Avg HR (W/bpm)',
-        };
-    }
-
-    const paceEfUnit = efficiencyFactorUnit(metric);
-
-    if (metric === 'gap') {
-        return {
-            code: 'Pa:Hr',
-            efUnit: paceEfUnit,
-            subtitle: 'Grade-Adjusted Pace vs HR',
-            basisDescription: `Grade-Adjusted Pace ÷ Avg HR (${paceEfUnit})`,
-        };
-    }
-
-    return {
-        code: 'Spd:Hr',
-        efUnit: paceEfUnit,
-        subtitle: 'Speed vs Heart Rate',
-        basisDescription: `Raw Speed ÷ Avg HR (${paceEfUnit})`,
-    };
-});
+const metricMeta = computed(() =>
+    getDerivedMetricMeta(
+        props.derivedMetrics?.decoupling_metric,
+        efficiencyFactorUnit,
+    ),
+);
 
 function convertEfValue(value: number | null | undefined): number | null {
     return efficiencyFactorFromMetric(
@@ -121,150 +93,24 @@ function convertEfValue(value: number | null | undefined): number | null {
     );
 }
 
-const decouplingBadge = computed<{
-    label: string;
-    thresholdHint: string;
-    badgeClass: string;
-    dotClass: string;
-    valueClass: string;
-} | null>(() => {
-    const rating = props.derivedMetrics?.decoupling_rating;
+const decouplingBadge = computed(() =>
+    getDecouplingBadge(props.derivedMetrics),
+);
 
-    if (!hasDecoupling.value || !rating) {
-        return null;
-    }
+const formattedDecoupling = computed<string>(() =>
+    formatDecouplingPct(props.derivedMetrics?.decoupling_pct),
+);
 
-    const pct = props.derivedMetrics?.decoupling_pct ?? 0;
+const pacingBadge = computed(() =>
+    getPacingBadge(props.derivedMetrics?.pacing_strategy),
+);
 
-    // Strongly negative drift (HR falling vs output) usually means a skewed warm-up or HR data issue.
-    if (pct < -5) {
-        return {
-            label: 'Negative Drift',
-            thresholdHint: 'check warm-up / HR data',
-            badgeClass:
-                'border-sky-500/35 bg-sky-50 text-sky-700 dark:border-sky-500/30 dark:bg-sky-500/15 dark:text-sky-300',
-            dotClass: 'bg-sky-500',
-            valueClass: 'text-sky-700 dark:text-sky-400',
-        };
-    }
+const splitDirectionText = computed<string | null>(() =>
+    formatSplitDirection(props.derivedMetrics?.split_ratio),
+);
 
-    if (rating === 'well_coupled') {
-        return {
-            label: 'Well Coupled',
-            thresholdHint: '<5%',
-            badgeClass:
-                'border-emerald-500/35 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300',
-            dotClass: 'bg-emerald-500',
-            valueClass: 'text-emerald-700 dark:text-emerald-400',
-        };
-    }
-
-    if (rating === 'moderate_drift') {
-        return {
-            label: 'Moderate Drift',
-            thresholdHint: '5–10%',
-            badgeClass:
-                'border-amber-500/35 bg-amber-50 text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-300',
-            dotClass: 'bg-amber-500',
-            valueClass: 'text-amber-700 dark:text-amber-400',
-        };
-    }
-
-    return {
-        label: 'High Drift',
-        thresholdHint: '>10%',
-        badgeClass:
-            'border-rose-500/35 bg-rose-50 text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300',
-        dotClass: 'bg-rose-500',
-        valueClass: 'text-rose-700 dark:text-rose-400',
-    };
-});
-
-const formattedDecoupling = computed<string>(() => {
-    const val = props.derivedMetrics?.decoupling_pct;
-
-    if (val === null || val === undefined || !Number.isFinite(val)) {
-        return '—';
-    }
-
-    const prefix = val > 0 ? '+' : '';
-
-    return `${prefix}${formatNumber(val, 1)}%`;
-});
-
-const pacingBadge = computed<{
-    label: string;
-    toneClass: string;
-    icon: 'up' | 'even' | 'down';
-} | null>(() => {
-    const strategy = props.derivedMetrics?.pacing_strategy;
-
-    if (!strategy) {
-        return null;
-    }
-
-    if (strategy === 'negative_split') {
-        return {
-            label: 'Negative Split',
-            toneClass: 'text-emerald-700 dark:text-emerald-400',
-            icon: 'up',
-        };
-    }
-
-    if (strategy === 'positive_split') {
-        return {
-            label: 'Positive Split',
-            toneClass: 'text-amber-700 dark:text-amber-400',
-            icon: 'down',
-        };
-    }
-
-    return {
-        label: 'Even Split',
-        toneClass: 'text-sky-700 dark:text-sky-400',
-        icon: 'even',
-    };
-});
-
-const splitDirectionText = computed<string | null>(() => {
-    const ratio = props.derivedMetrics?.split_ratio;
-
-    if (ratio === null || ratio === undefined || !Number.isFinite(ratio)) {
-        return null;
-    }
-
-    const diffPct = (ratio - 1) * 100;
-
-    if (Math.abs(diffPct) < 0.1) {
-        return 'Even halves';
-    }
-
-    if (diffPct > 0) {
-        return `+${formatNumber(diffPct, 1)}% faster 2nd half`;
-    }
-
-    return `−${formatNumber(Math.abs(diffPct), 1)}% slower 2nd half`;
-});
-
-const hrSegments = computed<{ low: number; moderate: number; high: number }>(
-    () => {
-        const d = props.derivedMetrics;
-
-        if (
-            !d ||
-            d.hr_low_pct === null ||
-            d.hr_moderate_pct === null ||
-            d.hr_high_pct === null
-        ) {
-            return { low: 0, moderate: 0, high: 0 };
-        }
-
-        const low = Math.max(0, Math.min(100, d.hr_low_pct));
-        const moderate = Math.max(0, Math.min(100, d.hr_moderate_pct));
-        const high = Math.max(0, Math.min(100, d.hr_high_pct));
-
-        return { low, moderate, high };
-    },
+const hrBarSegments = computed<StackedBarSegment[]>(() =>
+    buildHrIntensityBarSegments(getHrIntensitySegments(props.derivedMetrics)),
 );
 </script>
 
@@ -492,42 +338,12 @@ const hrSegments = computed<{ low: number; moderate: number; high: number }>(
                     />
                 </div>
 
-                <div
-                    class="mt-2.5 flex h-2.5 w-full overflow-hidden rounded-full bg-zinc-200/80 dark:bg-zinc-800"
-                >
-                    <div
-                        v-if="hrSegments.low > 0"
-                        class="h-full bg-emerald-500"
-                        :style="{ width: `${hrSegments.low}%` }"
-                        :title="`Easy Z1–Z2: ${formatNumber(hrSegments.low, 1)}%`"
-                    />
-                    <div
-                        v-if="hrSegments.moderate > 0"
-                        class="h-full bg-amber-500"
-                        :style="{ width: `${hrSegments.moderate}%` }"
-                        :title="`Moderate Z3: ${formatNumber(hrSegments.moderate, 1)}%`"
-                    />
-                    <div
-                        v-if="hrSegments.high > 0"
-                        class="h-full bg-rose-500"
-                        :style="{ width: `${hrSegments.high}%` }"
-                        :title="`Hard Z4–Z5: ${formatNumber(hrSegments.high, 1)}%`"
-                    />
-                </div>
-
-                <div
-                    class="mt-2 flex items-center justify-between gap-1 font-mono text-[10px] tabular-nums"
-                >
-                    <span class="text-emerald-700 dark:text-emerald-400">
-                        Z1–2 {{ Math.round(hrSegments.low) }}%
-                    </span>
-                    <span class="text-amber-700 dark:text-amber-400">
-                        Z3 {{ Math.round(hrSegments.moderate) }}%
-                    </span>
-                    <span class="text-rose-700 dark:text-rose-400">
-                        Z4–5 {{ Math.round(hrSegments.high) }}%
-                    </span>
-                </div>
+                <StackedBar
+                    :segments="hrBarSegments"
+                    :show-dots="false"
+                    legend-class="mt-2 flex items-center justify-between gap-1 font-mono text-[10px] tabular-nums"
+                    class="mt-2.5"
+                />
             </div>
         </div>
     </section>

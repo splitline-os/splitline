@@ -20,7 +20,12 @@ import BaseChart, {
 import DateRangeControl, {
     type DateRangePreset,
 } from '@/components/DateRangeControl.vue';
+import SportFilterPills from '@/components/SportFilterPills.vue';
 import { useChartTheme } from '@/composables/useChartTheme';
+import {
+    buildDateWindowQuery,
+    useDateWindowFilter,
+} from '@/composables/useDateWindowFilter';
 import { windPillClass } from '@/lib/badges';
 import {
     formatNumber,
@@ -88,21 +93,6 @@ const weatherScatterY = ref<'efficiency_factor' | 'decoupling_pct'>(
 
 const recoveryView = ref<'time' | 'intensity'>('time');
 
-interface SportPill {
-    value: string;
-    label: string;
-    accentHex: string | null;
-}
-
-const sportPills = computed<SportPill[]>(() => [
-    { value: 'all', label: 'All Sports', accentHex: null },
-    ...props.available_sports.map((sport) => ({
-        value: sport.key,
-        label: sport.short_label || sport.label,
-        accentHex: sport.accent_hex,
-    })),
-]);
-
 const activeSportMeta = computed(() =>
     props.filters.sport === 'all' ? null : getSportMeta(props.filters.sport),
 );
@@ -117,18 +107,6 @@ const usePaceFormat = computed<boolean>(
         activeSportMeta.value !== null &&
         activeSportMeta.value.metric_mode === 'pace',
 );
-
-function isSportActive(value: string): boolean {
-    if (value === 'all') {
-        return props.filters.sport === 'all';
-    }
-
-    return (
-        props.filters.sport === value ||
-        (props.filters.sport !== 'all' &&
-            getSportMeta(props.filters.sport).key === value)
-    );
-}
 
 interface QueryOverrides {
     sport?: string;
@@ -158,21 +136,18 @@ function buildQuery(overrides: QueryOverrides = {}): Record<string, string> {
         query.sport = nextSport;
     }
 
-    if (nextRange && nextRange !== '1y') {
-        query.range = nextRange;
-    }
-
-    if (nextRange === 'custom') {
-        if (nextFrom) {
-            query.from = nextFrom;
-        }
-
-        if (nextTo) {
-            query.to = nextTo;
-        }
-    } else if (nextRange !== 'all' && nextEnd) {
-        query.end = nextEnd;
-    }
+    Object.assign(
+        query,
+        buildDateWindowQuery(
+            {
+                range: nextRange,
+                end: nextEnd,
+                from: nextFrom,
+                to: nextTo,
+            },
+            { defaultRange: '1y' },
+        ),
+    );
 
     return query;
 }
@@ -184,29 +159,25 @@ function navigate(overrides: QueryOverrides): void {
     });
 }
 
-function selectSport(sport: string): void {
-    navigate({ sport });
+function selectSport(sport: string | null): void {
+    navigate({ sport: sport ?? 'all' });
 }
 
-function selectPreset(range: string): void {
-    navigate({ range, end: null, from: null, to: null });
-}
-
-function stepWindow(end: string | null): void {
-    navigate({ end });
-}
-
-function applyCustomRange(payload: {
-    from: string | null;
-    to: string | null;
-}): void {
-    navigate({
-        range: 'custom',
-        end: null,
-        from: payload.from,
-        to: payload.to,
-    });
-}
+const {
+    selectPreset,
+    step: stepWindow,
+    applyCustom: applyCustomRange,
+} = useDateWindowFilter({
+    window: () => props.dateWindow,
+    defaultRange: '1y',
+    onNavigate: (_query, next) =>
+        navigate({
+            range: next.range,
+            end: next.end,
+            from: next.from,
+            to: next.to,
+        }),
+});
 
 function resetFilters(): void {
     router.get(
@@ -429,12 +400,7 @@ function handleSleepChartClick(payload: ChartPointClickPayload): void {
 }
 
 const sleepChartOption = computed<EChartsOption>(() => {
-    const monoFont = theme.fontFamilyMono;
-    const axisLabelStyle = {
-        color: theme.mutedColor.value,
-        fontFamily: monoFont,
-        fontSize: 11,
-    };
+    const axisLabelStyle = theme.axisLabelStyle();
 
     if (sleepView.value === 'scatter') {
         const points = sleepScatterPoints.value;
@@ -486,12 +452,7 @@ const sleepChartOption = computed<EChartsOption>(() => {
                 nameTextStyle: axisLabelStyle,
                 axisLine: { lineStyle: { color: theme.gridLineColor.value } },
                 axisLabel: axisLabelStyle,
-                splitLine: {
-                    lineStyle: {
-                        color: theme.gridLineColor.value,
-                        type: 'dashed',
-                    },
-                },
+                splitLine: theme.splitLineStyle({ type: 'dashed' }),
             },
             yAxis: {
                 type: 'value',
@@ -502,7 +463,7 @@ const sleepChartOption = computed<EChartsOption>(() => {
                 nameGap: 12,
                 nameTextStyle: { ...axisLabelStyle, align: 'left' },
                 axisLabel: axisLabelStyle,
-                splitLine: { lineStyle: { color: theme.gridLineColor.value } },
+                splitLine: theme.splitLineStyle(),
             },
             series: [
                 {
@@ -542,20 +503,15 @@ const sleepChartOption = computed<EChartsOption>(() => {
             bottom: 14,
             containLabel: true,
         },
-        legend: {
-            top: 0,
-            left: 0,
-            icon: 'roundRect',
-            itemWidth: 10,
-            itemHeight: 6,
-            textStyle: axisLabelStyle,
-        },
+        legend: theme.baseLegend(),
         tooltip: {
             trigger: 'axis',
             axisPointer: { type: 'shadow' },
             formatter: (params: unknown) => {
-                const list = Array.isArray(params) ? params : [params];
-                const first = list[0] as { dataIndex?: number } | undefined;
+                const list = theme.normalizeTooltipParams<{
+                    dataIndex?: number;
+                }>(params);
+                const first = list[0];
                 const bucket =
                     first?.dataIndex !== undefined
                         ? buckets[first.dataIndex]
@@ -588,7 +544,7 @@ const sleepChartOption = computed<EChartsOption>(() => {
                 nameGap: 12,
                 nameTextStyle: { ...axisLabelStyle, align: 'left' },
                 axisLabel: axisLabelStyle,
-                splitLine: { lineStyle: { color: theme.gridLineColor.value } },
+                splitLine: theme.splitLineStyle(),
             },
             {
                 type: 'value',
@@ -596,7 +552,7 @@ const sleepChartOption = computed<EChartsOption>(() => {
                 nameGap: 12,
                 nameTextStyle: { ...axisLabelStyle, align: 'right' },
                 axisLabel: axisLabelStyle,
-                splitLine: { show: false },
+                splitLine: theme.splitLineStyle({ show: false }),
             },
         ],
         series: [
@@ -650,12 +606,7 @@ function handleHrvChartClick(payload: ChartPointClickPayload): void {
 }
 
 const hrvChartOption = computed<EChartsOption>(() => {
-    const monoFont = theme.fontFamilyMono;
-    const axisLabelStyle = {
-        color: theme.mutedColor.value,
-        fontFamily: monoFont,
-        fontSize: 11,
-    };
+    const axisLabelStyle = theme.axisLabelStyle();
 
     if (hrvView.value === 'scatter') {
         const points = hrvScatterPoints.value;
@@ -704,12 +655,7 @@ const hrvChartOption = computed<EChartsOption>(() => {
                 nameTextStyle: axisLabelStyle,
                 axisLine: { lineStyle: { color: theme.gridLineColor.value } },
                 axisLabel: axisLabelStyle,
-                splitLine: {
-                    lineStyle: {
-                        color: theme.gridLineColor.value,
-                        type: 'dashed',
-                    },
-                },
+                splitLine: theme.splitLineStyle({ type: 'dashed' }),
             },
             yAxis: {
                 type: 'value',
@@ -720,7 +666,7 @@ const hrvChartOption = computed<EChartsOption>(() => {
                 nameGap: 12,
                 nameTextStyle: { ...axisLabelStyle, align: 'left' },
                 axisLabel: axisLabelStyle,
-                splitLine: { lineStyle: { color: theme.gridLineColor.value } },
+                splitLine: theme.splitLineStyle(),
             },
             series: [
                 {
@@ -758,20 +704,15 @@ const hrvChartOption = computed<EChartsOption>(() => {
             bottom: 14,
             containLabel: true,
         },
-        legend: {
-            top: 0,
-            left: 0,
-            icon: 'roundRect',
-            itemWidth: 10,
-            itemHeight: 6,
-            textStyle: axisLabelStyle,
-        },
+        legend: theme.baseLegend(),
         tooltip: {
             trigger: 'axis',
             axisPointer: { type: 'shadow' },
             formatter: (params: unknown) => {
-                const list = Array.isArray(params) ? params : [params];
-                const first = list[0] as { dataIndex?: number } | undefined;
+                const list = theme.normalizeTooltipParams<{
+                    dataIndex?: number;
+                }>(params);
+                const first = list[0];
                 const bucket =
                     first?.dataIndex !== undefined
                         ? buckets[first.dataIndex]
@@ -805,7 +746,7 @@ const hrvChartOption = computed<EChartsOption>(() => {
                 nameGap: 12,
                 nameTextStyle: { ...axisLabelStyle, align: 'left' },
                 axisLabel: axisLabelStyle,
-                splitLine: { lineStyle: { color: theme.gridLineColor.value } },
+                splitLine: theme.splitLineStyle(),
             },
             {
                 type: 'value',
@@ -813,7 +754,7 @@ const hrvChartOption = computed<EChartsOption>(() => {
                 nameGap: 12,
                 nameTextStyle: { ...axisLabelStyle, align: 'right' },
                 axisLabel: axisLabelStyle,
-                splitLine: { show: false },
+                splitLine: theme.splitLineStyle({ show: false }),
             },
         ],
         series: [
@@ -887,12 +828,7 @@ function tempPointColor(tempC: number): string {
 }
 
 const weatherChartOption = computed<EChartsOption>(() => {
-    const monoFont = theme.fontFamilyMono;
-    const axisLabelStyle = {
-        color: theme.mutedColor.value,
-        fontFamily: monoFont,
-        fontSize: 11,
-    };
+    const axisLabelStyle = theme.axisLabelStyle();
 
     if (weatherView.value === 'scatter') {
         const points = weatherScatterPoints.value;
@@ -943,12 +879,7 @@ const weatherChartOption = computed<EChartsOption>(() => {
                 nameTextStyle: axisLabelStyle,
                 axisLine: { lineStyle: { color: theme.gridLineColor.value } },
                 axisLabel: axisLabelStyle,
-                splitLine: {
-                    lineStyle: {
-                        color: theme.gridLineColor.value,
-                        type: 'dashed',
-                    },
-                },
+                splitLine: theme.splitLineStyle({ type: 'dashed' }),
             },
             yAxis: {
                 type: 'value',
@@ -959,7 +890,7 @@ const weatherChartOption = computed<EChartsOption>(() => {
                 nameGap: 12,
                 nameTextStyle: { ...axisLabelStyle, align: 'left' },
                 axisLabel: axisLabelStyle,
-                splitLine: { lineStyle: { color: theme.gridLineColor.value } },
+                splitLine: theme.splitLineStyle(),
             },
             series: [
                 {
@@ -999,20 +930,15 @@ const weatherChartOption = computed<EChartsOption>(() => {
             bottom: 14,
             containLabel: true,
         },
-        legend: {
-            top: 0,
-            left: 0,
-            icon: 'roundRect',
-            itemWidth: 10,
-            itemHeight: 6,
-            textStyle: axisLabelStyle,
-        },
+        legend: theme.baseLegend(),
         tooltip: {
             trigger: 'axis',
             axisPointer: { type: 'shadow' },
             formatter: (params: unknown) => {
-                const list = Array.isArray(params) ? params : [params];
-                const first = list[0] as { dataIndex?: number } | undefined;
+                const list = theme.normalizeTooltipParams<{
+                    dataIndex?: number;
+                }>(params);
+                const first = list[0];
                 const bucket =
                     first?.dataIndex !== undefined
                         ? buckets[first.dataIndex]
@@ -1059,7 +985,7 @@ const weatherChartOption = computed<EChartsOption>(() => {
                 nameGap: 12,
                 nameTextStyle: { ...axisLabelStyle, align: 'left' },
                 axisLabel: axisLabelStyle,
-                splitLine: { lineStyle: { color: theme.gridLineColor.value } },
+                splitLine: theme.splitLineStyle(),
             },
             {
                 type: 'value',
@@ -1067,7 +993,7 @@ const weatherChartOption = computed<EChartsOption>(() => {
                 nameGap: 12,
                 nameTextStyle: { ...axisLabelStyle, align: 'right' },
                 axisLabel: axisLabelStyle,
-                splitLine: { show: false },
+                splitLine: theme.splitLineStyle({ show: false }),
             },
         ],
         series: [
@@ -1114,12 +1040,7 @@ const weatherChartOption = computed<EChartsOption>(() => {
 // Panel 4: Evening Workouts -> Overnight Recovery
 // =========================================================================
 const recoveryChartOption = computed<EChartsOption>(() => {
-    const monoFont = theme.fontFamilyMono;
-    const axisLabelStyle = {
-        color: theme.mutedColor.value,
-        fontFamily: monoFont,
-        fontSize: 11,
-    };
+    const axisLabelStyle = theme.axisLabelStyle();
 
     const buckets =
         recoveryView.value === 'intensity'
@@ -1135,20 +1056,15 @@ const recoveryChartOption = computed<EChartsOption>(() => {
             bottom: 14,
             containLabel: true,
         },
-        legend: {
-            top: 0,
-            left: 0,
-            icon: 'roundRect',
-            itemWidth: 10,
-            itemHeight: 6,
-            textStyle: axisLabelStyle,
-        },
+        legend: theme.baseLegend(),
         tooltip: {
             trigger: 'axis',
             axisPointer: { type: 'shadow' },
             formatter: (params: unknown) => {
-                const list = Array.isArray(params) ? params : [params];
-                const first = list[0] as { dataIndex?: number } | undefined;
+                const list = theme.normalizeTooltipParams<{
+                    dataIndex?: number;
+                }>(params);
+                const first = list[0];
                 const bucket =
                     first?.dataIndex !== undefined
                         ? buckets[first.dataIndex]
@@ -1181,7 +1097,7 @@ const recoveryChartOption = computed<EChartsOption>(() => {
                 nameGap: 12,
                 nameTextStyle: { ...axisLabelStyle, align: 'left' },
                 axisLabel: axisLabelStyle,
-                splitLine: { lineStyle: { color: theme.gridLineColor.value } },
+                splitLine: theme.splitLineStyle(),
             },
             {
                 type: 'value',
@@ -1190,7 +1106,7 @@ const recoveryChartOption = computed<EChartsOption>(() => {
                 nameGap: 12,
                 nameTextStyle: { ...axisLabelStyle, align: 'right' },
                 axisLabel: axisLabelStyle,
-                splitLine: { show: false },
+                splitLine: theme.splitLineStyle({ show: false }),
             },
         ],
         series: [
@@ -1266,12 +1182,7 @@ const recoveryMatrixRows = computed(() => {
 // =========================================================================
 const dayOfWeekChartOption = computed<EChartsOption>(() => {
     const buckets = props.schedule_patterns.by_day_of_week;
-    const monoFont = theme.fontFamilyMono;
-    const axisLabelStyle = {
-        color: theme.mutedColor.value,
-        fontFamily: monoFont,
-        fontSize: 11,
-    };
+    const axisLabelStyle = theme.axisLabelStyle();
 
     return {
         animation: false,
@@ -1282,20 +1193,15 @@ const dayOfWeekChartOption = computed<EChartsOption>(() => {
             bottom: 12,
             containLabel: true,
         },
-        legend: {
-            top: 0,
-            left: 0,
-            icon: 'roundRect',
-            itemWidth: 10,
-            itemHeight: 6,
-            textStyle: axisLabelStyle,
-        },
+        legend: theme.baseLegend(),
         tooltip: {
             trigger: 'axis',
             axisPointer: { type: 'shadow' },
             formatter: (params: unknown) => {
-                const list = Array.isArray(params) ? params : [params];
-                const first = list[0] as { dataIndex?: number } | undefined;
+                const list = theme.normalizeTooltipParams<{
+                    dataIndex?: number;
+                }>(params);
+                const first = list[0];
                 const bucket =
                     first?.dataIndex !== undefined
                         ? buckets[first.dataIndex]
@@ -1328,7 +1234,7 @@ const dayOfWeekChartOption = computed<EChartsOption>(() => {
                 nameGap: 12,
                 nameTextStyle: { ...axisLabelStyle, align: 'left' },
                 axisLabel: axisLabelStyle,
-                splitLine: { lineStyle: { color: theme.gridLineColor.value } },
+                splitLine: theme.splitLineStyle(),
             },
             {
                 type: 'value',
@@ -1337,7 +1243,7 @@ const dayOfWeekChartOption = computed<EChartsOption>(() => {
                 nameGap: 12,
                 nameTextStyle: { ...axisLabelStyle, align: 'right' },
                 axisLabel: axisLabelStyle,
-                splitLine: { show: false },
+                splitLine: theme.splitLineStyle({ show: false }),
             },
         ],
         series: [
@@ -1370,12 +1276,7 @@ const dayOfWeekChartOption = computed<EChartsOption>(() => {
 
 const timeOfDayChartOption = computed<EChartsOption>(() => {
     const buckets = props.schedule_patterns.by_time_of_day;
-    const monoFont = theme.fontFamilyMono;
-    const axisLabelStyle = {
-        color: theme.mutedColor.value,
-        fontFamily: monoFont,
-        fontSize: 11,
-    };
+    const axisLabelStyle = theme.axisLabelStyle();
 
     return {
         animation: false,
@@ -1386,20 +1287,15 @@ const timeOfDayChartOption = computed<EChartsOption>(() => {
             bottom: 12,
             containLabel: true,
         },
-        legend: {
-            top: 0,
-            left: 0,
-            icon: 'roundRect',
-            itemWidth: 10,
-            itemHeight: 6,
-            textStyle: axisLabelStyle,
-        },
+        legend: theme.baseLegend(),
         tooltip: {
             trigger: 'axis',
             axisPointer: { type: 'shadow' },
             formatter: (params: unknown) => {
-                const list = Array.isArray(params) ? params : [params];
-                const first = list[0] as { dataIndex?: number } | undefined;
+                const list = theme.normalizeTooltipParams<{
+                    dataIndex?: number;
+                }>(params);
+                const first = list[0];
                 const bucket =
                     first?.dataIndex !== undefined
                         ? buckets[first.dataIndex]
@@ -1436,7 +1332,7 @@ const timeOfDayChartOption = computed<EChartsOption>(() => {
                 nameGap: 12,
                 nameTextStyle: { ...axisLabelStyle, align: 'left' },
                 axisLabel: axisLabelStyle,
-                splitLine: { lineStyle: { color: theme.gridLineColor.value } },
+                splitLine: theme.splitLineStyle(),
             },
             {
                 type: 'value',
@@ -1445,7 +1341,7 @@ const timeOfDayChartOption = computed<EChartsOption>(() => {
                 nameGap: 12,
                 nameTextStyle: { ...axisLabelStyle, align: 'right' },
                 axisLabel: axisLabelStyle,
-                splitLine: { show: false },
+                splitLine: theme.splitLineStyle({ show: false }),
             },
         ],
         series: [
@@ -1517,39 +1413,15 @@ function windBadgeTone(key: string): string {
         <section
             class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-zinc-200/90 bg-white p-3.5 dark:border-zinc-800/90 dark:bg-[#141417]"
         >
-            <div
-                class="flex flex-wrap items-center gap-1.5"
-                role="group"
+            <SportFilterPills
+                :options="available_sports"
+                :selected="filters.sport"
+                all-label="All Sports"
+                size="md"
+                label-mode="short"
                 aria-label="Filter insights by sport"
-            >
-                <button
-                    v-for="pill in sportPills"
-                    :key="pill.value"
-                    type="button"
-                    class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-mono text-[11px] font-medium transition-colors"
-                    :class="
-                        isSportActive(pill.value)
-                            ? 'border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950'
-                            : 'border-zinc-200/90 bg-white text-zinc-600 hover:border-zinc-300 hover:text-zinc-950 dark:border-zinc-800/90 dark:bg-zinc-900/50 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:text-zinc-100'
-                    "
-                    @click="selectSport(pill.value)"
-                >
-                    <span
-                        class="size-1.5 rounded-full"
-                        :class="
-                            pill.accentHex
-                                ? undefined
-                                : 'bg-zinc-400 dark:bg-zinc-500'
-                        "
-                        :style="
-                            pill.accentHex
-                                ? { backgroundColor: pill.accentHex }
-                                : undefined
-                        "
-                    />
-                    <span>{{ pill.label }}</span>
-                </button>
-            </div>
+                @select="selectSport"
+            />
 
             <button
                 v-if="hasActiveFilter"

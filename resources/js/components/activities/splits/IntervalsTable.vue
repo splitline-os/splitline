@@ -218,7 +218,14 @@ const columns = computed(() => {
                 <tr
                     v-for="row in mappedIntervals"
                     :key="row.key"
-                    class="cursor-pointer transition-colors"
+                    tabindex="0"
+                    :aria-current="
+                        selectedRowKey === row.rowKey ? 'true' : undefined
+                    "
+                    :data-selected="
+                        selectedRowKey === row.rowKey ? 'true' : undefined
+                    "
+                    class="cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-zinc-500 focus-visible:[&>td]:ring-1 focus-visible:[&>td]:ring-zinc-500 focus-visible:[&>td]:ring-inset"
                     :class="
                         selectedRowKey === row.rowKey
                             ? 'bg-orange-500/10 dark:bg-orange-500/15'
@@ -226,6 +233,24 @@ const columns = computed(() => {
                     "
                     title="Click to highlight on map and charts"
                     @click="
+                        emit('toggleRow', {
+                            rowKey: row.rowKey,
+                            startTime: row.startTime,
+                            endTime: row.endTime,
+                            label: row.rangeLabel,
+                        })
+                    "
+                    @keydown.enter.self.prevent="
+                        !$event.repeat &&
+                        emit('toggleRow', {
+                            rowKey: row.rowKey,
+                            startTime: row.startTime,
+                            endTime: row.endTime,
+                            label: row.rangeLabel,
+                        })
+                    "
+                    @keydown.space.self.prevent="
+                        !$event.repeat &&
                         emit('toggleRow', {
                             rowKey: row.rowKey,
                             startTime: row.startTime,

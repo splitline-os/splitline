@@ -19,6 +19,8 @@ import type { EChartsOption } from 'echarts';
 import { computed, nextTick, ref, watch } from 'vue';
 import { toast } from 'vue-sonner';
 import InfoPopover from '@/components/InfoPopover.vue';
+import InlineConfirmButton from '@/components/InlineConfirmButton.vue';
+import OsmAttributionFooter from '@/components/OsmAttributionFooter.vue';
 import BaseChart, {
     type ChartPointClickPayload,
 } from '@/components/charts/BaseChart.vue';
@@ -304,8 +306,10 @@ const elevationProfileOption = computed<EChartsOption>(() => {
         tooltip: {
             trigger: 'axis',
             formatter: (params: unknown) => {
-                const list = Array.isArray(params) ? params : [params];
-                const first = list[0] as { dataIndex?: number } | undefined;
+                const list = theme.normalizeTooltipParams<{
+                    dataIndex?: number;
+                }>(params);
+                const first = list[0];
                 const idx = first?.dataIndex;
 
                 if (idx === undefined || !rows[idx]) {
@@ -332,36 +336,22 @@ const elevationProfileOption = computed<EChartsOption>(() => {
             name: distanceUnit.value,
             nameLocation: 'middle',
             nameGap: 18,
-            nameTextStyle: {
-                color: theme.mutedColor.value,
-                fontFamily: theme.fontFamilyMono,
-                fontSize: 10,
-            },
+            nameTextStyle: theme.axisLabelStyle({ fontSize: 10 }),
             axisLine: { lineStyle: { color: theme.gridLineColor.value } },
-            splitLine: { show: false },
-            axisLabel: {
-                color: theme.mutedColor.value,
-                fontFamily: theme.fontFamilyMono,
-                fontSize: 10,
-            },
+            splitLine: theme.splitLineStyle({ show: false }),
+            axisLabel: theme.axisLabelStyle({ fontSize: 10 }),
         },
         yAxis: {
             type: 'value',
             scale: true,
             name: elevationUnit.value,
             nameGap: 12,
-            nameTextStyle: {
-                color: theme.mutedColor.value,
-                fontFamily: theme.fontFamilyMono,
+            nameTextStyle: theme.axisLabelStyle({
                 fontSize: 10,
                 align: 'left',
-            },
-            splitLine: { lineStyle: { color: theme.gridLineColor.value } },
-            axisLabel: {
-                color: theme.mutedColor.value,
-                fontFamily: theme.fontFamilyMono,
-                fontSize: 10,
-            },
+            }),
+            splitLine: theme.splitLineStyle(),
+            axisLabel: theme.axisLabelStyle({ fontSize: 10 }),
         },
         series: [
             {
@@ -431,24 +421,14 @@ const progressionOption = computed<EChartsOption>(() => {
             bottom: 12,
             containLabel: true,
         },
-        legend: {
-            top: 0,
-            left: 0,
-            padding: [0, 0, 0, 0],
-            icon: 'roundRect',
-            itemWidth: 10,
-            itemHeight: 6,
-            textStyle: {
-                color: theme.mutedColor.value,
-                fontFamily: theme.fontFamilyMono,
-                fontSize: 11,
-            },
-        },
+        legend: theme.baseLegend(),
         tooltip: {
             trigger: 'axis',
             formatter: (params: unknown) => {
-                const list = Array.isArray(params) ? params : [params];
-                const first = list[0] as { dataIndex?: number } | undefined;
+                const list = theme.normalizeTooltipParams<{
+                    dataIndex?: number;
+                }>(params);
+                const first = list[0];
                 const idx = first?.dataIndex;
 
                 if (idx === undefined || !rows[idx]) {
@@ -496,11 +476,7 @@ const progressionOption = computed<EChartsOption>(() => {
             data: labels,
             axisLine: { lineStyle: { color: theme.gridLineColor.value } },
             axisTick: { show: false },
-            axisLabel: {
-                color: theme.mutedColor.value,
-                fontFamily: theme.fontFamilyMono,
-                fontSize: 10,
-            },
+            axisLabel: theme.axisLabelStyle({ fontSize: 10 }),
         },
         yAxis: [
             {
@@ -509,19 +485,15 @@ const progressionOption = computed<EChartsOption>(() => {
                 scale: true,
                 name: 'Time (faster ↑)',
                 nameGap: 14,
-                nameTextStyle: {
-                    color: theme.mutedColor.value,
-                    fontFamily: theme.fontFamilyMono,
+                nameTextStyle: theme.axisLabelStyle({
                     fontSize: 10,
                     align: 'left',
-                },
-                splitLine: { lineStyle: { color: theme.gridLineColor.value } },
-                axisLabel: {
-                    color: theme.mutedColor.value,
-                    fontFamily: theme.fontFamilyMono,
+                }),
+                splitLine: theme.splitLineStyle(),
+                axisLabel: theme.axisLabelStyle({
                     fontSize: 10,
                     formatter: (val: number) => formatDurationClock(val),
-                },
+                }),
             },
             ...(hasVam
                 ? [
@@ -530,18 +502,16 @@ const progressionOption = computed<EChartsOption>(() => {
                           scale: true,
                           name: `VAM (${vamUnit.value})`,
                           nameGap: 14,
-                          nameTextStyle: {
+                          nameTextStyle: theme.axisLabelStyle({
                               color: '#f59e0b',
-                              fontFamily: theme.fontFamilyMono,
                               fontSize: 10,
                               align: 'right' as const,
-                          },
-                          splitLine: { show: false },
-                          axisLabel: {
+                          }),
+                          splitLine: theme.splitLineStyle({ show: false }),
+                          axisLabel: theme.axisLabelStyle({
                               color: '#f59e0b',
-                              fontFamily: theme.fontFamilyMono,
                               fontSize: 10,
-                          },
+                          }),
                       },
                   ]
                 : []),
@@ -694,31 +664,15 @@ function onProgressionClick(payload: ChartPointClickPayload): void {
                                 <Trash2 class="size-3.5" />
                             </button>
                         </template>
-                        <div
+                        <InlineConfirmButton
                             v-else
-                            class="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-1"
-                        >
-                            <span
-                                class="font-mono text-[11px] font-medium text-rose-700 dark:text-rose-300"
-                            >
-                                Delete?
-                            </span>
-                            <button
-                                type="button"
-                                :disabled="isDeleting"
-                                class="cursor-pointer rounded bg-rose-600 px-2 py-0.5 font-mono text-[10px] font-medium text-white hover:bg-rose-700 disabled:opacity-60"
-                                @click="confirmDeleteSegment"
-                            >
-                                {{ isDeleting ? 'Deleting...' : 'Confirm' }}
-                            </button>
-                            <button
-                                type="button"
-                                class="cursor-pointer rounded px-1.5 py-0.5 font-mono text-[10px] text-zinc-600 hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-zinc-100"
-                                @click="confirmingDelete = false"
-                            >
-                                Cancel
-                            </button>
-                        </div>
+                            prompt="Delete?"
+                            :busy="isDeleting"
+                            busy-label="Deleting..."
+                            framed
+                            @confirm="confirmDeleteSegment"
+                            @cancel="confirmingDelete = false"
+                        />
                     </div>
 
                     <p
@@ -1301,18 +1255,6 @@ function onProgressionClick(payload: ChartPointClickPayload): void {
         </section>
 
         <!-- ODbL Attribution Footer -->
-        <footer
-            class="pt-2 text-right font-mono text-[11px] text-zinc-500 dark:text-zinc-400"
-        >
-            Place names &copy;
-            <a
-                href="https://www.openstreetmap.org/copyright"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="underline decoration-zinc-300 underline-offset-2 transition-colors hover:text-zinc-700 dark:decoration-zinc-700 dark:hover:text-zinc-200"
-            >
-                OpenStreetMap contributors (ODbL)
-            </a>
-        </footer>
+        <OsmAttributionFooter class="pt-2" />
     </div>
 </template>

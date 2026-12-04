@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\AwaitingGeocoding;
 use Carbon\CarbonImmutable;
 use Database\Factories\RouteClusterFactory;
 use Illuminate\Database\Eloquent\Builder;
@@ -42,6 +43,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  */
 class RouteCluster extends Model
 {
+    use AwaitingGeocoding;
+
     /** @use HasFactory<RouteClusterFactory> */
     use HasFactory;
 
@@ -138,23 +141,15 @@ class RouteCluster extends Model
     }
 
     /**
-     * Scope matched routes that are not yet geocoded and have not had a reverse-geocoding attempt
-     * within the configured retry window.
+     * Restrict awaiting-geocoding queries to matched routes that have not been geocoded yet.
      *
      * @param  Builder<self>  $query
      * @return Builder<self>
      */
-    public function scopeAwaitingGeocoding(Builder $query): Builder
+    protected function applyAwaitingGeocodingConstraints(Builder $query): Builder
     {
-        $retryCutoff = CarbonImmutable::now('UTC')->subDays(max(1, (int) config('services.nominatim.retry_failed_days', 7)));
-
         return $query
             ->matched()
-            ->whereNull('geocoded_at')
-            ->where(function (Builder $attemptQuery) use ($retryCutoff): void {
-                $attemptQuery
-                    ->whereNull('geocode_attempted_at')
-                    ->orWhere('geocode_attempted_at', '<', $retryCutoff);
-            });
+            ->whereNull($this->qualifyColumn('geocoded_at'));
     }
 }

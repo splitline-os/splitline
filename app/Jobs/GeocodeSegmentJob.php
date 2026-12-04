@@ -3,55 +3,28 @@
 namespace App\Jobs;
 
 use App\Models\Segment;
-use App\Services\Geocoding\Exceptions\GeocodingUnavailableException;
 use App\Services\Geocoding\ReverseGeocodingService;
-use DateTimeInterface;
-use Illuminate\Contracts\Queue\ShouldBeUnique;
-use Illuminate\Contracts\Queue\ShouldQueue;
-use Illuminate\Foundation\Queue\Queueable;
 
-class GeocodeSegmentJob implements ShouldBeUnique, ShouldQueue
+class GeocodeSegmentJob extends GeocodeModelJob
 {
-    use Queueable;
-
-    public const string QUEUE = GeocodeRouteClusterJob::QUEUE;
-
-    /**
-     * Fail after this many unhandled exceptions; provider cooldown releases do not count.
-     */
-    public int $maxExceptions = 3;
-
-    public int $uniqueFor = 14400;
-
-    /**
-     * @var list<int>
-     */
-    public array $backoff = [15, 30, 60, 120];
-
     public function __construct(
         public readonly int $segmentId,
-        public readonly bool $force = false,
+        bool $force = false,
     ) {
-        $this->onQueue(self::QUEUE);
+        parent::__construct($force);
     }
 
-    /**
-     * Allow provider cooldown releases to keep retrying for a day instead of exhausting a fixed attempt count.
-     */
-    public function retryUntil(): DateTimeInterface
+    protected function uniquePrefix(): string
     {
-        return now()->addDay();
+        return 'segment';
     }
 
-    public function uniqueId(): string
+    protected function targetModelId(): int
     {
-        return "segment:{$this->segmentId}:".($this->force ? '1' : '0');
+        return $this->segmentId;
     }
 
-    /**
-     * Execute the job.
-     */
-    public function handle(ReverseGeocodingService $service): void
+    protected function enrich(ReverseGeocodingService $service): void
     {
         $segment = Segment::query()->find($this->segmentId);
 
@@ -59,16 +32,6 @@ class GeocodeSegmentJob implements ShouldBeUnique, ShouldQueue
             return;
         }
 
-        try {
-            $service->enrichSegment($segment, force: $this->force);
-        } catch (GeocodingUnavailableException $exception) {
-            if ($this->job !== null) {
-                $this->release($exception->retryAfterSeconds);
-
-                return;
-            }
-
-            throw $exception;
-        }
+        $service->enrichSegment($segment, force: $this->force);
     }
 }

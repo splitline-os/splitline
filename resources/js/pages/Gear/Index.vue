@@ -22,7 +22,8 @@ import {
     Zap,
 } from '@lucide/vue';
 import type { Component } from 'vue';
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
+import InlineConfirmButton from '@/components/InlineConfirmButton.vue';
 import {
     formatDurationClock,
     formatNumber,
@@ -121,6 +122,9 @@ const expandedIds = ref<number[]>([]);
 const pendingDeleteId = ref<number | null>(null);
 const busyItemId = ref<number | null>(null);
 
+watch(activeTab, () => {
+    pendingDeleteId.value = null;
+});
 const form = useForm<{
     name: string;
     brand: string;
@@ -1361,23 +1365,15 @@ function activitySportAccentHex(activity: GearRecentActivity): string {
                         </button>
 
                         <div class="flex flex-wrap items-center gap-1.5">
-                            <template v-if="pendingDeleteId === item.id">
-                                <button
-                                    type="button"
-                                    class="inline-flex cursor-pointer items-center rounded-md border border-zinc-200 bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-600 transition-colors hover:bg-zinc-50 dark:border-zinc-800 dark:bg-zinc-900/60 dark:text-zinc-400 dark:hover:bg-zinc-800"
-                                    @click="pendingDeleteId = null"
-                                >
-                                    Cancel
-                                </button>
-                                <button
-                                    type="button"
-                                    :disabled="busyItemId === item.id"
-                                    class="inline-flex cursor-pointer items-center gap-1 rounded-md border border-transparent bg-rose-600 px-2.5 py-1 text-[11px] font-medium text-white transition-colors hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-60"
-                                    @click="confirmDelete(item)"
-                                >
-                                    Confirm Delete
-                                </button>
-                            </template>
+                            <InlineConfirmButton
+                                v-if="pendingDeleteId === item.id"
+                                size="sm"
+                                :busy="busyItemId === item.id"
+                                confirm-label="Confirm Delete"
+                                busy-label="Deleting..."
+                                @confirm="confirmDelete(item)"
+                                @cancel="pendingDeleteId = null"
+                            />
                             <template v-else>
                                 <button
                                     type="button"

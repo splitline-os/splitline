@@ -3,7 +3,7 @@
 namespace App\Services\Segments;
 
 use App\Models\Activity;
-use App\Services\Routes\RouteMatchingService;
+use App\Support\Geo;
 
 /**
  * Detects sustained climbs from smoothed GNSS + elevation telemetry streams and categorizes them (Cat 4 -> HC).
@@ -524,7 +524,7 @@ class ClimbDetector
             }
 
             if ($prevLat !== null && $prevLng !== null) {
-                $cumulativeFallback += RouteMatchingService::haversineMeters($prevLat, $prevLng, $lat, $lng);
+                $cumulativeFallback += Geo::haversineMeters($prevLat, $prevLng, $lat, $lng);
             }
 
             $prevLat = $lat;

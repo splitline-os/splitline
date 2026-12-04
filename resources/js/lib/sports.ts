@@ -324,6 +324,35 @@ function normalizeSportKey(key: string | null | undefined): string {
     return SPORT_KEY_ALIASES[cleaned] ?? cleaned;
 }
 
+export function isKnownSportKey(
+    key: string | null | undefined,
+    catalog?: Record<string, SportMeta>,
+): boolean {
+    const rawKey = (key ?? '').trim().toLowerCase();
+
+    if (!rawKey) {
+        return false;
+    }
+
+    if (catalog?.[rawKey]) {
+        return true;
+    }
+
+    const canonical = normalizeSportKey(rawKey);
+
+    if (catalog?.[canonical]) {
+        return true;
+    }
+
+    const reverseAlias = REVERSE_CATALOG_ALIASES[canonical];
+
+    if (reverseAlias && catalog?.[reverseAlias]) {
+        return true;
+    }
+
+    return Boolean(DEFAULT_SPORT_CATALOG[canonical]);
+}
+
 export function getSportMeta(
     key: string | null | undefined,
     catalog?: Record<string, SportMeta>,
@@ -574,6 +603,8 @@ export function useSports() {
         catalog,
         getSportMeta: (key: string | null | undefined) =>
             getSportMeta(key, catalog.value),
+        isKnownSportKey: (key: string | null | undefined) =>
+            isKnownSportKey(key, catalog.value),
         resolveActivitySportKey,
         sportBadgeClasses,
         sportAccentHex: (key: string | null | undefined) =>

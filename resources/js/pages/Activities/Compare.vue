@@ -18,10 +18,11 @@ import {
     Zap,
 } from '@lucide/vue';
 import type { EChartsOption } from 'echarts';
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import InfoPopover from '@/components/InfoPopover.vue';
 import BaseChart from '@/components/charts/BaseChart.vue';
 import { useChartTheme } from '@/composables/useChartTheme';
+import { useDismissable } from '@/composables/useDismissable';
 import {
     formatDateWithYear,
     formatDurationClock,
@@ -121,24 +122,26 @@ function slotPalette(index: number): SlotPalette {
 const pickerOpen = ref<boolean>(false);
 const candidateSearch = ref<string>('');
 const pickerContainerRef = ref<HTMLElement | null>(null);
+const pickerTriggerRef = ref<HTMLButtonElement | null>(null);
+const candidateSearchInputRef = ref<HTMLInputElement | null>(null);
 const paceOverlayMode = ref<'raw' | 'gap'>('raw');
 
-function handleDocumentClick(event: MouseEvent): void {
-    if (
-        pickerOpen.value &&
-        pickerContainerRef.value &&
-        !pickerContainerRef.value.contains(event.target as Node)
-    ) {
-        pickerOpen.value = false;
+watch(pickerOpen, async (open) => {
+    if (!open) {
+        return;
     }
-}
 
-onMounted(() => {
-    document.addEventListener('click', handleDocumentClick);
+    await nextTick();
+    candidateSearchInputRef.value?.focus();
 });
 
-onBeforeUnmount(() => {
-    document.removeEventListener('click', handleDocumentClick);
+useDismissable({
+    isOpen: pickerOpen,
+    containers: pickerContainerRef,
+    onDismiss: () => {
+        pickerOpen.value = false;
+    },
+    restoreFocusTo: pickerTriggerRef,
 });
 
 const baselineActivity = computed<ComparisonActivity | null>(
@@ -1243,9 +1246,12 @@ function formatSplitPaceOrSpeed(entry: AlignedSplitEntry): string {
                     class="relative"
                 >
                     <button
+                        ref="pickerTriggerRef"
                         type="button"
+                        :aria-expanded="pickerOpen"
+                        aria-haspopup="dialog"
                         class="flex h-full min-h-[104px] w-full cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-zinc-300 bg-zinc-50/50 p-4 text-zinc-500 transition-colors hover:border-zinc-400 hover:bg-zinc-50 hover:text-zinc-900 dark:border-zinc-700/90 dark:bg-zinc-900/30 dark:text-zinc-400 dark:hover:border-zinc-600 dark:hover:bg-zinc-900/60 dark:hover:text-zinc-100"
-                        @click.stop="pickerOpen = !pickerOpen"
+                        @click="pickerOpen = !pickerOpen"
                     >
                         <Plus class="size-4" />
                         <span class="font-mono text-xs font-medium">
@@ -1271,6 +1277,8 @@ function formatSplitPaceOrSpeed(entry: AlignedSplitEntry): string {
 
                     <div
                         v-if="pickerOpen"
+                        role="dialog"
+                        aria-label="Add activity to comparison"
                         class="absolute top-full right-0 left-0 z-30 mt-2 overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-xl dark:border-zinc-800 dark:bg-[#18181b]"
                     >
                         <div
@@ -1281,6 +1289,7 @@ function formatSplitPaceOrSpeed(entry: AlignedSplitEntry): string {
                                     class="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-zinc-400"
                                 />
                                 <input
+                                    ref="candidateSearchInputRef"
                                     v-model="candidateSearch"
                                     type="search"
                                     placeholder="Filter recent activities..."
