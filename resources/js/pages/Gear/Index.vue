@@ -28,7 +28,7 @@ import {
     formatNumber,
     formatShortDate,
 } from '@/lib/format';
-import { useSports } from '@/lib/sports';
+import { normalizeLegacySportKey, SPORT_ORDER, useSports } from '@/lib/sports';
 import { useUnits } from '@/lib/units';
 import { show as activitiesShow } from '@/routes/activities';
 import {
@@ -121,31 +121,6 @@ const expandedIds = ref<number[]>([]);
 const pendingDeleteId = ref<number | null>(null);
 const busyItemId = ref<number | null>(null);
 
-const LEGACY_SPORT_NORMALIZATION: Record<string, string> = {
-    biking: 'cycling',
-    road_biking: 'road_cycling',
-    mtb_biking: 'mtb_cycling',
-};
-
-const GEAR_DEFAULT_SPORT_KEYS: string[] = [
-    'running',
-    'road_running',
-    'trail_running',
-    'track_running',
-    'treadmill_running',
-    'cycling',
-    'road_cycling',
-    'gravel_cycling',
-    'mtb_cycling',
-    'indoor_cycling',
-    'ebike_cycling',
-    'commute_cycling',
-    'hiking',
-    'walking',
-    'swimming',
-    'cardio',
-];
-
 const form = useForm<{
     name: string;
     brand: string;
@@ -188,7 +163,7 @@ const typeOptions: Array<{
 const defaultSportOptions = computed<Array<{ value: string; label: string }>>(
     () => [
         { value: '', label: 'None (manual assignment)' },
-        ...GEAR_DEFAULT_SPORT_KEYS.map((key) => ({
+        ...SPORT_ORDER.map((key) => ({
             value: key,
             label: `${sportLabel(key)} (auto-assign)`,
         })),
@@ -245,7 +220,7 @@ function openEditForm(item: GearItemRecord): void {
     form.model = item.model ?? '';
     form.type = isGearType(item.type) ? item.type : 'other';
     form.default_sport = item.default_sport
-        ? (LEGACY_SPORT_NORMALIZATION[item.default_sport] ?? item.default_sport)
+        ? normalizeLegacySportKey(item.default_sport)
         : '';
     form.sensor_serial = item.sensor_serial ?? '';
     form.initial_distance_km = formatDistanceInputFromMeters(

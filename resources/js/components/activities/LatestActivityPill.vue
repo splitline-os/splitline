@@ -5,12 +5,9 @@ import { computed } from 'vue';
 import { formatDurationHuman, formatShortDate } from '@/lib/format';
 import { useUnits } from '@/lib/units';
 import { show as showActivity } from '@/routes/activities';
+import type { MetricMode } from '@/types/sports';
 
-export type LatestActivityMetricMode =
-    | 'pace'
-    | 'speed'
-    | 'pace_100m'
-    | 'duration';
+export type LatestActivityMetricMode = MetricMode;
 
 const props = withDefaults(
     defineProps<{
@@ -69,15 +66,7 @@ const secondaryMetric = computed<string | null>(() => {
         return null;
     }
 
-    if (props.metricMode === 'pace') {
-        return units.formatPace(props.avgSpeed);
-    }
-
-    if (props.metricMode === 'pace_100m') {
-        return units.formatPace100m(props.avgSpeed);
-    }
-
-    return units.formatSpeed(props.avgSpeed);
+    return units.formatRateForMode(props.avgSpeed, props.metricMode);
 });
 </script>
 

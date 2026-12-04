@@ -14,6 +14,7 @@ import {
 } from '@lucide/vue';
 import { computed, ref, watch } from 'vue';
 import { toast } from 'vue-sonner';
+import { rankBadgeClass } from '@/lib/badges';
 import { formatDurationClock } from '@/lib/format';
 import { climbCategoryMeta, formatGrade } from '@/lib/segments';
 import { useUnits } from '@/lib/units';
@@ -397,22 +398,6 @@ function formatEffortSpeedOrPace(speedMps: number | null): string {
     }
 
     return props.usesPace ? formatPace(speedMps) : formatSpeed(speedMps);
-}
-
-function rankBadgeClass(rank: number | null): string {
-    if (rank === 1) {
-        return 'border-amber-500/40 bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300';
-    }
-
-    if (rank === 2) {
-        return 'border-zinc-300 bg-zinc-100 text-zinc-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300';
-    }
-
-    if (rank === 3) {
-        return 'border-orange-500/35 bg-orange-50 text-orange-700 dark:bg-orange-500/15 dark:text-orange-300';
-    }
-
-    return 'border-zinc-200/80 bg-zinc-50 text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400';
 }
 </script>
 

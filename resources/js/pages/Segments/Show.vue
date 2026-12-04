@@ -25,11 +25,14 @@ import BaseChart, {
 import ActivityMap from '@/components/maps/ActivityMap.vue';
 import SportFilterPills from '@/components/SportFilterPills.vue';
 import { useChartTheme } from '@/composables/useChartTheme';
+import { rankBadgeClass, windPillClass } from '@/lib/badges';
 import {
+    formatDateWithYear,
     formatDurationClock,
     formatNumber,
     formatShortDate,
 } from '@/lib/format';
+import { escapeHtml } from '@/lib/html';
 import { climbCategoryMeta, formatGrade } from '@/lib/segments';
 import { useSports } from '@/lib/sports';
 import { distanceFromMeters, elevationFromMeters, useUnits } from '@/lib/units';
@@ -53,9 +56,7 @@ const {
     vamUnit,
     formatDistance,
     formatElevation,
-    formatPace,
-    formatPace100m,
-    formatSpeed,
+    formatRateForMode,
     formatSpeedKmh,
     formatTemp,
     formatVam,
@@ -270,30 +271,7 @@ const hasAnyWeather = computed<boolean>(() =>
 );
 
 function formatMetricSpeedOrPace(speedMps: number | null): string {
-    if (props.segment.metric_mode === 'pace_100m') {
-        return formatPace100m(speedMps);
-    }
-
-    if (props.segment.metric_mode === 'pace') {
-        return formatPace(speedMps);
-    }
-
-    return formatSpeed(speedMps);
-}
-
-function formatDateWithYear(dateStr: string | null): string {
-    if (!dateStr) {
-        return '—';
-    }
-
-    const short = formatShortDate(dateStr);
-    const parsed = new Date(`${dateStr}T00:00:00`);
-
-    if (Number.isNaN(parsed.getTime())) {
-        return short;
-    }
-
-    return `${short} ${parsed.getFullYear()}`;
+    return formatRateForMode(speedMps, props.segment.metric_mode);
 }
 
 function formatDeltaPr(seconds: number): string {
@@ -302,46 +280,6 @@ function formatDeltaPr(seconds: number): string {
     }
 
     return `+${formatDurationClock(Math.abs(seconds))}`;
-}
-
-function rankBadgeClass(rank: number): string {
-    if (rank === 1) {
-        return 'border-amber-500/40 bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300';
-    }
-
-    if (rank === 2) {
-        return 'border-zinc-300 bg-zinc-100 text-zinc-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300';
-    }
-
-    if (rank === 3) {
-        return 'border-orange-500/35 bg-orange-50 text-orange-700 dark:bg-orange-500/15 dark:text-orange-300';
-    }
-
-    return 'border-zinc-200/80 bg-zinc-50 text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400';
-}
-
-function windPillClass(
-    label: 'Headwind' | 'Tailwind' | 'Crosswind' | 'Calm',
-): string {
-    switch (label) {
-        case 'Headwind':
-            return 'border-rose-500/25 bg-rose-500/10 text-rose-700 dark:text-rose-300';
-        case 'Tailwind':
-            return 'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300';
-        case 'Crosswind':
-            return 'border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300';
-        default:
-            return 'border-zinc-300/70 bg-zinc-100/80 text-zinc-600 dark:border-zinc-700 dark:bg-zinc-800/70 dark:text-zinc-300';
-    }
-}
-
-function escapeHtml(raw: string): string {
-    return raw
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
 }
 
 const elevationProfileOption = computed<EChartsOption>(() => {

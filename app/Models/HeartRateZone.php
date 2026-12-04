@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\HealthSourceRegistry;
 use Carbon\CarbonImmutable;
 use Database\Factories\HeartRateZoneFactory;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -27,6 +28,35 @@ class HeartRateZone extends Model
 {
     /** @use HasFactory<HeartRateZoneFactory> */
     use HasFactory;
+
+    public const int DEFAULT_MAX_HR = 190;
+
+    public const int DEFAULT_RESTING_HR = 50;
+
+    /**
+     * Resolve the athlete's default [max_hr, resting_hr] bounds from the active HR zone source,
+     * falling back to [190, 50] when no positive DEFAULT values are configured.
+     *
+     * @return array{0: int, 1: int}
+     */
+    public static function defaultBounds(?HealthSourceRegistry $healthSources = null): array
+    {
+        $registry = $healthSources ?? app(HealthSourceRegistry::class);
+
+        $defaultZone = $registry
+            ->applyScope(self::query(), 'heart_rate_zones')
+            ->where('sport', 'DEFAULT')
+            ->first(['max_hr', 'resting_hr']);
+
+        $maxHr = ($defaultZone !== null && $defaultZone->max_hr !== null && $defaultZone->max_hr > 0)
+            ? $defaultZone->max_hr
+            : self::DEFAULT_MAX_HR;
+        $restingHr = ($defaultZone !== null && $defaultZone->resting_hr !== null && $defaultZone->resting_hr > 0)
+            ? $defaultZone->resting_hr
+            : self::DEFAULT_RESTING_HR;
+
+        return [$maxHr, $restingHr];
+    }
 
     /**
      * @var list<string>

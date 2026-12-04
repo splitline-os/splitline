@@ -1,4 +1,5 @@
 import type { DateWindowMeta } from '@/components/DateRangeControl.vue';
+import type { AvailableSportOption } from '@/types/sports';
 
 export type LoadSource = 'tss' | 'garmin_load' | 'trimp';
 
@@ -8,12 +9,7 @@ export type ProjectionMode = 'rest' | 'maintenance' | 'off';
 
 export type HealthOverlayKey = 'none' | 'hrv' | 'resting_hr' | 'sleep_score';
 
-export interface FitnessAvailableSport {
-    key: string;
-    label: string;
-    short_label: string;
-    accent_hex: string;
-}
+export type FitnessAvailableSport = AvailableSportOption;
 
 export interface SportLoadBreakdown {
     running: number;

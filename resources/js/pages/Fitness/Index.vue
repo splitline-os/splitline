@@ -26,6 +26,7 @@ import {
     formatDurationClock,
     formatNumber,
     formatShortDate,
+    formatSignedNumber,
 } from '@/lib/format';
 import { useSports } from '@/lib/sports';
 import { useUnits } from '@/lib/units';
@@ -263,9 +264,7 @@ function loadSourceBadge(source: LoadSource): {
 }
 
 function formatSigned(value: number, decimals = 1): string {
-    const prefix = value > 0 ? '+' : '';
-
-    return `${prefix}${formatNumber(value, decimals)}`;
+    return formatSignedNumber(value, decimals);
 }
 
 const rampToneClass = computed<string>(() => {

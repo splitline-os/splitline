@@ -4,6 +4,7 @@ namespace App\Services\Goals;
 
 use App\Models\Activity;
 use App\Models\Goal;
+use App\Support\AppSettings;
 use App\Support\SportRegistry;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
@@ -55,7 +56,13 @@ class GoalProgressService
 {
     public function __construct(
         private readonly ?SportRegistry $sports = null,
+        private readonly ?AppSettings $settings = null,
     ) {}
+
+    private function settings(): AppSettings
+    {
+        return $this->settings ?? app(AppSettings::class);
+    }
 
     private function sportRegistry(): SportRegistry
     {
@@ -309,9 +316,7 @@ class GoalProgressService
 
     private function timezone(): string
     {
-        $timezone = config('app.display_timezone', 'UTC');
-
-        return is_string($timezone) && $timezone !== '' ? $timezone : 'UTC';
+        return $this->settings()->displayTimezone();
     }
 
     private function resolveReferenceDate(?CarbonImmutable $referenceDate): CarbonImmutable

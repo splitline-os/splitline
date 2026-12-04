@@ -12,6 +12,7 @@ import DateRangeControl, {
 import type { CompactGoalProgress } from '@/components/goals/GoalProgressStrip.vue';
 import GoalProgressStrip from '@/components/goals/GoalProgressStrip.vue';
 import { useChartTheme } from '@/composables/useChartTheme';
+import { hrZoneBarClass } from '@/lib/badges';
 import {
     formatDurationClock,
     formatDurationHuman,
@@ -19,12 +20,14 @@ import {
     formatShortDate,
     formatTimeOfDay,
 } from '@/lib/format';
-import { useSports } from '@/lib/sports';
+import { escapeHtml } from '@/lib/html';
+import { goalAccentFromToken, useSports } from '@/lib/sports';
 import { useUnits } from '@/lib/units';
 import {
     index as activitiesIndex,
     show as showActivity,
 } from '@/routes/activities';
+import type { MetricMode } from '@/types/sports';
 
 type VolumeRange = '12w' | '6m' | '1y' | 'all' | 'custom';
 type ZoneRange = '30d' | '90d' | 'all' | 'custom';
@@ -70,7 +73,7 @@ interface SportsGeneralProps {
         href: string;
         color_token: string;
         accent_hex: string;
-        metric_mode: 'pace' | 'speed' | 'pace_100m' | 'duration';
+        metric_mode: MetricMode;
         cadence_unit: 'spm' | 'rpm' | 'strokes/min' | null;
     };
     filters: {
@@ -150,23 +153,9 @@ const showsPace = computed<boolean>(
         props.sport.metric_mode === 'pace_100m',
 );
 
-const goalAccent = computed<'amber' | 'sky' | 'emerald' | 'indigo'>(() => {
-    const token = props.sport.color_token || sportMeta.value.color_token;
-
-    if (token === 'amber' || token === 'orange' || token === 'rose') {
-        return 'amber';
-    }
-
-    if (token === 'emerald' || token === 'teal' || token === 'lime') {
-        return 'emerald';
-    }
-
-    if (token === 'sky' || token === 'blue' || token === 'cyan') {
-        return 'sky';
-    }
-
-    return 'indigo';
-});
+const goalAccent = computed(() =>
+    goalAccentFromToken(props.sport.color_token || sportMeta.value.color_token),
+);
 
 const volumeMetricOptions = computed<
     Array<{ value: GeneralVolumeMetric; label: string }>
@@ -323,29 +312,8 @@ function applyCustomZoneRange(payload: {
     });
 }
 
-function escapeHtml(value: string): string {
-    return value
-        .replaceAll('&', '&amp;')
-        .replaceAll('<', '&lt;')
-        .replaceAll('>', '&gt;')
-        .replaceAll('"', '&quot;')
-        .replaceAll("'", '&#39;');
-}
-
 function formatSportPace(speedMps: number | null): string {
-    if (speedMps === null || !Number.isFinite(speedMps) || speedMps <= 0) {
-        return '—';
-    }
-
-    if (props.sport.metric_mode === 'pace_100m') {
-        return units.formatPace100m(speedMps);
-    }
-
-    if (props.sport.metric_mode === 'pace') {
-        return units.formatPace(speedMps);
-    }
-
-    return units.formatSpeed(speedMps);
+    return units.formatRateForMode(speedMps, props.sport.metric_mode);
 }
 
 function formatSportDistance(meters: number, decimals = 1): string {
@@ -354,18 +322,6 @@ function formatSportDistance(meters: number, decimals = 1): string {
     }
 
     return units.formatDistanceCompact(meters, decimals);
-}
-
-function hrZoneBarClass(zone: number): string {
-    const map: Record<number, string> = {
-        1: 'bg-zinc-400 dark:bg-zinc-500',
-        2: 'bg-sky-500',
-        3: 'bg-emerald-500',
-        4: 'bg-amber-500',
-        5: 'bg-rose-500',
-    };
-
-    return map[zone] ?? 'bg-zinc-400';
 }
 
 const hasHrZoneData = computed<boolean>(() => props.hrZones.total_seconds > 0);

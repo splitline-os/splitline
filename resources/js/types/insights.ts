@@ -1,11 +1,7 @@
 import type { DateWindowMeta } from '@/components/DateRangeControl.vue';
+import type { AvailableSportOption } from '@/types/sports';
 
-export interface InsightsAvailableSport {
-    key: string;
-    label: string;
-    short_label: string;
-    accent_hex: string;
-}
+export type InsightsAvailableSport = AvailableSportOption;
 
 export type CorrelationStrength =
     | 'strong'

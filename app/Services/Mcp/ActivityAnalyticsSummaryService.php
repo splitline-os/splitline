@@ -12,6 +12,7 @@ use App\Services\Activities\ActivityDerivedMetricsService;
 use App\Services\Gear\GearService;
 use App\Services\Health\TrainingReadinessService;
 use App\Support\AppSettings;
+use App\Support\EfficiencyFactor;
 use App\Support\HealthSourceRegistry;
 use App\Support\SportRegistry;
 use Carbon\CarbonImmutable;
@@ -491,7 +492,7 @@ class ActivityAnalyticsSummaryService
         $hrZoneConfigs = $this->batchLoadHrZoneConfigs($ordered);
 
         $baselineEf = $baseline->derivedMetrics?->efficiency_factor;
-        $baselineEfBasis = McpTelemetryHelper::efBasis($baseline->derivedMetrics?->decoupling_metric);
+        $baselineEfBasis = EfficiencyFactor::basis($baseline->derivedMetrics?->decoupling_metric);
         $baselineDec = $baseline->derivedMetrics?->decoupling_pct;
         $baselineSpeedKmh = McpTelemetryHelper::mpsToKmh($baseline->avg_speed);
         $baselinePace = McpTelemetryHelper::mpsToSecPerKm($baseline->avg_speed);
@@ -503,7 +504,7 @@ class ActivityAnalyticsSummaryService
             $speedKmh = McpTelemetryHelper::mpsToKmh($activity->avg_speed);
             $pace = McpTelemetryHelper::mpsToSecPerKm($activity->avg_speed);
             $ef = $activity->derivedMetrics?->efficiency_factor;
-            $efBasis = McpTelemetryHelper::efBasis($activity->derivedMetrics?->decoupling_metric);
+            $efBasis = EfficiencyFactor::basis($activity->derivedMetrics?->decoupling_metric);
             $dec = $activity->derivedMetrics?->decoupling_pct;
             $weather = $activity->weather;
             $readiness = $readinessByActivityId[$activity->id] ?? [
@@ -597,7 +598,7 @@ class ActivityAnalyticsSummaryService
                 'decoupling_metric' => $stored->decoupling_metric,
                 'decoupling_rating' => $stored->decoupling_rating,
                 'efficiency_factor' => $stored->efficiency_factor,
-                'ef_basis' => McpTelemetryHelper::efBasis($stored->decoupling_metric),
+                'ef_basis' => EfficiencyFactor::basis($stored->decoupling_metric),
                 'first_half_ef' => $stored->first_half_ef,
                 'second_half_ef' => $stored->second_half_ef,
                 'pacing_strategy' => $stored->pacing_strategy,
@@ -625,7 +626,7 @@ class ActivityAnalyticsSummaryService
 
         return [
             ...$computed,
-            'ef_basis' => McpTelemetryHelper::efBasis($computed['decoupling_metric']),
+            'ef_basis' => EfficiencyFactor::basis($computed['decoupling_metric']),
             'sensor_analytics' => null,
             'computed_on_the_fly' => true,
         ];
@@ -1108,7 +1109,7 @@ class ActivityAnalyticsSummaryService
             return ['peer_count' => 0];
         }
 
-        $activityEfBasis = is_array($derived) ? McpTelemetryHelper::efBasis($derived['decoupling_metric'] ?? null) : null;
+        $activityEfBasis = is_array($derived) ? EfficiencyFactor::basis($derived['decoupling_metric'] ?? null) : null;
         $activityEf = is_array($derived) && is_numeric($derived['efficiency_factor'] ?? null)
             ? (float) $derived['efficiency_factor']
             : null;
@@ -1121,21 +1122,15 @@ class ActivityAnalyticsSummaryService
         $peerEfBasis = $activityEfBasis;
 
         if ($peerEfBasis === null) {
-            $basisCounts = ['power' => 0, 'speed' => 0];
+            $peerBases = [];
 
             foreach ($peers as $peer) {
                 if (is_numeric($peer->adm_ef ?? null) && (float) $peer->adm_ef > 0.0) {
-                    $basis = McpTelemetryHelper::efBasis($peer->adm_metric ?? null);
-
-                    if ($basis !== null) {
-                        $basisCounts[$basis]++;
-                    }
+                    $peerBases[] = EfficiencyFactor::basis($peer->adm_metric ?? null);
                 }
             }
 
-            if ($basisCounts['power'] > 0 || $basisCounts['speed'] > 0) {
-                $peerEfBasis = $basisCounts['power'] >= $basisCounts['speed'] ? 'power' : 'speed';
-            }
+            $peerEfBasis = EfficiencyFactor::dominantBasis($peerBases);
         }
 
         $distances = [];
@@ -1161,7 +1156,7 @@ class ActivityAnalyticsSummaryService
             }
 
             if ($peerEfBasis !== null && is_numeric($peer->adm_ef ?? null) && (float) $peer->adm_ef > 0.0) {
-                $basis = McpTelemetryHelper::efBasis($peer->adm_metric ?? null);
+                $basis = EfficiencyFactor::basis($peer->adm_metric ?? null);
 
                 if ($basis === $peerEfBasis) {
                     $efs[] = (float) $peer->adm_ef;

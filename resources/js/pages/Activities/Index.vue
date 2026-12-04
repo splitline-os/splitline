@@ -25,10 +25,10 @@ import DateRangeControl, {
     type DateWindowMeta,
 } from '@/components/DateRangeControl.vue';
 import {
+    formatDateWithYear,
     formatDurationClock,
     formatDurationHuman,
     formatNumber,
-    formatShortDate,
     formatTimeOfDay,
 } from '@/lib/format';
 import { DEFAULT_SPORT_CATALOG, useSports } from '@/lib/sports';
@@ -39,6 +39,7 @@ import {
     show as showActivity,
 } from '@/routes/activities';
 import { activities as exportActivities } from '@/routes/exports';
+import type { AvailableSportOption } from '@/types/sports';
 
 interface ActivityFilters {
     search: string;
@@ -53,13 +54,6 @@ interface ActivityFilters {
     month: string;
     sort: string;
     dir: 'asc' | 'desc';
-}
-
-interface AvailableSportOption {
-    key: string;
-    label: string;
-    short_label: string;
-    accent_hex: string;
 }
 
 interface ActivitySummary {
@@ -180,9 +174,7 @@ const {
     formatDistance,
     formatDistanceCompact,
     formatElevation,
-    formatPace,
-    formatPace100m,
-    formatSpeed,
+    formatRateForMode,
 } = useUnits();
 
 interface SportFilterPill {
@@ -740,29 +732,11 @@ function formatActivityPaceOrSpeed(activity: ActivityListItem): string {
         activity.is_indoor,
     );
 
-    if (meta.metric_mode === 'pace_100m') {
-        return formatPace100m(activity.avg_speed);
-    }
-
-    if (meta.metric_mode === 'pace') {
-        return formatPace(activity.avg_speed);
-    }
-
-    return formatSpeed(activity.avg_speed);
+    return formatRateForMode(activity.avg_speed, meta.metric_mode);
 }
 
 function formatActivityDate(isoOrLocal: string): string {
-    const short = formatShortDate(isoOrLocal);
-    const parsed = new Date(isoOrLocal);
-
-    if (Number.isNaN(parsed.getTime())) {
-        return short;
-    }
-
-    const year = parsed.getFullYear();
-    const currentYear = new Date().getFullYear();
-
-    return year !== currentYear ? `${short} ${year}` : short;
+    return formatDateWithYear(isoOrLocal, { omitCurrentYear: true });
 }
 
 function calendarCellIntensityClass(day: CalendarDay): string {

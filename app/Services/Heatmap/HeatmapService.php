@@ -3,6 +3,7 @@
 namespace App\Services\Heatmap;
 
 use App\Models\Activity;
+use App\Support\AppSettings;
 use App\Support\DateWindowResolver;
 use App\Support\SportRegistry;
 use Carbon\CarbonImmutable;
@@ -64,6 +65,7 @@ class HeatmapService
     public function __construct(
         private readonly ?SportRegistry $sports = null,
         private readonly ?DateWindowResolver $dateWindows = null,
+        private readonly ?AppSettings $settings = null,
     ) {}
 
     private function sportRegistry(): SportRegistry
@@ -74,6 +76,11 @@ class HeatmapService
     private function dateWindowResolver(): DateWindowResolver
     {
         return $this->dateWindows ?? app(DateWindowResolver::class);
+    }
+
+    private function settings(): AppSettings
+    {
+        return $this->settings ?? app(AppSettings::class);
     }
 
     /**
@@ -91,7 +98,7 @@ class HeatmapService
     ): array {
         $normalizedSport = $this->normalizeSport($sport);
         $normalizedOrder = $this->normalizeOrder($order);
-        $timezone = (string) config('app.display_timezone', 'UTC');
+        $timezone = $this->settings()->displayTimezone();
         $today = CarbonImmutable::now($timezone)->startOfDay();
 
         $dateWindow = $this->dateWindowResolver()->resolveDayWindow(

@@ -24,26 +24,18 @@ import {
     formatShortDate,
     formatTimeOfDay,
 } from '@/lib/format';
-import { useSports } from '@/lib/sports';
+import { formatGoalPaceLabel as formatSharedGoalPaceLabel } from '@/lib/goals';
+import { sportHref, useSports } from '@/lib/sports';
 import { useUnits } from '@/lib/units';
 import { dashboard } from '@/routes';
 import {
     index as activitiesIndex,
     show as activitiesShow,
 } from '@/routes/activities';
-import {
-    discipline as cyclingDiscipline,
-    index as cyclingIndex,
-} from '@/routes/cycling';
 import { index as fitnessIndex } from '@/routes/fitness';
 import { index as goalsIndex } from '@/routes/goals';
 import { show as healthShow } from '@/routes/health';
-import {
-    discipline as runningDiscipline,
-    index as runningIndex,
-} from '@/routes/running';
 import { index as settingsIndex } from '@/routes/settings';
-import { show as sportsShow } from '@/routes/sports';
 import { store as syncStore } from '@/routes/sync';
 
 interface DashboardProps {
@@ -481,51 +473,6 @@ function clampPct(value: number): number {
     return Math.max(0, Math.min(100, value));
 }
 
-function sportHref(sportKey: string): string {
-    switch (sportKey) {
-        case 'running':
-            return runningIndex.url();
-        case 'road_running':
-            return runningDiscipline.url('road');
-        case 'trail_running':
-            return runningDiscipline.url('trail');
-        case 'track_running':
-            return runningDiscipline.url('track');
-        case 'treadmill_running':
-            return runningDiscipline.url('treadmill');
-        case 'cycling':
-        case 'biking':
-            return cyclingIndex.url();
-        case 'road_cycling':
-        case 'road_biking':
-        case 'road':
-            return cyclingDiscipline.url('road');
-        case 'gravel_cycling':
-        case 'gravel':
-            return cyclingDiscipline.url('gravel');
-        case 'mtb_cycling':
-        case 'mtb_biking':
-        case 'mtb':
-            return cyclingDiscipline.url('mtb');
-        case 'indoor_cycling':
-        case 'indoor':
-            return cyclingDiscipline.url('indoor');
-        case 'ebike_cycling':
-        case 'ebike':
-            return cyclingDiscipline.url('ebike');
-        case 'commute_cycling':
-        case 'commute':
-            return cyclingDiscipline.url('commute');
-        case 'hiking':
-        case 'walking':
-        case 'swimming':
-        case 'cardio':
-            return sportsShow.url(sportKey);
-        default:
-            return activitiesIndex.url();
-    }
-}
-
 function resolveActivityAccent(
     sportCategory: string,
     effectiveDiscipline: string | null = null,
@@ -666,31 +613,7 @@ function formatGoalPaceLabel(goal: {
     pct: number;
     pace_label: string;
 }): string {
-    if (!units.isImperial.value || goal.delta === undefined) {
-        return goal.pace_label;
-    }
-
-    if (goal.pct >= 100 || goal.pace_label === 'On pace') {
-        return goal.pace_label;
-    }
-
-    if (goal.unit === 'km') {
-        const converted = units.kmToInputDistance(Math.abs(goal.delta));
-
-        return goal.delta >= 0
-            ? `On track · +${converted.toFixed(1)} mi ahead`
-            : `Behind · ${converted.toFixed(1)} mi behind`;
-    }
-
-    if (goal.unit === 'm') {
-        const converted = units.metersToInputElevation(Math.abs(goal.delta));
-
-        return goal.delta >= 0
-            ? `On track · +${formatNumber(converted, 0)} ft ahead`
-            : `Behind · ${formatNumber(converted, 0)} ft behind`;
-    }
-
-    return goal.pace_label;
+    return formatSharedGoalPaceLabel(goal, units.units.value);
 }
 
 function formatWeightDelta(deltaKg: number): string {
@@ -712,19 +635,11 @@ const latestActivityMetric = computed(() => {
     );
     const mode = sports.getSportMeta(sportKey).metric_mode;
 
-    if (mode === 'pace') {
-        return units.formatPace(activity.avg_speed);
-    }
-
-    if (mode === 'pace_100m') {
-        return units.formatPace100m(activity.avg_speed);
-    }
-
     if (mode === 'duration') {
         return null;
     }
 
-    return units.formatSpeed(activity.avg_speed);
+    return units.formatRateForMode(activity.avg_speed, mode);
 });
 
 const sleepStages = computed(() => {

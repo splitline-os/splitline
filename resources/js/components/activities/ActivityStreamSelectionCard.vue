@@ -8,7 +8,12 @@ import {
     Zap,
 } from '@lucide/vue';
 import { computed, ref, watch } from 'vue';
-import { formatDurationClock, formatNumber } from '@/lib/format';
+import {
+    formatDurationClock,
+    formatNumber,
+    formatSignedDuration,
+    formatSignedNumber,
+} from '@/lib/format';
 import type { StreamXAxisMode } from '@/lib/streamAxis';
 import {
     computeStreamSelectionStats,
@@ -406,12 +411,8 @@ function formatPaceOrSpeedDelta(
             };
         }
 
-        const absSec = Math.abs(deltaSec);
-        const mins = Math.floor(absSec / 60);
-        const secs = absSec % 60;
-
         return {
-            text: `${deltaSec < 0 ? '-' : '+'}${mins}:${String(secs).padStart(2, '0')} /100m`,
+            text: `${formatSignedDuration(deltaSec)} /100m`,
             toneClass:
                 deltaSec < 0
                     ? 'text-emerald-600 dark:text-emerald-400'
@@ -436,10 +437,7 @@ function formatPaceOrSpeedDelta(
             };
         }
 
-        const absSec = Math.abs(deltaSec);
-        const mins = Math.floor(absSec / 60);
-        const secs = absSec % 60;
-        const formatted = `${deltaSec < 0 ? '-' : '+'}${mins}:${String(secs).padStart(2, '0')} ${paceUnit.value}`;
+        const formatted = `${formatSignedDuration(deltaSec)} ${paceUnit.value}`;
 
         return {
             text: formatted,
@@ -462,7 +460,7 @@ function formatPaceOrSpeedDelta(
     }
 
     return {
-        text: `${delta > 0 ? '+' : ''}${delta.toFixed(1)} ${speedUnit.value}`,
+        text: `${formatSignedNumber(delta, 1)} ${speedUnit.value}`,
         toneClass:
             delta > 0
                 ? 'text-emerald-600 dark:text-emerald-400'

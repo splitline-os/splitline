@@ -4,7 +4,9 @@ namespace App\Services\Sports;
 
 use App\Models\Activity;
 use App\Services\Activities\AnnualActivitySummaryService;
+use App\Services\Fitness\TrainingLoadService;
 use App\Services\Goals\GoalProgressService;
+use App\Support\AppSettings;
 use App\Support\SportRegistry;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
@@ -73,7 +75,13 @@ class FamilyOverviewService
         private readonly SportRegistry $sports,
         private readonly GoalProgressService $goalProgressService,
         private readonly AnnualActivitySummaryService $annualActivitySummaryService = new AnnualActivitySummaryService,
+        private readonly ?AppSettings $settings = null,
     ) {}
+
+    private function settings(): AppSettings
+    {
+        return $this->settings ?? app(AppSettings::class);
+    }
 
     /**
      * Build the Family Overview Hub payload for a sport family (`running` or `cycling`).
@@ -227,9 +235,7 @@ class FamilyOverviewService
 
     private function timezone(): string
     {
-        $timezone = config('app.display_timezone', 'UTC');
-
-        return is_string($timezone) && $timezone !== '' ? $timezone : 'UTC';
+        return $this->settings()->displayTimezone();
     }
 
     /**
@@ -267,7 +273,7 @@ class FamilyOverviewService
             ->selectRaw('COALESCE(SUM(distance_meters), 0) as distance_meters')
             ->selectRaw('COALESCE(SUM(COALESCE(elevation_gain, 0)), 0) as elevation_gain')
             ->selectRaw('COALESCE(SUM(duration_seconds), 0) as duration_seconds')
-            ->selectRaw('COALESCE(SUM(COALESCE(tss, training_load, 0)), 0) as load')
+            ->selectRaw('COALESCE(SUM('.TrainingLoadService::PRIMARY_LOAD_SQL.'), 0) as load')
             ->first();
 
         $totalRow = (clone $baseQuery)
@@ -395,7 +401,7 @@ class FamilyOverviewService
                 continue;
             }
 
-            $load = max(0.0, $activity->tss ?? $activity->training_load ?? 0.0);
+            $load = TrainingLoadService::primaryLoad($activity);
             $buckets[$weekKey]['total_distance_meters'] += $activity->distance_meters;
             $buckets[$weekKey]['total_elevation_gain'] += $activity->elevation_gain ?? 0.0;
             $buckets[$weekKey]['total_load'] += $load;
@@ -414,7 +420,7 @@ class FamilyOverviewService
                     continue;
                 }
 
-                $load = max(0.0, $activity->tss ?? $activity->training_load ?? 0.0);
+                $load = TrainingLoadService::primaryLoad($activity);
                 $buckets[$weekKey]['by_discipline'][$disciplineKey]['distance_meters'] += $activity->distance_meters;
                 $buckets[$weekKey]['by_discipline'][$disciplineKey]['elevation_gain'] += $activity->elevation_gain ?? 0.0;
                 $buckets[$weekKey]['by_discipline'][$disciplineKey]['load'] += $load;

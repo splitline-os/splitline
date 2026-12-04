@@ -303,6 +303,7 @@ const {
     formatDistance,
     formatPace100m,
     formatPaceSeconds,
+    formatPaceSecondsBare,
     formatSpeed,
 } = useUnits();
 
@@ -2657,19 +2658,11 @@ const telemetryPanelDefs = computed<TelemetryPanelDef[]>(() => {
                                   }
                                 : null,
                         valueFormatter: (v) => {
-                            const total = Math.round(v);
-                            const mins = Math.floor(total / 60);
-                            const secs = total % 60;
+                            const bare = formatPaceSecondsBare(v);
 
-                            return `${mins}:${String(secs).padStart(2, '0')} /100m`;
+                            return bare === '—' ? '—' : `${bare} /100m`;
                         },
-                        axisValueFormatter: (v) => {
-                            const total = Math.round(v);
-                            const mins = Math.floor(total / 60);
-                            const secs = total % 60;
-
-                            return `${mins}:${String(secs).padStart(2, '0')}`;
-                        },
+                        axisValueFormatter: (v) => formatPaceSecondsBare(v),
                         showPauseLabels: isFirst,
                         showXAxisLabels: isLast,
                     }),
@@ -2742,20 +2735,8 @@ const telemetryPanelDefs = computed<TelemetryPanelDef[]>(() => {
                                       label: `Avg ${formatPaceSeconds(avgPaceSec)}`,
                                   }
                                 : null,
-                        valueFormatter: (v) => {
-                            const total = Math.round(v);
-                            const mins = Math.floor(total / 60);
-                            const secs = total % 60;
-
-                            return `${mins}:${String(secs).padStart(2, '0')} ${paceUnitSuffix}`;
-                        },
-                        axisValueFormatter: (v) => {
-                            const total = Math.round(v);
-                            const mins = Math.floor(total / 60);
-                            const secs = total % 60;
-
-                            return `${mins}:${String(secs).padStart(2, '0')}`;
-                        },
+                        valueFormatter: (v) => formatPaceSeconds(v),
+                        axisValueFormatter: (v) => formatPaceSecondsBare(v),
                         showPauseLabels: isFirst,
                         showXAxisLabels: isLast,
                     }),

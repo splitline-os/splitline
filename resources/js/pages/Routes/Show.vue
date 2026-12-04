@@ -28,11 +28,15 @@ import BaseChart, {
 import ActivityMap from '@/components/maps/ActivityMap.vue';
 import SportFilterPills from '@/components/SportFilterPills.vue';
 import { useChartTheme } from '@/composables/useChartTheme';
+import { windPillClass } from '@/lib/badges';
 import {
+    formatDateWithYear,
     formatDurationClock,
     formatNumber,
     formatShortDate,
+    formatSignedDuration,
 } from '@/lib/format';
+import { escapeHtml } from '@/lib/html';
 import { useSports } from '@/lib/sports';
 import { useUnits } from '@/lib/units';
 import {
@@ -54,10 +58,8 @@ const { getSportMeta, sportBadgeClasses } = useSports();
 const {
     formatDistance,
     formatElevation,
-    formatPace,
-    formatPace100m,
-    formatPaceSeconds,
-    formatSpeed,
+    formatPaceSecondsBare,
+    formatRateForMode,
     formatSpeedKmh,
     formatTemp,
     paceSecondsFromMps,
@@ -340,68 +342,7 @@ const sortedAttempts = computed<RouteAttemptItem[]>(() => {
 });
 
 function formatMetricSpeedOrPace(speedMps: number | null): string {
-    if (props.route.metric_mode === 'pace_100m') {
-        return formatPace100m(speedMps);
-    }
-
-    if (props.route.metric_mode === 'pace') {
-        return formatPace(speedMps);
-    }
-
-    return formatSpeed(speedMps);
-}
-
-function formatDateWithYear(dateStr: string | null): string {
-    if (!dateStr) {
-        return '—';
-    }
-
-    const short = formatShortDate(dateStr);
-    const parsed = new Date(`${dateStr}T00:00:00`);
-
-    if (Number.isNaN(parsed.getTime())) {
-        return short;
-    }
-
-    return `${short} ${parsed.getFullYear()}`;
-}
-
-function escapeHtml(raw: string): string {
-    return raw
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
-}
-
-function windPillClass(
-    label: 'Headwind' | 'Tailwind' | 'Crosswind' | 'Calm',
-): string {
-    switch (label) {
-        case 'Headwind':
-            return 'border-rose-500/25 bg-rose-500/10 text-rose-700 dark:text-rose-300';
-        case 'Tailwind':
-            return 'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300';
-        case 'Crosswind':
-            return 'border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300';
-        default:
-            return 'border-zinc-300/70 bg-zinc-100/80 text-zinc-600 dark:border-zinc-700 dark:bg-zinc-800/70 dark:text-zinc-300';
-    }
-}
-
-function formatSignedDuration(seconds: number | null): string {
-    if (seconds === null || !Number.isFinite(seconds)) {
-        return '—';
-    }
-
-    if (Math.abs(seconds) < 1) {
-        return '0:00';
-    }
-
-    const sign = seconds > 0 ? '+' : '-';
-
-    return `${sign}${formatDurationClock(Math.abs(seconds))}`;
+    return formatRateForMode(speedMps, props.route.metric_mode);
 }
 
 const progressionOption = computed<EChartsOption>(() => {
@@ -557,7 +498,7 @@ const progressionOption = computed<EChartsOption>(() => {
                     fontSize: 10,
                     formatter: (val: number) =>
                         isPace
-                            ? formatPaceSeconds(val).replace(/ \/.*$/, '')
+                            ? formatPaceSecondsBare(val)
                             : `${val.toFixed(1)}`,
                 },
             },

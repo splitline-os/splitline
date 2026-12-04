@@ -5,6 +5,7 @@ namespace App\Services\Export;
 use App\Models\Activity;
 use App\Services\Activities\ActivityQueryService;
 use App\Services\Garmin\ActivityStreamSyncService;
+use App\Support\AppSettings;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Cache;
@@ -90,7 +91,13 @@ class DataExportService
     public function __construct(
         private readonly ActivityStreamSyncService $streamSync,
         private readonly ActivityQueryService $activityQueries,
+        private readonly ?AppSettings $settings = null,
     ) {}
+
+    private function settings(): AppSettings
+    {
+        return $this->settings ?? app(AppSettings::class);
+    }
 
     /**
      * Create a WAL-safe compacted SQLite snapshot using native `VACUUM INTO`.
@@ -814,8 +821,6 @@ class DataExportService
 
     private function timezone(): string
     {
-        $timezone = config('app.display_timezone', 'UTC');
-
-        return is_string($timezone) && $timezone !== '' ? $timezone : 'UTC';
+        return $this->settings()->displayTimezone();
     }
 }

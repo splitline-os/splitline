@@ -36,6 +36,7 @@ import {
     formatDurationHuman,
     formatNumber,
     formatShortDate,
+    formatSignedNumber,
 } from '@/lib/format';
 import { useUnits } from '@/lib/units';
 import { show as showActivity } from '@/routes/activities';
@@ -83,13 +84,7 @@ const yoyCaption = computed<string>(() =>
 );
 
 function formatDeltaPct(pct: number | null): string {
-    if (pct === null || !Number.isFinite(pct)) {
-        return '—';
-    }
-
-    const sign = pct > 0 ? '+' : '';
-
-    return `${sign}${pct.toFixed(1)}%`;
+    return formatSignedNumber(pct, 1, { suffix: '%' });
 }
 
 function deltaPillClass(pct: number | null): string {

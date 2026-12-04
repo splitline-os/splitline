@@ -9,6 +9,7 @@ use App\Models\SleepRecord;
 use App\Services\Activities\ActivityDerivedMetricsService;
 use App\Support\AppSettings;
 use App\Support\DateWindowResolver;
+use App\Support\EfficiencyFactor;
 use App\Support\HealthSourceRegistry;
 use App\Support\SportRegistry;
 use App\Support\Statistics;
@@ -367,6 +368,11 @@ class CorrelationService
         private readonly ?AppSettings $settings = null,
     ) {}
 
+    private function settings(): AppSettings
+    {
+        return $this->settings ?? app(AppSettings::class);
+    }
+
     /**
      * Build the full Health ↔ Performance Correlation Explorer payload.
      *
@@ -488,7 +494,7 @@ class CorrelationService
                 'hr_high_pct' => $hrHighPct,
                 'intensity' => $this->classifyWorkoutIntensity($effectiveLoad, $hrHighPct),
                 'efficiency_factor' => $this->toPositiveFloat($row->adm_efficiency_factor ?? null),
-                'ef_basis' => $this->efBasis($row->adm_decoupling_metric ?? null),
+                'ef_basis' => EfficiencyFactor::basis($row->adm_decoupling_metric ?? null),
                 'decoupling_pct' => $this->toFloat($row->adm_decoupling_pct ?? null),
                 'temperature_c' => $this->toFloat($row->aw_temperature_c ?? null),
                 'dew_point_c' => $this->toFloat($row->aw_dew_point_c ?? null),
@@ -508,12 +514,11 @@ class CorrelationService
             );
         }
 
-        [$parsedRows, $efMetric, $efExcludedSessions] = $this->restrictEfToDominantBasis($parsedRows);
+        [$parsedRows, $efMetric, $efExcludedSessions] = EfficiencyFactor::restrictRowsToDominantBasis($parsedRows);
         $resolvedUnits = $unitSystem ?? ($this->settings ?? app(AppSettings::class))->unitSystem();
         $efDisplayMultiplier = ($resolvedUnits === AppSettings::UNIT_IMPERIAL && $efMetric !== 'power')
             ? self::METERS_TO_FEET
             : 1.0;
-
         $primaryDailySessions = $this->collapseToPrimaryDailySessions($parsedRows);
         $trainingDays = $this->collapseToTrainingDays($parsedRows);
 
@@ -587,63 +592,13 @@ class CorrelationService
      */
     private function highHrSharePct(stdClass $row): ?float
     {
-        $zoneSeconds = (new Activity)->setRawAttributes([
-            'hr_zone_1_seconds' => $row->hr_zone_1_seconds ?? null,
-            'hr_zone_2_seconds' => $row->hr_zone_2_seconds ?? null,
-            'hr_zone_3_seconds' => $row->hr_zone_3_seconds ?? null,
-            'hr_zone_4_seconds' => $row->hr_zone_4_seconds ?? null,
-            'hr_zone_5_seconds' => $row->hr_zone_5_seconds ?? null,
-        ]);
-
-        return $this->derivedMetrics->polarizedHrSplit($zoneSeconds)['hr_high_pct'];
-    }
-
-    /**
-     * Map a derived-metric output basis onto its Efficiency Factor unit family: power-based EF is
-     * W/bpm while speed- and GAP-based EF are both (m/min)/bpm.
-     */
-    private function efBasis(mixed $decouplingMetric): ?string
-    {
-        return match ($decouplingMetric) {
-            'power' => 'power',
-            'speed', 'gap' => 'speed',
-            default => null,
-        };
-    }
-
-    /**
-     * Keep Efficiency Factor only for sessions sharing the dominant output basis (power vs speed),
-     * because pooling W/bpm with (m/min)/bpm turns every EF comparison into a sport-mix artefact.
-     * Decoupling is a dimensionless drift percentage and stays pooled.
-     *
-     * @param  list<array<string, mixed>>  $rows
-     * @return array{0: list<array<string, mixed>>, 1: ?string, 2: int}
-     */
-    private function restrictEfToDominantBasis(array $rows): array
-    {
-        $basisCounts = ['power' => 0, 'speed' => 0];
-
-        foreach ($rows as $row) {
-            if ($row['efficiency_factor'] !== null && is_string($row['ef_basis'])) {
-                $basisCounts[$row['ef_basis']]++;
-            }
-        }
-
-        if ($basisCounts['power'] === 0 && $basisCounts['speed'] === 0) {
-            return [$rows, null, 0];
-        }
-
-        $dominantBasis = $basisCounts['power'] >= $basisCounts['speed'] ? 'power' : 'speed';
-        $excluded = 0;
-
-        foreach ($rows as $index => $row) {
-            if ($row['efficiency_factor'] !== null && $row['ef_basis'] !== $dominantBasis) {
-                $rows[$index]['efficiency_factor'] = null;
-                $excluded++;
-            }
-        }
-
-        return [$rows, $dominantBasis, $excluded];
+        return $this->derivedMetrics->polarizedHrSplitFromZones(
+            $this->toFloat($row->hr_zone_1_seconds ?? null),
+            $this->toFloat($row->hr_zone_2_seconds ?? null),
+            $this->toFloat($row->hr_zone_3_seconds ?? null),
+            $this->toFloat($row->hr_zone_4_seconds ?? null),
+            $this->toFloat($row->hr_zone_5_seconds ?? null),
+        )['hr_high_pct'];
     }
 
     /**
@@ -3107,9 +3062,7 @@ class CorrelationService
 
     private function timezone(): string
     {
-        $tz = config('app.display_timezone', config('app.timezone', 'UTC'));
-
-        return is_string($tz) && $tz !== '' ? $tz : 'UTC';
+        return $this->settings()->displayTimezone();
     }
 
     private function toFloat(mixed $value): ?float

@@ -44,9 +44,9 @@ import DateRangeControl, {
 } from '@/components/DateRangeControl.vue';
 import { useChartTheme } from '@/composables/useChartTheme';
 import {
+    formatDateWithYear,
     formatDurationClock,
     formatNumber,
-    formatShortDate,
 } from '@/lib/format';
 import {
     emptyFeatureCollection,
@@ -72,6 +72,7 @@ import {
     index as heatmapIndex,
 } from '@/routes/heatmap';
 import { sync as syncStreams } from '@/routes/heatmap/streams';
+import type { AvailableSportOption } from '@/types/sports';
 
 type HeatmapSport = string;
 type HeatmapTimeframe =
@@ -84,12 +85,7 @@ type HeatmapTimeframe =
     | 'custom';
 type HeatmapOrder = 'newest_on_top' | 'oldest_on_top' | 'activity_type';
 
-interface HeatmapAvailableSport {
-    key: string;
-    label: string;
-    short_label: string;
-    accent_hex: string;
-}
+type HeatmapAvailableSport = AvailableSportOption;
 
 interface HeatmapTrack {
     activity_id: number;
@@ -411,17 +407,7 @@ function sportLabel(track: DecodedHeatmapTrack): string {
 }
 
 function formatTrackDate(dateStr: string): string {
-    const short = formatShortDate(dateStr);
-    const yearMatch = /^(\d{4})-/.exec(dateStr);
-
-    if (!yearMatch) {
-        return short;
-    }
-
-    const year = Number(yearMatch[1]);
-    const currentYear = new Date().getFullYear();
-
-    return year !== currentYear ? `${short} ${year}` : short;
+    return formatDateWithYear(dateStr, { omitCurrentYear: true });
 }
 
 function buildFilterQuery(

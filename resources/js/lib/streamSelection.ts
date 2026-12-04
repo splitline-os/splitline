@@ -1,3 +1,4 @@
+import { isFiniteNumber, roundTo } from '@/lib/format';
 import {
     computeEffectiveWind,
     computeSegmentBearing,
@@ -47,16 +48,6 @@ export interface DetectedInterval {
     endIndex: number;
     intensityRatio: number;
     stats: StreamSelectionStats;
-}
-
-function isFiniteNumber(value: number | null | undefined): value is number {
-    return typeof value === 'number' && Number.isFinite(value);
-}
-
-function roundTo(value: number, decimals: number): number {
-    const factor = 10 ** decimals;
-
-    return Math.round(value * factor) / factor;
 }
 
 function medianOf(values: number[]): number | null {

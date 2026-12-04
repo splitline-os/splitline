@@ -2,6 +2,8 @@
 
 namespace App\Services\Mcp;
 
+use App\Support\DateWindowResolver;
+use App\Support\EfficiencyFactor;
 use App\Support\SportRegistry;
 use Carbon\CarbonImmutable;
 use InvalidArgumentException;
@@ -15,22 +17,19 @@ final class McpTelemetryHelper
     /**
      * Map a derived-metric decoupling_metric onto its Efficiency Factor unit family:
      * power-based EF is W/bpm while speed/GAP-based EF is (m/min)/bpm.
+     *
+     * @return 'power'|'speed'|null
      */
     public static function efBasis(mixed $decouplingMetric): ?string
     {
-        return match ($decouplingMetric) {
-            'power' => 'power',
-            'speed', 'gap' => 'speed',
-            default => null,
-        };
+        return EfficiencyFactor::basis($decouplingMetric);
     }
 
     public static function parseDate(string $value, string $timezone, string $field): CarbonImmutable
     {
-        $trimmed = trim($value);
-        $parsed = CarbonImmutable::createFromFormat('!Y-m-d', $trimmed, $timezone);
+        $parsed = (new DateWindowResolver)->parseDate($value, $timezone);
 
-        if (! $parsed instanceof CarbonImmutable || $parsed->format('Y-m-d') !== $trimmed) {
+        if ($parsed === null) {
             throw new InvalidArgumentException("{$field} must be a valid YYYY-MM-DD date.");
         }
 

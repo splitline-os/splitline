@@ -23,10 +23,12 @@ import InfoPopover from '@/components/InfoPopover.vue';
 import BaseChart from '@/components/charts/BaseChart.vue';
 import { useChartTheme } from '@/composables/useChartTheme';
 import {
+    formatDateWithYear,
     formatDurationClock,
     formatNumber,
-    formatShortDate,
+    formatSignedDuration,
 } from '@/lib/format';
+import { escapeHtml } from '@/lib/html';
 import { useSports } from '@/lib/sports';
 import { useUnits } from '@/lib/units';
 import {
@@ -41,6 +43,7 @@ import type {
     ComparisonAlignMode,
     ComparisonCandidate,
 } from '@/types/comparison';
+import type { MetricMode } from '@/types/sports';
 
 const props = defineProps<ActivityCompareProps>();
 
@@ -61,10 +64,9 @@ const {
     speedFromKmh,
     formatDistance,
     formatElevation,
-    formatPace,
-    formatPace100m,
     formatPaceSeconds,
-    formatSpeed,
+    formatPaceSecondsBare,
+    formatRateForMode,
     formatSpeedKmh,
     formatTemp,
 } = useUnits();
@@ -162,9 +164,7 @@ const hasMixedSports = computed<boolean>(
             .size > 1,
 );
 
-const baselineMetricMode = computed<
-    'pace' | 'speed' | 'pace_100m' | 'duration'
->(() => {
+const baselineMetricMode = computed<MetricMode>(() => {
     const base = baselineActivity.value;
 
     if (!base) {
@@ -277,65 +277,26 @@ function sportMetaFor(activity: {
 }
 
 function formatActivityDate(dateStr: string): string {
-    const short = formatShortDate(dateStr);
-    const parsed = new Date(dateStr);
-
-    if (Number.isNaN(parsed.getTime())) {
-        return short;
-    }
-
-    const year = parsed.getFullYear();
-
-    return year !== new Date().getFullYear() ? `${short} ${year}` : short;
+    return formatDateWithYear(dateStr, { omitCurrentYear: true });
 }
 
 function formatSpeedOrPace(
     speedMps: number | null,
     mode: string = baselineMetricMode.value,
 ): string {
-    if (mode === 'pace_100m') {
-        return formatPace100m(speedMps);
-    }
-
-    if (mode === 'pace') {
-        return formatPace(speedMps);
-    }
-
-    return formatSpeed(speedMps);
+    return formatRateForMode(speedMps, mode);
 }
 
 function formatSignedClock(seconds: number | null): string {
-    if (seconds === null || !Number.isFinite(seconds)) {
-        return '—';
-    }
-
-    if (Math.abs(seconds) < 0.5) {
-        return '0:00';
-    }
-
-    const sign = seconds > 0 ? '+' : '-';
-
-    return `${sign}${formatDurationClock(Math.abs(seconds))}`;
+    return formatSignedDuration(seconds, { zeroThreshold: 0.5 });
 }
 
 function formatSignedSecondsCompact(seconds: number | null): string {
-    if (seconds === null || !Number.isFinite(seconds)) {
-        return '—';
-    }
-
-    const abs = Math.abs(seconds);
-
-    if (abs < 0.5) {
-        return '0s';
-    }
-
-    const sign = seconds > 0 ? '+' : '-';
-
-    if (abs < 60) {
-        return `${sign}${Math.round(abs)}s`;
-    }
-
-    return `${sign}${formatDurationClock(abs)}`;
+    return formatSignedDuration(seconds, {
+        zeroLabel: '0s',
+        zeroThreshold: 0.5,
+        compactUnderMinute: true,
+    });
 }
 
 function formatSignedDistance(meters: number | null): string {
@@ -504,15 +465,6 @@ function deltaToneClass(value: number | null, lowerIsBetter: boolean): string {
     return isBetter
         ? 'text-emerald-600 dark:text-emerald-400'
         : 'text-rose-600 dark:text-rose-400';
-}
-
-function escapeHtml(raw: string): string {
-    return raw
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
 }
 
 const hasAnyGapHeadline = computed<boolean>(() =>
@@ -983,7 +935,7 @@ const speedOverlayOption = computed<EChartsOption>(() => {
             isSwim
                 ? formatDurationClock(val)
                 : isPace
-                  ? formatPaceSeconds(val).replace(/ \/.*$/, '')
+                  ? formatPaceSecondsBare(val)
                   : val.toFixed(1),
         tooltipValueFormatter: (val: number) =>
             isSwim

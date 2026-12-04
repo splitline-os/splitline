@@ -10,6 +10,7 @@ use App\Models\RouteCluster;
 use App\Services\Insights\CorrelationService;
 use App\Services\Routes\RouteMatchingService;
 use App\Support\AppSettings;
+use App\Support\EfficiencyFactor;
 use App\Support\SportRegistry;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
@@ -245,20 +246,17 @@ class CorrelationAnalysisService
             ->get()
             ->all();
 
-        $basisCounts = ['power' => 0, 'speed' => 0];
+        $bases = [];
 
         foreach ($rows as $row) {
             $ef = is_numeric($row->adm_ef ?? null) && (float) $row->adm_ef > 0.0 ? (float) $row->adm_ef : null;
-            $basis = McpTelemetryHelper::efBasis($row->adm_metric ?? null);
 
-            if ($ef !== null && $basis !== null) {
-                $basisCounts[$basis]++;
+            if ($ef !== null) {
+                $bases[] = EfficiencyFactor::basis($row->adm_metric ?? null);
             }
         }
 
-        $dominantBasis = ($basisCounts['power'] === 0 && $basisCounts['speed'] === 0)
-            ? null
-            : ($basisCounts['power'] >= $basisCounts['speed'] ? 'power' : 'speed');
+        $dominantBasis = EfficiencyFactor::dominantBasis($bases);
 
         $excludedSessions = 0;
 
@@ -289,7 +287,7 @@ class CorrelationAnalysisService
             $monthly[$monthKey]['count']++;
 
             $ef = is_numeric($row->adm_ef ?? null) && (float) $row->adm_ef > 0.0 ? (float) $row->adm_ef : null;
-            $basis = McpTelemetryHelper::efBasis($row->adm_metric ?? null);
+            $basis = EfficiencyFactor::basis($row->adm_metric ?? null);
 
             if ($ef !== null) {
                 if ($dominantBasis !== null && $basis === $dominantBasis) {
@@ -774,7 +772,7 @@ class CorrelationAnalysisService
             'avg_hr' => $avgHr,
             'avg_power_w' => $avgPower !== null ? round($avgPower, 1) : null,
             'efficiency_factor' => $derivedMetrics?->efficiency_factor,
-            'ef_basis' => McpTelemetryHelper::efBasis($derivedMetrics?->decoupling_metric),
+            'ef_basis' => EfficiencyFactor::basis($derivedMetrics?->decoupling_metric),
             'decoupling_pct' => $derivedMetrics?->decoupling_pct,
             'temperature_c' => $weather?->temperature_c,
             'wind_speed_kmh' => $weather?->wind_speed_kmh,

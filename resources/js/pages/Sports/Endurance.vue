@@ -32,15 +32,18 @@ import DateRangeControl, {
 import type { CompactGoalProgress } from '@/components/goals/GoalProgressStrip.vue';
 import GoalProgressStrip from '@/components/goals/GoalProgressStrip.vue';
 import { useChartTheme } from '@/composables/useChartTheme';
+import { hrZoneBarClass, powerZoneBarClass } from '@/lib/badges';
 import {
+    formatDateWithYear,
     formatDurationClock,
     formatDurationHuman,
     formatNumber,
     formatShortDate,
     formatTimeOfDay,
 } from '@/lib/format';
+import { escapeHtml } from '@/lib/html';
 import type { MetricGlossaryTopic } from '@/lib/metricGlossary';
-import { useSports } from '@/lib/sports';
+import { goalAccentFromToken, sportSessionNoun, useSports } from '@/lib/sports';
 import { M_TO_FT, useUnits } from '@/lib/units';
 import {
     index as activitiesIndex,
@@ -48,6 +51,7 @@ import {
 } from '@/routes/activities';
 import { update as updateBestEffort } from '@/routes/best-efforts';
 import type { DecouplingMetric } from '@/types/activity';
+import type { MetricMode } from '@/types/sports';
 
 type EnvironmentFilter = 'all' | 'outdoor' | 'indoor';
 type TerrainFilter = 'all' | 'flat' | 'rolling' | 'steep';
@@ -307,6 +311,8 @@ interface RecentActivityRow {
     avg_cadence: number | null;
     avg_power: number | null;
     normalized_power: number | null;
+    load: number | null;
+    load_source: 'tss' | 'training_load' | null;
     tss: number | null;
     intensity_factor: number | null;
     training_load: number | null;
@@ -378,7 +384,7 @@ interface SportsEnduranceProps {
         icon: string;
         color_token: string;
         accent_hex: string;
-        metric_mode: 'pace' | 'speed' | 'pace_100m' | 'duration';
+        metric_mode: MetricMode;
         cadence_unit: 'spm' | 'rpm' | 'strokes/min' | null;
         family_key: string | null;
         tabs: FamilyTab[];
@@ -457,6 +463,8 @@ interface SportsEnduranceProps {
             activity_id: number;
             name: string;
             date: string;
+            load: number;
+            load_source: 'tss' | 'training_load';
             training_load: number | null;
             tss: number | null;
             duration_seconds: number;
@@ -492,39 +500,13 @@ const accentHex = computed<string>(
 const isPaceSport = computed<boolean>(() => props.sport.metric_mode === 'pace');
 const cadenceUnit = computed<string>(() => props.sport.cadence_unit ?? 'spm');
 
-const goalAccent = computed<'amber' | 'sky' | 'emerald' | 'indigo'>(() => {
-    const token = props.sport.color_token || sportMeta.value.color_token;
+const goalAccent = computed(() =>
+    goalAccentFromToken(props.sport.color_token || sportMeta.value.color_token),
+);
 
-    if (token === 'amber' || token === 'orange' || token === 'rose') {
-        return 'amber';
-    }
-
-    if (token === 'emerald' || token === 'teal' || token === 'lime') {
-        return 'emerald';
-    }
-
-    if (token === 'sky' || token === 'blue' || token === 'cyan') {
-        return 'sky';
-    }
-
-    return 'indigo';
-});
-
-const sessionNoun = computed<{ singular: string; plural: string }>(() => {
-    if (props.sport.sport_category === 'running') {
-        return { singular: 'run', plural: 'runs' };
-    }
-
-    if (props.sport.sport_category === 'biking') {
-        return { singular: 'ride', plural: 'rides' };
-    }
-
-    if (props.sport.sport_category === 'hiking') {
-        return { singular: 'hike', plural: 'hikes' };
-    }
-
-    return { singular: 'session', plural: 'sessions' };
-});
+const sessionNoun = computed(() =>
+    sportSessionNoun(props.sport.sport_category),
+);
 
 // Interactive UI state
 const volumeMetric = ref<VolumeMetric>('distance');
@@ -839,77 +821,16 @@ function onYearChange(event: Event): void {
 }
 
 // Formatting helpers
-const MONTH_ABBRS = [
-    'Jan',
-    'Feb',
-    'Mar',
-    'Apr',
-    'May',
-    'Jun',
-    'Jul',
-    'Aug',
-    'Sep',
-    'Oct',
-    'Nov',
-    'Dec',
-];
-
-function escapeHtml(value: string): string {
-    return value
-        .replaceAll('&', '&amp;')
-        .replaceAll('<', '&lt;')
-        .replaceAll('>', '&gt;')
-        .replaceAll('"', '&quot;')
-        .replaceAll("'", '&#39;');
-}
-
 function formatEffortDate(dateStr: string): string {
-    if (!dateStr) {
-        return '—';
-    }
-
-    const trimmed = dateStr.trim();
-    const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(trimmed);
-
-    if (match) {
-        const year = Number(match[1]);
-        const month = MONTH_ABBRS[Number(match[2]) - 1] ?? '';
-        const day = Number(match[3]);
-
-        return `${day} ${month} ${year}`;
-    }
-
-    return formatShortDate(trimmed);
+    return formatDateWithYear(dateStr);
 }
 
 function formatRecentDate(dateStr: string): string {
-    if (!dateStr) {
-        return '—';
-    }
-
-    const short = formatShortDate(dateStr);
-    const match = /^(\d{4})-/.exec(dateStr.trim());
-
-    if (!match) {
-        return short;
-    }
-
-    const year = Number(match[1]);
-
-    return year !== new Date().getFullYear() ? `${short} ${year}` : short;
+    return formatDateWithYear(dateStr, { omitCurrentYear: true });
 }
 
 function formatPaceFromSecPerKm(secPerKm: number | null | undefined): string {
-    if (
-        secPerKm === null ||
-        secPerKm === undefined ||
-        !Number.isFinite(secPerKm) ||
-        secPerKm <= 0
-    ) {
-        return '—';
-    }
-
-    return units.formatPace(1000 / secPerKm);
+    return units.formatPaceFromSecondsPerKm(secPerKm);
 }
 
 function formatRate(speedMps: number | null | undefined): string {
@@ -982,32 +903,6 @@ function feelLabel(score: number | null): string {
     }
 
     return 'Very Weak';
-}
-
-function hrZoneBarClass(zone: number): string {
-    const map: Record<number, string> = {
-        1: 'bg-zinc-400 dark:bg-zinc-500',
-        2: 'bg-sky-500',
-        3: 'bg-emerald-500',
-        4: 'bg-amber-500',
-        5: 'bg-rose-500',
-    };
-
-    return map[zone] ?? 'bg-zinc-400';
-}
-
-function powerZoneBarClass(zone: number): string {
-    const map: Record<number, string> = {
-        1: 'bg-zinc-400 dark:bg-zinc-500',
-        2: 'bg-sky-500',
-        3: 'bg-emerald-500',
-        4: 'bg-amber-500',
-        5: 'bg-orange-500',
-        6: 'bg-rose-500',
-        7: 'bg-indigo-500',
-    };
-
-    return map[zone] ?? 'bg-sky-500';
 }
 
 function medalBadgeClass(rank: number): string {
@@ -1805,8 +1700,19 @@ const milestoneItems = computed<MilestoneDisplayItem[]>(() => {
     }
 
     if (m.highest_load) {
-        const loadVal = m.highest_load.tss ?? m.highest_load.training_load ?? 0;
-        const loadLabel = m.highest_load.tss !== null ? 'TSS' : 'Load';
+        const hasPositiveTss =
+            m.highest_load.tss !== null && m.highest_load.tss > 0;
+        const loadVal =
+            m.highest_load.load ??
+            (hasPositiveTss
+                ? m.highest_load.tss
+                : m.highest_load.training_load) ??
+            0;
+        const loadLabel =
+            m.highest_load.load_source === 'tss' ||
+            (m.highest_load.load_source === undefined && hasPositiveTss)
+                ? 'TSS'
+                : 'Load';
         items.push({
             key: 'highest_load',
             label: 'Highest Load',
@@ -1838,6 +1744,18 @@ const milestoneItems = computed<MilestoneDisplayItem[]>(() => {
 
     return items;
 });
+
+function formatRecentActivityLoad(item: RecentActivityRow): string {
+    const resolved =
+        item.load ??
+        (item.tss !== null && item.tss > 0
+            ? item.tss
+            : item.training_load !== null && item.training_load > 0
+              ? item.training_load
+              : null);
+
+    return resolved !== null && resolved > 0 ? formatNumber(resolved, 0) : '—';
+}
 
 // ========================
 // MODULE 1: PACE & RUNNING DYNAMICS
@@ -2720,7 +2638,7 @@ const fitnessLoadChartOption = computed<EChartsOption>(() => {
                     `Fitness (CTL): ${formatNumber(item.ctl, 1)}`,
                     `Fatigue (ATL): ${formatNumber(item.atl, 1)}`,
                     `Form (TSB): ${tsbPrefix}${formatNumber(item.tsb, 1)}`,
-                    `Daily TSS: ${formatNumber(item.tss, 0)}`,
+                    `Daily Load: ${formatNumber(item.tss, 0)}`,
                 ].join('<br/>');
             },
         },
@@ -7051,14 +6969,7 @@ const recentHasOffroad = computed<boolean>(() =>
                             <td
                                 class="px-4 py-3 text-right font-mono text-xs whitespace-nowrap text-zinc-600 dark:text-zinc-400"
                             >
-                                {{
-                                    (item.tss ?? item.training_load) !== null
-                                        ? formatNumber(
-                                              item.tss ?? item.training_load,
-                                              0,
-                                          )
-                                        : '—'
-                                }}
+                                {{ formatRecentActivityLoad(item) }}
                             </td>
                         </tr>
                     </tbody>

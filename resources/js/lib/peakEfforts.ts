@@ -1,3 +1,4 @@
+import { isFiniteNumber } from '@/lib/format';
 import { computeStreamSelectionStats } from '@/lib/streamSelection';
 import type { StreamPoint } from '@/types/activity';
 
@@ -95,10 +96,6 @@ function formatPeakDurationLabel(seconds: number): string {
     }
 
     return `${seconds}s`;
-}
-
-function isFiniteNumber(value: number | null | undefined): value is number {
-    return typeof value === 'number' && Number.isFinite(value);
 }
 
 interface IndexedSample {

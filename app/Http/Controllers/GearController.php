@@ -8,6 +8,7 @@ use App\Http\Requests\UpdateGearItemRequest;
 use App\Models\Activity;
 use App\Models\GearItem;
 use App\Services\Gear\GearService;
+use App\Support\AppSettings;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\DB;
@@ -82,7 +83,7 @@ class GearController extends Controller
         return back()->with('status', $message);
     }
 
-    public function toggleRetire(GearItem $gearItem): RedirectResponse
+    public function toggleRetire(GearItem $gearItem, AppSettings $settings): RedirectResponse
     {
         if ($gearItem->isRetired()) {
             $gearItem->update([
@@ -95,7 +96,7 @@ class GearController extends Controller
             return back()->with('status', $message);
         }
 
-        $timezone = (string) config('app.display_timezone', 'UTC');
+        $timezone = $settings->displayTimezone();
 
         $gearItem->update([
             'retired_at' => CarbonImmutable::now($timezone)->format('Y-m-d'),

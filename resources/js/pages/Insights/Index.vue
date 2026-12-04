@@ -21,7 +21,12 @@ import DateRangeControl, {
     type DateRangePreset,
 } from '@/components/DateRangeControl.vue';
 import { useChartTheme } from '@/composables/useChartTheme';
-import { formatNumber, formatShortDate } from '@/lib/format';
+import { windPillClass } from '@/lib/badges';
+import {
+    formatNumber,
+    formatShortDate,
+    formatSignedNumber,
+} from '@/lib/format';
 import { escapeHtml } from '@/lib/html';
 import { useSports } from '@/lib/sports';
 import { useUnits } from '@/lib/units';
@@ -258,13 +263,7 @@ function formatSpeedOrPace(speedMps: number | null): string {
 }
 
 function formatSigned(value: number | null, decimals = 1): string {
-    if (value === null || !Number.isFinite(value)) {
-        return '—';
-    }
-
-    const prefix = value > 0 ? '+' : '';
-
-    return `${prefix}${formatNumber(value, decimals)}`;
+    return formatSignedNumber(value, decimals);
 }
 
 const MIN_CORRELATION_SAMPLES = 10;
@@ -1474,15 +1473,7 @@ const timeOfDayChartOption = computed<EChartsOption>(() => {
 });
 
 function windBadgeTone(key: string): string {
-    if (key === 'tailwind') {
-        return 'border-emerald-500/30 bg-emerald-500/8 text-emerald-700 dark:text-emerald-300';
-    }
-
-    if (key === 'headwind') {
-        return 'border-rose-500/30 bg-rose-500/8 text-rose-700 dark:text-rose-300';
-    }
-
-    return 'border-zinc-200/90 bg-zinc-50 text-zinc-700 dark:border-zinc-800 dark:bg-zinc-900/50 dark:text-zinc-300';
+    return windPillClass(key);
 }
 </script>
 

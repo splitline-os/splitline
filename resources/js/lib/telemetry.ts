@@ -1,3 +1,4 @@
+import { isFiniteNumber, roundTo } from '@/lib/format';
 import type { HighlightRange, LapItem, StreamPoint } from '@/types/activity';
 
 export interface StartupDottedSeriesResult {
@@ -68,7 +69,7 @@ export function rollingAverage(
         for (let j = start; j <= end; j += 1) {
             const v = values[j];
 
-            if (v !== null && Number.isFinite(v)) {
+            if (isFiniteNumber(v)) {
                 sum += v;
                 count += 1;
             }
@@ -80,18 +81,12 @@ export function rollingAverage(
     return out;
 }
 
-function roundDecimal(value: number, decimals = 3): number {
-    const factor = 10 ** decimals;
-
-    return Math.round(value * factor) / factor;
-}
-
 function roundStepDown(value: number, step: number): number {
-    return roundDecimal(Math.floor(value / step) * step, 4);
+    return roundTo(Math.floor(value / step) * step, 4);
 }
 
 function roundStepUp(value: number, step: number): number {
-    return roundDecimal(Math.ceil(value / step) * step, 4);
+    return roundTo(Math.ceil(value / step) * step, 4);
 }
 
 /**
@@ -106,11 +101,11 @@ function clampToChartEdge(value: number, yMin: number, yMax: number): number {
     const hi = yMax - inset;
 
     if (value < lo) {
-        return roundDecimal(lo, 3);
+        return roundTo(lo, 3);
     }
 
     if (value > hi) {
-        return roundDecimal(hi, 3);
+        return roundTo(hi, 3);
     }
 
     return value;
@@ -358,7 +353,7 @@ export function buildStartupGatedTelemetrySeries(params: {
         roundStepDown(stableMin - stableSpan * 0.05, step),
     );
     const rawYMax = roundStepUp(stableMax + stableSpan * 0.05, step);
-    const yMax = rawYMax > yMin ? rawYMax : roundDecimal(yMin + step, 4);
+    const yMax = rawYMax > yMin ? rawYMax : roundTo(yMin + step, 4);
 
     const coreSpan = Math.max(p98 - p02, minMargin);
     const coreMargin = Math.max(coreSpan * 0.25, minMargin);
@@ -591,10 +586,7 @@ export const TRAIL_DIFFICULTY_TIERS: Record<number, TrailDifficultyMeta> = {
 export function trailDifficultyMeta(
     tier: number | null | undefined,
 ): TrailDifficultyMeta {
-    const rounded =
-        tier !== null && tier !== undefined && Number.isFinite(tier)
-            ? Math.round(tier)
-            : -1;
+    const rounded = isFiniteNumber(tier) ? Math.round(tier) : -1;
 
     return (
         TRAIL_DIFFICULTY_TIERS[rounded] ?? {

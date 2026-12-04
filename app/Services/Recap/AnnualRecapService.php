@@ -13,6 +13,8 @@ use App\Models\SegmentEffort;
 use App\Models\SleepRecord;
 use App\Models\Vo2MaxRecord;
 use App\Services\Activities\AnnualActivitySummaryService;
+use App\Services\Fitness\TrainingLoadService;
+use App\Support\AppSettings;
 use App\Support\HealthSourceRegistry;
 use App\Support\SportRegistry;
 use Carbon\CarbonImmutable;
@@ -303,7 +305,13 @@ class AnnualRecapService
         private readonly AnnualActivitySummaryService $annualActivitySummaryService,
         private readonly SportRegistry $sportRegistry,
         private readonly HealthSourceRegistry $healthSourceRegistry,
+        private readonly ?AppSettings $settings = null,
     ) {}
+
+    private function settings(): AppSettings
+    {
+        return $this->settings ?? app(AppSettings::class);
+    }
 
     /**
      * Build the full Year in Sport recap payload for the requested (or latest active) year.
@@ -312,7 +320,7 @@ class AnnualRecapService
      */
     public function build(?int $year = null, ?CarbonImmutable $today = null): array
     {
-        $timezone = (string) config('app.display_timezone', 'UTC');
+        $timezone = $this->settings()->displayTimezone();
         $resolvedToday = ($today ?? CarbonImmutable::now($timezone))->setTimezone($timezone);
         $currentYear = $resolvedToday->year;
 
@@ -402,7 +410,7 @@ class AnnualRecapService
             $duration = max(0.0, (float) $activity->duration_seconds);
             $elevation = max(0.0, (float) ($activity->elevation_gain ?? 0.0));
             $calories = max(0, (int) ($activity->calories ?? 0));
-            $load = max(0.0, $activity->tss ?? $activity->training_load ?? 0.0);
+            $load = TrainingLoadService::primaryLoad($activity);
 
             $totalActivities++;
             $totalDistance += $distance;

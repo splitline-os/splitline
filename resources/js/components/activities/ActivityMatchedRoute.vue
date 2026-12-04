@@ -16,7 +16,14 @@ import BaseChart, {
     type ChartPointClickPayload,
 } from '@/components/charts/BaseChart.vue';
 import { useChartTheme } from '@/composables/useChartTheme';
-import { formatDurationClock, formatShortDate } from '@/lib/format';
+import { windPillClass } from '@/lib/badges';
+import {
+    formatDateWithYear,
+    formatDurationClock,
+    formatShortDate,
+    formatSignedDuration,
+} from '@/lib/format';
+import { escapeHtml } from '@/lib/html';
 import { useUnits } from '@/lib/units';
 import { show as showActivity } from '@/routes/activities';
 import { show as showRoute } from '@/routes/routes';
@@ -30,10 +37,8 @@ const theme = useChartTheme();
 const {
     formatDistance,
     formatElevation,
-    formatPace,
-    formatPace100m,
-    formatPaceSeconds,
-    formatSpeed,
+    formatPaceSecondsBare,
+    formatRateForMode,
     formatSpeedKmh,
     formatTemp,
     paceSecondsFromMps,
@@ -57,70 +62,15 @@ const hasAnyWeather = computed<boolean>(() =>
 );
 
 function formatMetricSpeedOrPace(speedMps: number | null): string {
-    if (props.matchedRoute.route.metric_mode === 'pace_100m') {
-        return formatPace100m(speedMps);
-    }
-
-    if (props.matchedRoute.route.metric_mode === 'pace') {
-        return formatPace(speedMps);
-    }
-
-    return formatSpeed(speedMps);
-}
-
-function formatDateWithYear(dateStr: string): string {
-    const short = formatShortDate(dateStr);
-    const parsed = new Date(`${dateStr}T00:00:00`);
-
-    if (Number.isNaN(parsed.getTime())) {
-        return short;
-    }
-
-    return `${short} ${parsed.getFullYear()}`;
+    return formatRateForMode(speedMps, props.matchedRoute.route.metric_mode);
 }
 
 function formatSignedDelta(seconds: number): string {
-    if (!Number.isFinite(seconds) || Math.abs(seconds) < 1) {
-        return 'On median';
-    }
-
-    const sign = seconds > 0 ? '+' : '-';
-
-    return `${sign}${formatDurationClock(Math.abs(seconds))}`;
+    return formatSignedDuration(seconds, { zeroLabel: 'On median' });
 }
 
 function formatWeatherDelta(seconds: number): string {
-    if (!Number.isFinite(seconds) || Math.abs(seconds) < 1) {
-        return 'Even';
-    }
-
-    const sign = seconds > 0 ? '+' : '-';
-
-    return `${sign}${formatDurationClock(Math.abs(seconds))}`;
-}
-
-function windPillClass(
-    label: 'Headwind' | 'Tailwind' | 'Crosswind' | 'Calm',
-): string {
-    switch (label) {
-        case 'Headwind':
-            return 'border-rose-500/25 bg-rose-500/10 text-rose-700 dark:text-rose-300';
-        case 'Tailwind':
-            return 'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300';
-        case 'Crosswind':
-            return 'border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300';
-        default:
-            return 'border-zinc-300/70 bg-zinc-100/80 text-zinc-600 dark:border-zinc-700 dark:bg-zinc-800/70 dark:text-zinc-300';
-    }
-}
-
-function escapeHtml(raw: string): string {
-    return raw
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
+    return formatSignedDuration(seconds, { zeroLabel: 'Even' });
 }
 
 const progressionOption = computed<EChartsOption>(() => {
@@ -267,9 +217,7 @@ const progressionOption = computed<EChartsOption>(() => {
                 fontFamily: theme.fontFamilyMono,
                 fontSize: 10,
                 formatter: (val: number) =>
-                    isPace
-                        ? formatPaceSeconds(val).replace(/ \/.*$/, '')
-                        : `${val.toFixed(1)}`,
+                    isPace ? formatPaceSecondsBare(val) : `${val.toFixed(1)}`,
             },
         },
         series: [

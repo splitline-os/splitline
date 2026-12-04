@@ -17,9 +17,9 @@ import { toast } from 'vue-sonner';
 import InfoPopover from '@/components/InfoPopover.vue';
 import RouteMiniMap from '@/components/routes/RouteMiniMap.vue';
 import {
+    formatDateWithYear,
     formatDurationClock,
     formatNumber,
-    formatShortDate,
 } from '@/lib/format';
 import { climbCategoryMeta, formatGrade } from '@/lib/segments';
 import { useSports } from '@/lib/sports';
@@ -35,14 +35,8 @@ import type { SegmentCard, SegmentsIndexProps } from '@/types/segments';
 const props = defineProps<SegmentsIndexProps>();
 
 const { getSportMeta, sportBadgeClasses } = useSports();
-const {
-    formatDistance,
-    formatElevation,
-    formatPace,
-    formatPace100m,
-    formatSpeed,
-    formatVam,
-} = useUnits();
+const { formatDistance, formatElevation, formatRateForMode, formatVam } =
+    useUnits();
 
 const searchInput = ref<string>(props.filters.search ?? '');
 const isScanning = ref<boolean>(false);
@@ -344,34 +338,11 @@ function formatSegmentSpeedOrPace(
     segment: SegmentCard,
     speedMps: number | null,
 ): string {
-    if (segment.metric_mode === 'pace_100m') {
-        return formatPace100m(speedMps);
-    }
-
-    if (segment.metric_mode === 'pace') {
-        return formatPace(speedMps);
-    }
-
-    return formatSpeed(speedMps);
+    return formatRateForMode(speedMps, segment.metric_mode);
 }
 
-function formatDateWithYear(dateStr: string | null): string {
-    if (!dateStr) {
-        return '—';
-    }
-
-    const short = formatShortDate(dateStr);
-    const parsed = new Date(`${dateStr}T00:00:00`);
-
-    if (Number.isNaN(parsed.getTime())) {
-        return short;
-    }
-
-    const currentYear = new Date().getFullYear();
-
-    return parsed.getFullYear() !== currentYear
-        ? `${short} ${parsed.getFullYear()}`
-        : short;
+function formatSegmentDate(dateStr: string | null): string {
+    return formatDateWithYear(dateStr, { omitCurrentYear: true });
 }
 </script>
 
@@ -830,7 +801,7 @@ function formatDateWithYear(dateStr: string | null): string {
                         >
                             {{
                                 segment.last_effort_at
-                                    ? `Last ${formatDateWithYear(segment.last_effort_at)}`
+                                    ? `Last ${formatSegmentDate(segment.last_effort_at)}`
                                     : 'No efforts yet'
                             }}
                         </p>

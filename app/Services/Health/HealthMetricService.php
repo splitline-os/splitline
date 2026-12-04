@@ -234,7 +234,7 @@ class HealthMetricService
         }
 
         $meta = self::METRICS[$metric];
-        $timezone = (string) config('app.display_timezone', 'UTC');
+        $timezone = ($this->settings ?? app(AppSettings::class))->displayTimezone();
         $today = CarbonImmutable::now($timezone)->startOfDay();
         $dateWindow = $this->dateWindowResolver()->resolveDayWindow(
             $range,

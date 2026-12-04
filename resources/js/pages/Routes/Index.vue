@@ -17,9 +17,10 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { toast } from 'vue-sonner';
 import RouteMiniMap from '@/components/routes/RouteMiniMap.vue';
 import {
+    formatDateWithYear,
     formatDurationClock,
     formatNumber,
-    formatShortDate,
+    formatSignedDuration,
 } from '@/lib/format';
 import { useSports } from '@/lib/sports';
 import { useUnits } from '@/lib/units';
@@ -37,9 +38,7 @@ const {
     formatDistance,
     formatDistanceCompact,
     formatElevation,
-    formatPace,
-    formatPace100m,
-    formatSpeed,
+    formatRateForMode,
 } = useUnits();
 
 const searchInput = ref<string>(props.filters.search ?? '');
@@ -249,48 +248,15 @@ function formatRouteSpeedOrPace(
     route: MatchedRouteCard,
     speedMps: number | null,
 ): string {
-    if (route.metric_mode === 'pace_100m') {
-        return formatPace100m(speedMps);
-    }
-
-    if (route.metric_mode === 'pace') {
-        return formatPace(speedMps);
-    }
-
-    return formatSpeed(speedMps);
+    return formatRateForMode(speedMps, route.metric_mode);
 }
 
 function formatDeltaSeconds(deltaSeconds: number | null): string {
-    if (deltaSeconds === null || !Number.isFinite(deltaSeconds)) {
-        return '—';
-    }
-
-    if (Math.abs(deltaSeconds) < 1) {
-        return 'On median';
-    }
-
-    const sign = deltaSeconds < 0 ? '-' : '+';
-
-    return `${sign}${formatDurationClock(Math.abs(deltaSeconds))}`;
+    return formatSignedDuration(deltaSeconds, { zeroLabel: 'On median' });
 }
 
-function formatDateWithYear(dateStr: string | null): string {
-    if (!dateStr) {
-        return '—';
-    }
-
-    const short = formatShortDate(dateStr);
-    const parsed = new Date(`${dateStr}T00:00:00`);
-
-    if (Number.isNaN(parsed.getTime())) {
-        return short;
-    }
-
-    const currentYear = new Date().getFullYear();
-
-    return parsed.getFullYear() !== currentYear
-        ? `${short} ${parsed.getFullYear()}`
-        : short;
+function formatRouteDate(dateStr: string | null): string {
+    return formatDateWithYear(dateStr, { omitCurrentYear: true });
 }
 </script>
 
@@ -668,7 +634,7 @@ function formatDateWithYear(dateStr: string | null): string {
                     class="mt-3 flex items-center justify-between border-t border-zinc-100 pt-2.5 font-mono text-[11px] text-zinc-500 dark:border-zinc-800/70 dark:text-zinc-400"
                 >
                     <span>
-                        Last: {{ formatDateWithYear(route.last_activity_at) }}
+                        Last: {{ formatRouteDate(route.last_activity_at) }}
                     </span>
                     <span
                         class="text-zinc-500 transition-colors group-hover:text-zinc-900 dark:text-zinc-400 dark:group-hover:text-zinc-100"
