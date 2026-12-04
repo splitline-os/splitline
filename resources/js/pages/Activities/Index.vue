@@ -950,8 +950,7 @@ const summaryKpis = computed<
                 />
                 <span>
                     Showing excluded activities. They are omitted from all
-                    stats, PRs, routes, segments, and gear, and won’t be
-                    re-synced.
+                    stats, PRs, routes, and segments, and won’t be re-synced.
                 </span>
             </div>
             <button

@@ -20,7 +20,6 @@ use App\Models\WeightGoal;
 use App\Models\WeightMeasurement;
 use App\Services\Activities\ActivityDerivedMetricsService;
 use App\Services\Garmin\BestEffortCalculator;
-use App\Services\Gear\GearService;
 use App\Services\Routes\RouteMatchingService;
 use Carbon\CarbonImmutable;
 use Splitline\Core\Data\ActivityStreamData;
@@ -144,13 +143,12 @@ class TelemetryPersistenceService
 
     public function __construct(
         private readonly BestEffortCalculator $bestEffortCalculator,
-        private readonly GearService $gearService = new GearService,
         private readonly RouteMatchingService $routeMatchingService = new RouteMatchingService,
         private readonly ActivityDerivedMetricsService $derivedMetricsService = new ActivityDerivedMetricsService,
     ) {}
 
     /**
-     * Upsert a normalized activity summary, seed split-based Best Efforts, assign default gear,
+     * Upsert a normalized activity summary, seed split-based Best Efforts,
      * and optionally dispatch asynchronous stream/weather enrichment jobs (after any open transaction commits).
      */
     public function upsertActivity(NormalizedActivity $dto, bool $dispatchEnrichments = true): Activity
@@ -311,7 +309,6 @@ class TelemetryPersistenceService
         }
 
         $this->seedBestEffortsFromSplits($activity, $dto->seededSplits);
-        $this->gearService->autoAssignDefaultGear($activity);
 
         if ($dispatchEnrichments && $isNew && ! $activity->is_manual) {
             if (
@@ -447,10 +444,6 @@ class TelemetryPersistenceService
             $activityStream,
             $stream->sensorAnalytics !== [] ? $stream->sensorAnalytics : null,
         );
-
-        if ($stream->devices !== []) {
-            $this->gearService->autoAssignGearFromDevices($activity, $stream->devices);
-        }
 
         if (
             ! $activity->is_indoor

@@ -2,7 +2,6 @@
 
 use App\Models\Activity;
 use App\Models\BestEffort;
-use App\Models\Goal;
 use App\Models\Vo2MaxRecord;
 use App\Models\WeightMeasurement;
 use App\Services\Sports\EnduranceHubService;
@@ -16,7 +15,7 @@ beforeEach(function () {
     $this->travelTo(CarbonImmutable::parse('2026-11-22 10:00:00', 'Pacific/Auckland'));
 });
 
-it('builds a family overview with per-discipline summaries, 24w stacked volume, goals, and reclassify inbox', function () {
+it('builds a family overview with per-discipline summaries, 24w stacked volume, and reclassify inbox', function () {
     Activity::factory()->roadBiking()->create([
         'started_at_local' => CarbonImmutable::parse('2026-11-18 07:00:00'),
         'distance_meters' => 60000.0,
@@ -48,16 +47,6 @@ it('builds a family overview with per-discipline summaries, 24w stacked volume, 
         'distance_meters' => 18000.0,
     ]);
 
-    Goal::factory()->create([
-        'title' => 'Yearly Cycling',
-        'sport' => 'cycling',
-        'metric' => 'distance_km',
-        'period' => 'yearly',
-        'target_value' => 5000,
-        'year' => 2026,
-        'is_active' => true,
-    ]);
-
     app(SportRegistry::class)->flushMemo();
 
     $overview = app(FamilyOverviewService::class)->overview('cycling');
@@ -82,8 +71,7 @@ it('builds a family overview with per-discipline summaries, 24w stacked volume, 
         ->and($currentWeek['by_discipline']['mtb_cycling']['load'])->toBe(130.0)
         ->and($overview['reclassifyInbox'])->toHaveCount(1)
         ->and($overview['reclassifyInboxTotal'])->toBe(1)
-        ->and($overview['reclassifyInbox'][0]['id'])->toBe($unclassified->id)
-        ->and($overview['goals'])->toHaveCount(1);
+        ->and($overview['reclassifyInbox'][0]['id'])->toBe($unclassified->id);
 });
 
 it('excludes explicitly confirmed other rides from the reclassify inbox and reports the full count beyond 100', function () {

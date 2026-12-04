@@ -350,7 +350,6 @@ it('renders weekly-training-brief with Monday-aligned weeks, a comparison week, 
             '**`get-training-load`** with `from: "2026-06-01"`, `to: "2026-06-15"`',
             '**`get-health-trends`** with `from: "2026-06-08"`, `to: "2026-06-15"`',
             'get-athlete-state',
-            'get-goals-and-gear',
         ]);
 
     SplitlineServer::prompt(WeeklyTrainingBriefPrompt::class, [

@@ -7,8 +7,6 @@ use App\Models\ActivityStream;
 use App\Models\ActivityWeather;
 use App\Models\DailyMetric;
 use App\Models\FitnessAgeRecord;
-use App\Models\GearItem;
-use App\Models\Goal;
 use App\Models\HeartRateZone;
 use App\Models\HrvRecord;
 use App\Models\RouteCluster;
@@ -20,7 +18,6 @@ use App\Models\WeightGoal;
 use App\Models\WeightMeasurement;
 use App\Services\Activities\ActivityDerivedMetricsService;
 use App\Services\Garmin\BestEffortCalculator;
-use App\Services\Gear\GearService;
 use App\Services\Geocoding\ReverseGeocodingService;
 use App\Services\Routes\RouteMatchingService;
 use App\Services\Segments\SegmentMatchingService;
@@ -376,7 +373,6 @@ class DemoSeedCommand extends Command
     public function handle(
         BestEffortCalculator $bestEffortCalculator,
         ActivityDerivedMetricsService $derivedMetricsService,
-        GearService $gearService,
         RouteMatchingService $routeMatchingService,
         SegmentMatchingService $segmentMatchingService,
         ReverseGeocodingService $geocodingService,
@@ -458,7 +454,6 @@ class DemoSeedCommand extends Command
             $healthByDate,
             $bestEffortCalculator,
             $derivedMetricsService,
-            $gearService,
             &$heroActivities,
             &$createdActivities,
         ): void {
@@ -472,7 +467,6 @@ class DemoSeedCommand extends Command
                     health: $health,
                     bestEffortCalculator: $bestEffortCalculator,
                     derivedMetricsService: $derivedMetricsService,
-                    gearService: $gearService,
                 );
 
                 if ($session['hero_tag'] !== null) {
@@ -917,110 +911,6 @@ class DemoSeedCommand extends Command
                 'zone5_floor' => $zoneConfig['zones'][4],
             ]);
         }
-
-        $purchasedStart = $startDate->subMonths(4)->toDateString();
-
-        GearItem::query()->create([
-            'name' => 'Canyon Ultimate CF SLX',
-            'brand' => 'Canyon',
-            'model' => 'Ultimate CF SLX 8',
-            'type' => 'road_bike',
-            'default_sport' => 'road_cycling',
-            'initial_distance_meters' => 1_850_000.0,
-            'max_distance_meters' => 18_000_000.0,
-            'purchased_at' => $purchasedStart,
-            'notes' => 'Primary Front Range road & climbing bike with dual-sided power meter.',
-        ]);
-
-        GearItem::query()->create([
-            'name' => 'Santa Cruz Tallboy 5',
-            'brand' => 'Santa Cruz',
-            'model' => 'Tallboy C GX AXS',
-            'type' => 'mtb_bike',
-            'default_sport' => 'mtb_cycling',
-            'initial_distance_meters' => 420_000.0,
-            'max_distance_meters' => 6_000_000.0,
-            'purchased_at' => $purchasedStart,
-            'notes' => 'Downcountry trail setup for Betasso, Walker Ranch, and Marshall Mesa.',
-        ]);
-
-        GearItem::query()->create([
-            'name' => 'Specialized Diverge STR',
-            'brand' => 'Specialized',
-            'model' => 'Diverge Pro',
-            'type' => 'gravel_bike',
-            'default_sport' => 'gravel_cycling',
-            'initial_distance_meters' => 310_000.0,
-            'max_distance_meters' => 10_000_000.0,
-            'purchased_at' => $purchasedStart,
-            'notes' => '42mm tubeless setup for Boulder County dirt roads.',
-        ]);
-
-        GearItem::query()->create([
-            'name' => 'Saucony Endorphin Speed 4',
-            'brand' => 'Saucony',
-            'model' => 'Endorphin Speed 4',
-            'type' => 'running_shoe',
-            'default_sport' => 'road_running',
-            'initial_distance_meters' => 85_000.0,
-            'max_distance_meters' => 750_000.0,
-            'purchased_at' => $endDate->subMonths(7)->toDateString(),
-            'notes' => 'Daily road & tempo trainer.',
-        ]);
-
-        GearItem::query()->create([
-            'name' => 'Hoka Tecton X 3',
-            'brand' => 'Hoka',
-            'model' => 'Tecton X 3',
-            'type' => 'trail_shoe',
-            'default_sport' => 'trail_running',
-            'initial_distance_meters' => 40_000.0,
-            'max_distance_meters' => 650_000.0,
-            'purchased_at' => $endDate->subMonths(9)->toDateString(),
-            'notes' => 'Foothills singletrack & Sanitas climbs.',
-        ]);
-
-        $currentYear = (int) $endDate->year;
-
-        Goal::query()->create([
-            'title' => 'Weekly Running Distance',
-            'sport' => 'running',
-            'metric' => 'distance_km',
-            'period' => 'weekly',
-            'target_value' => 30.0,
-            'year' => null,
-            'is_active' => true,
-        ]);
-
-        Goal::query()->create([
-            'title' => 'Weekly Cycling Volume',
-            'sport' => 'cycling',
-            'metric' => 'distance_km',
-            'period' => 'weekly',
-            'target_value' => 110.0,
-            'year' => null,
-            'is_active' => true,
-        ]);
-
-        Goal::query()->create([
-            'title' => "{$currentYear} Climbing Target",
-            'sport' => 'all',
-            'metric' => 'elevation_m',
-            'period' => 'yearly',
-            'target_value' => 65000.0,
-            'year' => $currentYear,
-            'is_active' => true,
-        ]);
-
-        Goal::query()->create([
-            'title' => 'Weekly Active Hours',
-            'sport' => 'all',
-            'metric' => 'duration_hours',
-            'period' => 'weekly',
-            'target_value' => 8.5,
-            'year' => null,
-            'is_active' => true,
-        ]);
 
         WeightGoal::query()->create([
             'provider' => self::PROVIDER,
@@ -1825,7 +1715,7 @@ class DemoSeedCommand extends Command
 
     /**
      * Simulate a single activity (outdoor physics-driven GPS stream or indoor structured workout)
-     * and persist its Activity, ActivityStream, ActivityWeather, BestEfforts, DerivedMetrics, and Gear.
+     * and persist its Activity, ActivityStream, ActivityWeather, BestEfforts, and DerivedMetrics.
      *
      * @param  ScheduledSession  $session
      * @param  array<string, CachedRoute>  $routes
@@ -1840,7 +1730,6 @@ class DemoSeedCommand extends Command
         array $health,
         BestEffortCalculator $bestEffortCalculator,
         ActivityDerivedMetricsService $derivedMetricsService,
-        GearService $gearService,
     ): Activity {
         $startedLocal = CarbonImmutable::createFromFormat('Y-m-d', $session['date'], self::DEMO_TIMEZONE)
             ->setTime($session['hour'], $session['minute'], $this->rng->getInt(0, 50));
@@ -1854,7 +1743,6 @@ class DemoSeedCommand extends Command
                 startedUtc: $startedUtc,
                 health: $health,
                 derivedMetricsService: $derivedMetricsService,
-                gearService: $gearService,
             );
         }
 
@@ -2037,7 +1925,6 @@ class DemoSeedCommand extends Command
 
         $bestEffortCalculator->syncForActivity($activity, $sim['series']);
         $derivedMetricsService->computeAndStore($activity, $stream);
-        $gearService->autoAssignDefaultGear($activity);
 
         return $activity;
     }
@@ -2055,7 +1942,6 @@ class DemoSeedCommand extends Command
         CarbonImmutable $startedUtc,
         array $health,
         ActivityDerivedMetricsService $derivedMetricsService,
-        GearService $gearService,
     ): Activity {
         $isIndoorBike = $session['sport_category'] === 'biking';
         $durationSec = (float) (($session['duration_minutes'] ?? 45) * 60);
@@ -2199,7 +2085,6 @@ class DemoSeedCommand extends Command
         ]);
 
         $derivedMetricsService->computeAndStore($activity, $stream);
-        $gearService->autoAssignDefaultGear($activity);
 
         return $activity;
     }

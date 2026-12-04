@@ -536,28 +536,6 @@ export function sportHref(sportKey: string): string {
     return sportRoute(sportKey).url;
 }
 
-export type GoalStripAccent = 'amber' | 'sky' | 'emerald' | 'indigo';
-
-export function goalAccentFromToken(
-    colorToken: string | null | undefined,
-): GoalStripAccent {
-    const token = (colorToken ?? '').trim().toLowerCase();
-
-    if (token === 'amber' || token === 'orange' || token === 'rose') {
-        return 'amber';
-    }
-
-    if (token === 'emerald' || token === 'teal' || token === 'lime') {
-        return 'emerald';
-    }
-
-    if (token === 'sky' || token === 'blue' || token === 'cyan') {
-        return 'sky';
-    }
-
-    return 'indigo';
-}
-
 export function sportSessionNoun(sportCategory: string | null | undefined): {
     singular: string;
     plural: string;

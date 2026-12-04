@@ -15,7 +15,7 @@ use Laravel\Mcp\Server\Resource;
 use Laravel\Mcp\Support\UriTemplate;
 
 #[Name('activity-summary')]
-#[Description('Compact single-activity analysis in canonical metric units (derived metrics, FIT telemetry, zones, splits, laps, weather, same-day health, peer comparison, route, segments, PRs, and gear) for a non-excluded activity ID.')]
+#[Description('Compact single-activity analysis in canonical metric units (derived metrics, FIT telemetry, zones, splits, laps, weather, same-day health, peer comparison, route, segments, and PRs) for a non-excluded activity ID.')]
 #[MimeType('application/json')]
 class ActivitySummaryResource extends Resource implements HasUriTemplate
 {

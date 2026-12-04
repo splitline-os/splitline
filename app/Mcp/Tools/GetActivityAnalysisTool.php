@@ -18,7 +18,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsOpenWorld;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 #[Name('get-activity-analysis')]
-#[Description('Get a compact single-activity analysis in canonical metric units: core metrics, extended FIT telemetry (feel, RPE, execution score, stamina, sweat loss, workout meta, biomechanics), derived aerobic decoupling/EF/pacing, HR/power zones, compact km splits and laps, weather, same-day health/readiness, peer comparison, matched route, segment highlights, PRs, and gear.')]
+#[Description('Get a compact single-activity analysis in canonical metric units: core metrics, extended FIT telemetry (feel, RPE, execution score, stamina, sweat loss, workout meta, biomechanics), derived aerobic decoupling/EF/pacing, HR/power zones, compact km splits and laps, weather, same-day health/readiness, peer comparison, matched route, segment highlights, and PRs.')]
 #[IsReadOnly(true)]
 #[IsIdempotent(true)]
 #[IsOpenWorld(false)]

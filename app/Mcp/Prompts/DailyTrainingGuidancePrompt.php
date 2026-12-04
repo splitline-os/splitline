@@ -64,14 +64,14 @@ You are providing actionable daily training guidance grounded in the athlete's c
 {$focusLine}
 
 ## Required Telemetry Workflow
-1. Call **`get-athlete-state`** to retrieve today's training readiness, PMC snapshot (CTL, ATL, TSB, ACWR), 7-day and 28-day rolling load + polarized HR zone split, recent health baselines (sleep, HRV, RHR, stress, Body Battery), active goals/streaks, gear alerts, and the last 7 activities.
+1. Call **`get-athlete-state`** to retrieve today's training readiness, PMC snapshot (CTL, ATL, TSB, ACWR), 7-day and 28-day rolling load + polarized HR zone split, recent health baselines (sleep, HRV, RHR, stress, Body Battery), consistency streaks, and the last 7 activities.
 2. If you need HR/power zone thresholds to prescribe exact intensity targets, also read **`splitline://athlete/profile`**.
 
 ## Guidance Requirements
 - **Today's Recommended Session:** Specify the recommended **session type, target intensity** (HR zone / RPE / effort cue), and **duration** (converting canonical metric outputs to the athlete's preferred `unit_system`).
 - **Evidence-Based Rationale:** Ground the call in today's readiness score, TSB/ACWR fatigue balance, recent hard-session spacing, polarized HR distribution, and sleep/HRV/RHR trends.
 - **Warm-Up Check & Conservative Fallback:** Provide a clear rule of thumb for adjusting mid-warm-up (e.g., dropping to easy Zone 1–2 or a shorter recovery session if legs feel heavy or HR drifts unusually high).
-- **Goals & Gear Notes:** Mention any active streak/goal milestones or gear alerts surfaced by `get-athlete-state` if relevant to today's choice.
+- **Consistency Notes:** Mention any active streak milestones surfaced by `get-athlete-state` if relevant to today's choice.
 MARKDOWN;
 
         return Response::text($instructions);

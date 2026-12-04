@@ -4,7 +4,6 @@ namespace App\Services\Sports;
 
 use App\Models\Activity;
 use App\Services\Fitness\TrainingLoadService;
-use App\Services\Goals\GoalProgressService;
 use App\Support\AppSettings;
 use App\Support\DateWindowResolver;
 use App\Support\SportRegistry;
@@ -28,7 +27,6 @@ class GeneralSportHubService
 
     public function __construct(
         private readonly SportRegistry $sports,
-        private readonly GoalProgressService $goalProgressService,
         private readonly ?DateWindowResolver $dateWindows = null,
         private readonly ?AppSettings $settings = null,
     ) {}
@@ -83,7 +81,6 @@ class GeneralSportHubService
      *         polarization: array{easy_pct: float, moderate_pct: float, hard_pct: float}
      *     },
      *     streak: array{current_weeks: int, longest_weeks: int},
-     *     goals: list<array<string, mixed>>,
      *     recentActivities: list<array<string, mixed>>
      * }
      */
@@ -145,7 +142,6 @@ class GeneralSportHubService
             'weeklyVolume' => $this->buildWeeklyVolume($baseQuery, $volumeWindow, $today, $timezone),
             'hrZones' => $this->buildHrZones($baseQuery, $zoneWindow),
             'streak' => $this->buildWeeklyStreak($baseQuery, $today),
-            'goals' => $this->goalProgressService->activeGoals(sport: $normalizedKey),
             'recentActivities' => $this->buildRecentActivities($baseQuery),
         ];
     }

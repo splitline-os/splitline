@@ -11,7 +11,6 @@ use App\Models\Vo2MaxRecord;
 use App\Models\WeightGoal;
 use App\Models\WeightMeasurement;
 use App\Services\Activities\AnnualActivitySummaryService;
-use App\Services\Goals\GoalProgressService;
 use App\Support\AppSettings;
 use App\Support\DateWindowResolver;
 use App\Support\HealthSourceRegistry;
@@ -22,7 +21,6 @@ use Carbon\CarbonInterface;
 class DashboardService
 {
     public function __construct(
-        private readonly GoalProgressService $goalProgressService = new GoalProgressService,
         private readonly TrainingReadinessService $trainingReadinessService = new TrainingReadinessService,
         private readonly HealthStatusService $healthStatusService = new HealthStatusService,
         private readonly ?SportRegistry $sports = null,
@@ -170,8 +168,7 @@ class DashboardService
      *             road: array{count: int, distance_meters: float, duration_seconds: float, load: float},
      *             mtb: array{count: int, distance_meters: float, elevation_gain: float, duration_seconds: float, load: float},
      *             other: array{count: int, distance_meters: float, duration_seconds: float, load: float}
-     *         },
-     *         goals: list<array<string, mixed>>
+     *         }
      *     },
      *     atAGlance: array{
      *         steps: array{count: ?int, goal: ?int, distanceMeters: ?float},
@@ -698,8 +695,7 @@ class DashboardService
      *         elevation_gain: float,
      *         duration_seconds: float,
      *         load: float
-     *     }>,
-     *     goals: list<array<string, mixed>>
+     *     }>
      * }
      */
     private function buildTraining7d(CarbonImmutable $selectedDate): array
@@ -881,11 +877,6 @@ class DashboardService
                 ],
             ],
             'by_sport_list' => $bySportList,
-            'goals' => $this->goalProgressService->activeGoals(
-                sport: null,
-                period: 'weekly',
-                referenceDate: $selectedDate,
-            ),
         ];
     }
 

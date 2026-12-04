@@ -2,11 +2,8 @@
 
 use App\Models\Activity;
 use App\Models\ActivityDerivedMetric;
-use App\Models\GearItem;
-use App\Services\Gear\GearService;
 use App\Services\Ingestion\TelemetryPersistenceService;
 use Carbon\CarbonImmutable;
-use Illuminate\Support\Facades\DB;
 use Splitline\Core\Data\ActivityStreamData;
 use Splitline\Core\Data\NormalizedActivity;
 
@@ -132,53 +129,6 @@ it('merges FIT summary fallbacks and top-level powerCurve without overwriting ex
         ->and($activity->power_curve)->toEqual(['1' => 920, '5' => 780, '60' => 420, '300' => 315]);
 });
 
-it('auto-assigns device-matched gear on initial stream import and upgrades empty assignments on forced re-sync', function () {
-    $matchedBike = GearItem::factory()->roadBike()->create([
-        'name' => 'Canyon Aeroad',
-        'sensor_serial' => '9001234567',
-    ]);
-
-    $retiredBike = GearItem::factory()->roadBike()->retired('2026-09-01')->create([
-        'name' => 'Retired Road Bike',
-        'sensor_serial' => '9999999999',
-    ]);
-
-    $activity = Activity::factory()->roadBiking()->create([
-        'is_indoor' => true,
-    ]);
-
-    $dto = new ActivityStreamData(
-        devices: [
-            ['device_index' => 0, 'device_role' => 'recorder', 'manufacturer_name' => 'Garmin', 'serial_number' => 1111111111],
-            ['device_index' => 1, 'device_role' => 'power_meter', 'manufacturer_name' => 'Favero', 'serial_number' => 9001234567],
-            ['device_index' => 2, 'device_role' => 'speed', 'manufacturer_name' => 'Garmin', 'serial_number' => 9999999999],
-        ],
-    );
-
-    $persistence = app(TelemetryPersistenceService::class);
-    $persistence->upsertStream($activity, $dto);
-
-    $attachedAfterImport = DB::table('activity_gear')
-        ->where('activity_id', $activity->id)
-        ->pluck('gear_item_id')
-        ->all();
-
-    expect($attachedAfterImport)->toBe([$matchedBike->id])
-        ->and($attachedAfterImport)->not->toContain($retiredBike->id);
-
-    // Clearing gear leaves the activity unassigned so forced stream re-sync can match sensors again
-    app(GearService::class)->assignToActivity($activity, null);
-    $persistence->upsertStream($activity, $dto);
-
-    $attachedAfterResync = DB::table('activity_gear')
-        ->where('activity_id', $activity->id)
-        ->get(['gear_item_id', 'assignment_source']);
-
-    expect($attachedAfterResync)->toHaveCount(1)
-        ->and((int) $attachedAfterResync[0]->gear_item_id)->toBe($matchedBike->id)
-        ->and($attachedAfterResync[0]->assignment_source)->toBe('sensor');
-});
-
 it('preserves FIT-populated fallback summary columns when Garmin upsertActivity re-syncs with nulls', function () {
     $persistence = app(TelemetryPersistenceService::class);
     $startedLocal = CarbonImmutable::parse('2026-11-20 07:30:00', 'Pacific/Auckland');
@@ -229,69 +179,6 @@ it('preserves FIT-populated fallback summary columns when Garmin upsertActivity 
         ->and($resynced->intensity_factor)->toBe(0.84)
         ->and($resynced->ftp)->toBe(300.0)
         ->and($resynced->unpaved_pct)->toBe(76.5);
-});
-
-it('upgrades default gear to sensor-matched gear during import and preserves manual overrides on forced stream re-sync', function () {
-    $defaultBike = GearItem::factory()->roadBike()->defaultFor('road_biking')->create([
-        'name' => 'Default Road Bike',
-    ]);
-    $sensorBike = GearItem::factory()->roadBike()->create([
-        'name' => 'Power Meter Road Bike',
-        'sensor_serial' => '9001234567',
-    ]);
-    $manualBike = GearItem::factory()->roadBike()->create([
-        'name' => 'Manual Override Road Bike',
-    ]);
-
-    $persistence = app(TelemetryPersistenceService::class);
-    $startedLocal = CarbonImmutable::parse('2026-11-21 06:45:00', 'Pacific/Auckland');
-    $startedUtc = $startedLocal->setTimezone('UTC');
-
-    $activity = $persistence->upsertActivity(new NormalizedActivity(
-        provider: 'garmin_personal',
-        externalId: '9912346',
-        name: 'Tamaki Drive Intervals',
-        activityTypeKey: 'road_biking',
-        sportCategory: 'biking',
-        sportDiscipline: 'road',
-        isIndoor: true,
-        startedAtLocal: $startedLocal,
-        startedAtUtc: $startedUtc,
-        distanceMeters: 42000.0,
-        durationSeconds: 4500.0,
-    ), dispatchEnrichments: false);
-
-    expect(DB::table('activity_gear')->where('activity_id', $activity->id)->count())->toBe(1)
-        ->and(DB::table('activity_gear')->where('activity_id', $activity->id)->value('gear_item_id'))->toBe($defaultBike->id)
-        ->and(DB::table('activity_gear')->where('activity_id', $activity->id)->value('assignment_source'))->toBe('default');
-
-    $streamDto = new ActivityStreamData(
-        devices: [
-            ['device_index' => 1, 'device_role' => 'power_meter', 'manufacturer_name' => 'Quarq', 'serial_number' => '9001234567'],
-        ],
-    );
-
-    $persistence->upsertStream($activity, $streamDto);
-
-    $afterStreamRows = DB::table('activity_gear')
-        ->where('activity_id', $activity->id)
-        ->get(['gear_item_id', 'assignment_source']);
-
-    expect($afterStreamRows)->toHaveCount(1)
-        ->and((int) $afterStreamRows[0]->gear_item_id)->toBe($sensorBike->id)
-        ->and($afterStreamRows[0]->assignment_source)->toBe('sensor');
-
-    // User manually overrides gear; forced stream re-sync must preserve the manual choice
-    app(GearService::class)->assignToActivity($activity, $manualBike->id);
-    $persistence->upsertStream($activity, $streamDto);
-
-    $afterForcedResyncRows = DB::table('activity_gear')
-        ->where('activity_id', $activity->id)
-        ->get(['gear_item_id', 'assignment_source']);
-
-    expect($afterForcedResyncRows)->toHaveCount(1)
-        ->and((int) $afterForcedResyncRows[0]->gear_item_id)->toBe($manualBike->id)
-        ->and($afterForcedResyncRows[0]->assignment_source)->toBe('manual');
 });
 
 it('stores null for empty extended stream arrays and preserves an existing activity power_curve', function () {

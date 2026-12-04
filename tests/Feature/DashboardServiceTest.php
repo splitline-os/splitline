@@ -46,7 +46,6 @@ it('builds a complete empty-state dashboard payload when no data exists', functi
         ->and($payload['weeklyActivity']['days'])->toHaveCount(7)
         ->and($payload['weeklyActivity']['last4w'])->toHaveCount(28)
         ->and($payload['training7d']['activity_count'])->toBe(0)
-        ->and($payload['training7d']['goals'])->toBe([])
         ->and($payload['atAGlance']['weight']['weightKg'])->toBeNull()
         ->and($payload['atAGlance']['weight']['goalKg'])->toBeNull()
         ->and($payload['atAGlance']['weight']['deltaLastKg'])->toBeNull()
@@ -351,7 +350,6 @@ it('aggregates daily metrics, trends, weight delta, vo2/fitness age, latest acti
                 'load' => 35.0,
             ],
         ],
-        'goals' => [],
     ])
         ->and(array_column($payload['training7d']['by_sport_list'], 'key'))->toBe([
             'running',

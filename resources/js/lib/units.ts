@@ -176,24 +176,6 @@ export function inputDistanceToKm(value: number, units: UnitSystem): number {
     return value;
 }
 
-export function metersToInputElevation(
-    meters: number,
-    units: UnitSystem,
-): number {
-    return Math.round(elevationFromMeters(meters, units));
-}
-
-export function inputElevationToMeters(
-    value: number,
-    units: UnitSystem,
-): number {
-    if (units === 'imperial') {
-        return roundTo(value / M_TO_FT, 1);
-    }
-
-    return value;
-}
-
 export function formatDistance(
     meters: number | null | undefined,
     units: UnitSystem,
@@ -855,10 +837,6 @@ export function useUnits() {
         kmToInputDistance: (km: number) => kmToInputDistance(km, units.value),
         inputDistanceToKm: (value: number) =>
             inputDistanceToKm(value, units.value),
-        metersToInputElevation: (meters: number) =>
-            metersToInputElevation(meters, units.value),
-        inputElevationToMeters: (value: number) =>
-            inputElevationToMeters(value, units.value),
         formatDistance: (meters: number | null | undefined, decimals = 2) =>
             formatDistance(meters, units.value, decimals),
         formatDistanceCompact: (

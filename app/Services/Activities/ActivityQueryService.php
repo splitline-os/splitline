@@ -7,7 +7,6 @@ use App\Models\BestEffort;
 use App\Models\HeartRateZone;
 use App\Models\WeightMeasurement;
 use App\Services\Garmin\ActivityStreamSyncService;
-use App\Services\Gear\GearService;
 use App\Services\Routes\MatchedRouteService;
 use App\Services\Segments\SegmentQueryService;
 use App\Support\AppSettings;
@@ -22,7 +21,6 @@ use Illuminate\Database\Eloquent\Builder;
 class ActivityQueryService
 {
     public function __construct(
-        private readonly GearService $gearService = new GearService,
         private readonly ActivityEffortService $effortService = new ActivityEffortService,
         private readonly PaceDistributionService $paceDistributionService = new PaceDistributionService,
         private readonly ?SportRegistry $sports = null,
@@ -290,7 +288,6 @@ class ActivityQueryService
      *     athleteWeightKg: ?float,
      *     prevActivity: ?array{id: int, name: string},
      *     nextActivity: ?array{id: int, name: string},
-     *     gear: array<string, mixed>,
      *     matchedRoute: ?array<string, mixed>,
      *     segmentEfforts: list<array<string, mixed>>,
      *     hasOriginalArchive: bool,
@@ -520,7 +517,6 @@ class ActivityQueryService
             'athleteWeightKg' => $this->resolveAthleteWeightKg($activity),
             'prevActivity' => $prev !== null ? ['id' => $prev->id, 'name' => $prev->name] : null,
             'nextActivity' => $next !== null ? ['id' => $next->id, 'name' => $next->name] : null,
-            'gear' => $this->gearService->forActivity($activity),
             'matchedRoute' => $this->matchedRouteService()->forActivity($activity),
             'segmentEfforts' => $this->segmentQueryService()->forActivity($activity),
             'hasOriginalArchive' => $this->streamSyncService()->hasLocalArchive($activity),

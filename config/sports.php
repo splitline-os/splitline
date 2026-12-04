@@ -310,17 +310,6 @@ return [
         ],
     ],
 
-    'gear_types' => [
-        'running_shoe' => 'Running Shoe',
-        'trail_shoe' => 'Trail Shoe',
-        'road_bike' => 'Road Bike',
-        'gravel_bike' => 'Gravel Bike',
-        'mtb_bike' => 'Mountain Bike',
-        'ebike' => 'E-Bike',
-        'indoor_trainer' => 'Indoor Trainer',
-        'other' => 'Other',
-    ],
-
     'category_disciplines' => [
         'running' => [
             ['value' => 'road', 'label' => 'Road Running'],

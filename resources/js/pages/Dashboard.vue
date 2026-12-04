@@ -24,7 +24,6 @@ import {
     formatShortDate,
     formatTimeOfDay,
 } from '@/lib/format';
-import { formatGoalPaceLabel as formatSharedGoalPaceLabel } from '@/lib/goals';
 import { sportHref, useSports } from '@/lib/sports';
 import { useUnits } from '@/lib/units';
 import { dashboard } from '@/routes';
@@ -33,7 +32,6 @@ import {
     show as activitiesShow,
 } from '@/routes/activities';
 import { index as fitnessIndex } from '@/routes/fitness';
-import { index as goalsIndex } from '@/routes/goals';
 import { show as healthShow } from '@/routes/health';
 import { index as settingsIndex } from '@/routes/settings';
 import { store as syncStore } from '@/routes/sync';
@@ -199,17 +197,6 @@ interface DashboardProps {
             elevation_gain: number;
             duration_seconds: number;
             load: number;
-        }>;
-        goals: Array<{
-            id: number;
-            title: string;
-            sport: string;
-            current_value: number;
-            target_value: number;
-            delta?: number;
-            unit: string;
-            pct: number;
-            pace_label: string;
         }>;
     };
     atAGlance: {
@@ -485,10 +472,6 @@ function resolveActivityAccent(
     return sports.sportAccentHex(key);
 }
 
-function goalAccentHex(sport: string): string {
-    return sports.sportAccentHex(sport);
-}
-
 type SportBreakdownItem = {
     key: string;
     label: string;
@@ -589,31 +572,6 @@ function formatSportChipVolume(item: SportBreakdownItem): string {
     }
 
     return units.formatDistanceCompact(0, 1);
-}
-
-function formatGoalProgress(goal: {
-    current_value: number;
-    target_value: number;
-    unit: string;
-}): string {
-    if (goal.unit === 'km') {
-        return `${formatNumber(units.kmToInputDistance(goal.current_value), 1)} / ${formatNumber(units.kmToInputDistance(goal.target_value), 1)} ${units.distanceUnit.value}`;
-    }
-
-    if (goal.unit === 'm') {
-        return `${formatNumber(units.metersToInputElevation(goal.current_value), 0)} / ${formatNumber(units.metersToInputElevation(goal.target_value), 0)} ${units.elevationUnit.value}`;
-    }
-
-    return `${formatNumber(goal.current_value)} / ${formatNumber(goal.target_value)} ${goal.unit}`;
-}
-
-function formatGoalPaceLabel(goal: {
-    unit: string;
-    delta?: number;
-    pct: number;
-    pace_label: string;
-}): string {
-    return formatSharedGoalPaceLabel(goal, units.units.value);
 }
 
 function formatWeightDelta(deltaKg: number): string {
@@ -2035,7 +1993,7 @@ const hrSparklineOption = computed<EChartsOption>(() => {
             </div>
         </div>
 
-        <!-- 7-Day Training & Goals Strip -->
+        <!-- 7-Day Training Strip -->
         <section
             class="rounded-xl border border-zinc-200/90 bg-white p-4 sm:p-5 dark:border-zinc-800/90 dark:bg-[#141417]"
         >
@@ -2213,57 +2171,6 @@ const hrSparklineOption = computed<EChartsOption>(() => {
                         </div>
                     </div>
                 </div>
-            </div>
-
-            <!-- Active Weekly Goals Progress Bars -->
-            <div
-                v-if="training7d.goals.length > 0"
-                class="mt-4 grid gap-3 border-t border-zinc-100 pt-4 sm:grid-cols-2 lg:grid-cols-3 dark:border-zinc-800/80"
-            >
-                <Link
-                    v-for="goal in training7d.goals"
-                    :key="goal.id"
-                    :href="goalsIndex.url()"
-                    class="group rounded-lg border border-zinc-200/70 bg-[#f7f7f5]/70 px-3 py-2.5 transition-colors hover:border-zinc-300 dark:border-zinc-800/80 dark:bg-zinc-900/40 dark:hover:border-zinc-700"
-                >
-                    <div
-                        class="flex items-center justify-between gap-2 text-xs"
-                    >
-                        <span
-                            class="flex min-w-0 items-center gap-1.5 font-medium text-zinc-800 dark:text-zinc-200"
-                        >
-                            <span
-                                class="size-1.5 shrink-0 rounded-full"
-                                :style="{
-                                    backgroundColor: goalAccentHex(goal.sport),
-                                }"
-                            />
-                            <span class="truncate">{{ goal.title }}</span>
-                        </span>
-                        <span
-                            class="shrink-0 font-mono text-[11px] text-zinc-500 tabular-nums dark:text-zinc-400"
-                        >
-                            {{ formatGoalProgress(goal) }}
-                        </span>
-                    </div>
-                    <div
-                        class="mt-2 h-1.5 overflow-hidden rounded-full bg-zinc-200/80 dark:bg-zinc-800"
-                    >
-                        <div
-                            class="h-full rounded-full transition-all"
-                            :style="{
-                                width: `${clampPct(goal.pct)}%`,
-                                backgroundColor: goalAccentHex(goal.sport),
-                            }"
-                        />
-                    </div>
-                    <div
-                        class="mt-1.5 flex items-center justify-between font-mono text-[10px] text-zinc-500 tabular-nums dark:text-zinc-400"
-                    >
-                        <span>{{ formatGoalPaceLabel(goal) }}</span>
-                        <span>{{ Math.round(goal.pct) }}%</span>
-                    </div>
-                </Link>
             </div>
         </section>
 

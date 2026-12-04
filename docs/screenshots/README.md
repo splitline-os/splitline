@@ -70,7 +70,7 @@ Screenshots are captured at `1920×1080` against the synthetic **Boulder, Colora
 
 ### Running Overview
 
-![Running hub — discipline summaries, goals, and weekly volume](19-running-hub-1-overview.png)
+![Running hub — discipline summaries and weekly volume](19-running-hub-1-overview.png)
 
 ![Road running hub — best efforts board, race predictor, and VO2 max trend](20-running-hub-2-zones-efforts.png)
 
@@ -138,15 +138,7 @@ Screenshots are captured at `1920×1080` against the synthetic **Boulder, Colora
 
 ![MTB activity — all stats](45-activity-mtb-context-stats.png)
 
-## Gear, Goals & Settings
-
-### Gear
-
-![Gear — bikes and shoes with logged mileage](46-gear.png)
-
-### Goals & Streaks
-
-![Goals and streaks](47-goals.png)
+## Settings
 
 ### Appearance, Units & Sports Configuration
 

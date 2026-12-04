@@ -5,7 +5,6 @@ namespace App\Services\Sports;
 use App\Models\Activity;
 use App\Services\Activities\AnnualActivitySummaryService;
 use App\Services\Fitness\TrainingLoadService;
-use App\Services\Goals\GoalProgressService;
 use App\Support\AppSettings;
 use App\Support\SportRegistry;
 use Carbon\CarbonImmutable;
@@ -73,7 +72,6 @@ class FamilyOverviewService
 
     public function __construct(
         private readonly SportRegistry $sports,
-        private readonly GoalProgressService $goalProgressService,
         private readonly AnnualActivitySummaryService $annualActivitySummaryService = new AnnualActivitySummaryService,
         private readonly ?AppSettings $settings = null,
     ) {}
@@ -111,7 +109,6 @@ class FamilyOverviewService
      *             training_load: float
      *         }>
      *     },
-     *     goals: list<array<string, mixed>>,
      *     reclassifyInbox: list<ReclassifyActivityItem>,
      *     reclassifyInboxTotal: int
      * }
@@ -175,7 +172,6 @@ class FamilyOverviewService
                 $this->sports->applyScope(Activity::query(), $normalizedFamily),
                 $today,
             ),
-            'goals' => $this->collectFamilyGoals($normalizedFamily, $enabledDisciplines),
             'latestActivity' => $this->buildLatestActivity($normalizedFamily, $today),
             'reclassifyInbox' => $reclassifyInbox,
             'reclassifyInboxTotal' => $reclassifyInboxTotal,
@@ -451,46 +447,6 @@ class FamilyOverviewService
         }
 
         return $result;
-    }
-
-    /**
-     * @param  list<string>  $enabledDisciplines
-     * @return list<array<string, mixed>>
-     */
-    private function collectFamilyGoals(string $familyKey, array $enabledDisciplines): array
-    {
-        $sportKeys = [$familyKey, ...$enabledDisciplines];
-
-        if ($familyKey === 'cycling') {
-            $sportKeys[] = 'biking';
-
-            if (in_array('road_cycling', $enabledDisciplines, true)) {
-                $sportKeys[] = 'road_biking';
-            }
-
-            if (in_array('mtb_cycling', $enabledDisciplines, true)) {
-                $sportKeys[] = 'mtb_biking';
-            }
-        }
-
-        $sportKeys = array_values(array_unique($sportKeys));
-        $goals = [];
-        $seenIds = [];
-
-        foreach ($sportKeys as $sportKey) {
-            foreach ($this->goalProgressService->activeGoals(sport: $sportKey) as $goal) {
-                $id = $goal['id'];
-
-                if (isset($seenIds[$id])) {
-                    continue;
-                }
-
-                $seenIds[$id] = true;
-                $goals[] = $goal;
-            }
-        }
-
-        return $goals;
     }
 
     /**

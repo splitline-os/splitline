@@ -447,14 +447,6 @@ class Activity extends Model
         return $this->belongsToMany(Segment::class, 'segment_detections')->withTimestamps();
     }
 
-    /**
-     * @return BelongsToMany<GearItem, $this>
-     */
-    public function gearItems(): BelongsToMany
-    {
-        return $this->belongsToMany(GearItem::class, 'activity_gear')->withTimestamps();
-    }
-
     public function effectiveDiscipline(): ?string
     {
         return $this->discipline_override ?? $this->sport_discipline;

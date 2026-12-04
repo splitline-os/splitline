@@ -20,12 +20,10 @@ import {
     Route,
     Sparkles,
     Sun,
-    Target,
     Timer,
     TrendingUp,
     Trophy,
     Waves,
-    // Wrench,
     Zap,
 } from '@lucide/vue';
 import type { Component } from 'vue';
@@ -43,8 +41,6 @@ import { useSports } from '@/lib/sports';
 import { dashboard } from '@/routes';
 import { index as activitiesIndex } from '@/routes/activities';
 import { index as fitnessIndex } from '@/routes/fitness';
-// import { index as gearIndex } from '@/routes/gear';
-import { index as goalsIndex } from '@/routes/goals';
 import { index as heatmapIndex } from '@/routes/heatmap';
 import { index as insightsIndex } from '@/routes/insights';
 import { index as recapIndex } from '@/routes/recap';
@@ -185,26 +181,6 @@ const navGroups = computed<StudioNavGroup[]>(() => {
             items: sportItems,
         });
     }
-
-    groups.push({
-        title: 'Planning',
-        items: [
-            {
-                key: 'goals',
-                label: 'Goals',
-                href: goalsIndex.url(),
-                icon: Target,
-            },
-            // Gear is hidden for now until Garmin Personal API exposes gear-service
-            // (or we decide to maintain equipment manually).
-            // {
-            //     key: 'gear',
-            //     label: 'Gear',
-            //     href: gearIndex.url(),
-            //     icon: Wrench,
-            // },
-        ],
-    });
 
     return groups;
 });

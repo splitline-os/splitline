@@ -12,9 +12,8 @@ use App\Models\Vo2MaxRecord;
 use App\Models\WeightGoal;
 use App\Models\WeightMeasurement;
 use App\Services\Activities\ActivityDerivedMetricsService;
+use App\Services\Activities\ActivityStreakService;
 use App\Services\Fitness\TrainingLoadService;
-use App\Services\Gear\GearService;
-use App\Services\Goals\GoalProgressService;
 use App\Services\Health\TrainingReadinessService;
 use App\Support\AppSettings;
 use App\Support\HealthSourceRegistry;
@@ -24,7 +23,7 @@ use InvalidArgumentException;
 
 /**
  * Provides athlete state snapshots (readiness, PMC, rolling load/HR split, health baselines,
- * goals, gear alerts, recent activities) and athlete physiological profile (HR zones/LTHR,
+ * consistency streaks, recent activities) and athlete physiological profile (HR zones/LTHR,
  * VO2 max, body composition + weight goal, fitness age, sweat rate).
  */
 class AthleteStateService
@@ -35,8 +34,7 @@ class AthleteStateService
         private readonly HealthSourceRegistry $healthSources,
         private readonly TrainingReadinessService $readiness,
         private readonly TrainingLoadService $trainingLoad,
-        private readonly GoalProgressService $goals,
-        private readonly GearService $gear,
+        private readonly ActivityStreakService $streaks,
         private readonly ActivityDerivedMetricsService $derivedMetrics,
     ) {}
 
@@ -101,25 +99,7 @@ class AthleteStateService
             'last_28d' => $this->healthBaselineWindow($selectedDate->subDays(27)->format('Y-m-d'), $selectedDateStr),
         ];
 
-        $activeGoals = $this->goals->activeGoals(null, null, $selectedDate);
-        $streaks = $this->goals->streaks($selectedDate);
-        $gearList = $this->gear->list();
-
-        $gearAlerts = [];
-
-        foreach ($gearList['active'] as $item) {
-            if ($item['alert_status'] !== 'ok') {
-                $gearAlerts[] = [
-                    'id' => $item['id'],
-                    'name' => $item['name'],
-                    'type' => $item['type'],
-                    'alert_status' => $item['alert_status'],
-                    'total_distance_km' => round($item['total_distance_meters'] / 1000.0, 1),
-                    'max_distance_km' => $item['max_distance_meters'] !== null ? round($item['max_distance_meters'] / 1000.0, 1) : null,
-                    'usage_pct' => $item['usage_pct'],
-                ];
-            }
-        }
+        $streaks = $this->streaks->streaks($selectedDate);
 
         $recentActivities = Activity::query()
             ->where('started_at_local', '<=', $selectedDateStr.' 23:59:59')
@@ -217,19 +197,11 @@ class AthleteStateService
                 'last_28d' => $rolling28d,
             ],
             'health_baselines' => $healthBaselines,
-            'goals' => [
-                'active' => $activeGoals,
-                'streaks' => [
-                    'current_daily_streak' => $streaks['current_daily_streak'],
-                    'longest_daily_streak' => $streaks['longest_daily_streak'],
-                    'current_weekly_streak' => $streaks['current_weekly_streak'],
-                    'longest_weekly_streak' => $streaks['longest_weekly_streak'],
-                ],
-            ],
-            'gear' => [
-                'active_count' => $gearList['summary']['active_count'],
-                'alerts_count' => $gearList['summary']['alerts_count'],
-                'alerts' => $gearAlerts,
+            'streaks' => [
+                'current_daily_streak' => $streaks['current_daily_streak'],
+                'longest_daily_streak' => $streaks['longest_daily_streak'],
+                'current_weekly_streak' => $streaks['current_weekly_streak'],
+                'longest_weekly_streak' => $streaks['longest_weekly_streak'],
             ],
             'recent_activities' => $recentActivities,
         ];

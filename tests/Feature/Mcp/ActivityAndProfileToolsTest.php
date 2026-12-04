@@ -13,7 +13,6 @@ use App\Mcp\Tools\GetActivityAnalysisTool;
 use App\Mcp\Tools\GetActivityWindowTool;
 use App\Mcp\Tools\GetAthleteStateTool;
 use App\Mcp\Tools\GetBestEffortHistoryTool;
-use App\Mcp\Tools\GetGoalsAndGearTool;
 use App\Mcp\Tools\GetHealthTrendsTool;
 use App\Mcp\Tools\GetTrainingLoadTool;
 use App\Mcp\Tools\ListActivitiesTool;
@@ -26,8 +25,6 @@ use App\Models\AppSetting;
 use App\Models\BestEffort;
 use App\Models\DailyMetric;
 use App\Models\FitnessAgeRecord;
-use App\Models\GearItem;
-use App\Models\Goal;
 use App\Models\HeartRateZone;
 use App\Models\HrvRecord;
 use App\Models\RouteCluster;
@@ -59,7 +56,7 @@ afterEach(function () {
     CarbonImmutable::setTestNow();
 });
 
-it('registers all 13 read tools and 4 data resources when enabled and hides all of them when MCP_ENABLED=false', function () {
+it('registers all 12 read tools and 4 data resources when enabled and hides all of them when MCP_ENABLED=false', function () {
     $allTools = [
         GetAthleteStateTool::class,
         ComparePeriodsTool::class,
@@ -73,7 +70,6 @@ it('registers all 13 read tools and 4 data resources when enabled and hides all 
         AnalyzeCorrelationsTool::class,
         ListBestEffortsTool::class,
         GetBestEffortHistoryTool::class,
-        GetGoalsAndGearTool::class,
     ];
 
     $staticResources = [
@@ -163,30 +159,6 @@ it('returns athlete state with matching PMC and rolling HR-zone load, and profil
         'sweat_loss_ml' => 2500,
     ]);
 
-    Goal::factory()->create([
-        'title' => 'Weekly Run Volume',
-        'sport' => 'running',
-        'metric' => 'distance_km',
-        'period' => 'weekly',
-        'target_value' => 40.0,
-        'is_active' => true,
-    ]);
-
-    $shoe = GearItem::factory()->create([
-        'name' => 'Vaporfly 3',
-        'type' => 'running_shoe',
-        'initial_distance_meters' => 460000.0,
-        'max_distance_meters' => 500000.0,
-        'retired_at' => null,
-    ]);
-    DB::table('activity_gear')->insert([
-        'activity_id' => $outdoorRun->id,
-        'gear_item_id' => $shoe->id,
-        'assignment_source' => 'manual',
-        'created_at' => now(),
-        'updated_at' => now(),
-    ]);
-
     SplitlineServer::tool(GetAthleteStateTool::class, ['date' => '2026-06-15'])
         ->assertOk()
         ->assertStructuredContent(fn (AssertableJson $json) => $json
@@ -196,8 +168,12 @@ it('returns athlete state with matching PMC and rolling HR-zone load, and profil
             ->where('pmc.load_7d', 100)
             ->where('rolling_training.last_7d.load', 100)
             ->where('day_health.sleep_efficiency_pct', 96)
-            ->where('gear.alerts_count', 1)
-            ->where('gear.alerts.0.alert_status', 'warning')
+            ->where('streaks.current_daily_streak', 2)
+            ->where('streaks.longest_daily_streak', 2)
+            ->where('streaks.current_weekly_streak', 1)
+            ->where('streaks.longest_weekly_streak', 1)
+            ->missing('goals')
+            ->missing('gear')
             ->etc());
 
     SplitlineServer::resource(AthleteProfileResource::class)
@@ -294,6 +270,16 @@ it('aggregates per-group EF bases without silencing minority sports, aligns load
             ->where('totals.count', 1)
             ->where('groups.0.group_key', 'running')
             ->etc());
+
+    // Removed gear grouping & filter are explicitly rejected instead of silently broadened
+    SplitlineServer::tool(AggregateActivitiesTool::class, [
+        'group_by' => 'gear',
+    ])->assertHasErrors();
+
+    SplitlineServer::tool(AggregateActivitiesTool::class, [
+        'group_by' => 'week',
+        'gear_item_id' => 1,
+    ])->assertHasErrors(['gear_item_id']);
 
     // Unknown sport typo returns error instead of silently returning all sports
     SplitlineServer::tool(AggregateActivitiesTool::class, [
@@ -500,6 +486,7 @@ it('keeps all splits past 150km with time-weighted HR/power, isolates peers clea
             ->where('peer_comparison.peer_count', 1)
             ->where('peer_comparison.peer_avg_ef', 1.75)
             ->where('peer_comparison.deltas_vs_peers.ef', 0.1)
+            ->missing('gear')
             ->etc());
 
     expect($writes)->toBe([]);
@@ -922,7 +909,6 @@ it('executes zero SQL writes across all 13 MCP tools and 4 data resources and ne
     SplitlineServer::tool(AnalyzeCorrelationsTool::class, ['analysis' => 'sleep_vs_performance'])->assertOk();
     SplitlineServer::tool(ListBestEffortsTool::class)->assertOk();
     SplitlineServer::tool(GetBestEffortHistoryTool::class, ['sport' => 'running', 'distance_key' => '5k'])->assertOk();
-    SplitlineServer::tool(GetGoalsAndGearTool::class)->assertOk();
 
     SplitlineServer::resource(SplitlineOverviewResource::class)->assertOk();
     SplitlineServer::resource(AthleteProfileResource::class)->assertOk();
@@ -1379,41 +1365,24 @@ it('avoids SELECT activities.* in list-activities, returns ef_basis, escapes LIK
             ->etc());
 });
 
-it('preserves accurate totals for group_by=gear, matches Banister TRIMP parity, and allows empty from in aggregate-activities', function () {
-    $shoeA = GearItem::factory()->create(['name' => 'Shoe A', 'type' => 'running_shoe']);
-    $shoeB = GearItem::factory()->create(['name' => 'Shoe B', 'type' => 'running_shoe']);
-
-    // Activity 1 assigned to TWO gear items (must not be double-counted in totals!)
-    $multiGear = Activity::factory()->create([
+it('matches Banister TRIMP parity and allows empty from in aggregate-activities', function () {
+    Activity::factory()->create([
         'sport_category' => 'running',
         'started_at_local' => '2026-06-05 08:00:00',
         'distance_meters' => 10000.0,
         'duration_seconds' => 3600.0,
         'tss' => 50.0,
     ]);
-    DB::table('activity_gear')->insert([
-        ['activity_id' => $multiGear->id, 'gear_item_id' => $shoeA->id, 'assignment_source' => 'manual', 'created_at' => now(), 'updated_at' => now()],
-        ['activity_id' => $multiGear->id, 'gear_item_id' => $shoeB->id, 'assignment_source' => 'manual', 'created_at' => now(), 'updated_at' => now()],
-    ]);
 
-    // Activity 2 assigned to one gear item
-    $singleGear = Activity::factory()->create([
-        'sport_category' => 'running',
+    Activity::factory()->create([
+        'sport_category' => 'biking',
         'started_at_local' => '2026-06-06 08:00:00',
         'distance_meters' => 5000.0,
         'duration_seconds' => 1800.0,
         'tss' => 30.0,
     ]);
-    DB::table('activity_gear')->insert([
-        'activity_id' => $singleGear->id,
-        'gear_item_id' => $shoeA->id,
-        'assignment_source' => 'manual',
-        'created_at' => now(),
-        'updated_at' => now(),
-    ]);
 
-    // Activity 3 has NO gear and average-HR-only Banister TRIMP load (must NOT be dropped from totals!)
-    $gearlessTrimp = Activity::factory()->create([
+    $trimpRun = Activity::factory()->create([
         'sport_category' => 'running',
         'started_at_local' => '2026-06-07 08:00:00',
         'distance_meters' => 8000.0,
@@ -1428,17 +1397,16 @@ it('preserves accurate totals for group_by=gear, matches Banister TRIMP parity, 
         'hr_zone_5_seconds' => null,
     ]);
 
-    $expectedTrimp = app(TrainingLoadService::class)->resolveActivityLoad($gearlessTrimp)['load'] ?? 0.0;
+    $expectedTrimp = app(TrainingLoadService::class)->resolveActivityLoad($trimpRun)['load'] ?? 0.0;
     expect($expectedTrimp)->toBeGreaterThan(0.0);
 
     SplitlineServer::tool(AggregateActivitiesTool::class, [
-        'group_by' => 'gear',
+        'group_by' => 'sport_category',
         'from' => '',
         'to' => '2026-06-15',
     ])->assertOk()
         ->assertStructuredContent(fn (AssertableJson $json) => $json
             ->has('groups', 2)
-            // Totals include gearless activity and do NOT double-count multi-gear activity
             ->where('totals.count', 3)
             ->where('totals.total_distance_km', 23)
             ->where('totals.total_load', fn (int|float $v): bool => abs((float) $v - round(50.0 + 30.0 + $expectedTrimp, 1)) < 0.001)
@@ -1571,88 +1539,6 @@ it('rejects missing/excluded baseline and duplicate IDs and returns hr_zones and
             ->has('activities.0.power_zones', 5)
             ->where('activities.0.power_zones.1.zone', 2)
             ->where('activities.0.power_zones.1.pct', 50)
-            ->etc());
-});
-
-it('returns active vs archived goals, active vs retired gear, km conversion, and wear alerts in get-goals-and-gear', function () {
-    Goal::factory()->create([
-        'title' => 'Active Weekly Run',
-        'sport' => 'running',
-        'metric' => 'distance_km',
-        'period' => 'weekly',
-        'target_value' => 50.0,
-        'is_active' => true,
-    ]);
-    Goal::factory()->create([
-        'title' => 'Archived Spring Goal',
-        'sport' => 'running',
-        'metric' => 'distance_km',
-        'period' => 'monthly',
-        'target_value' => 200.0,
-        'is_active' => false,
-    ]);
-
-    $run = Activity::factory()->create([
-        'sport_category' => 'running',
-        'started_at_local' => '2026-06-14 08:00:00',
-        'distance_meters' => 15000.0,
-    ]);
-
-    $warnShoe = GearItem::factory()->create([
-        'name' => 'Alpha Trainer',
-        'type' => 'running_shoe',
-        'initial_distance_meters' => 450000.0,
-        'max_distance_meters' => 500000.0,
-        'retired_at' => null,
-    ]);
-    DB::table('activity_gear')->insert([
-        'activity_id' => $run->id,
-        'gear_item_id' => $warnShoe->id,
-        'assignment_source' => 'manual',
-        'created_at' => now(),
-        'updated_at' => now(),
-    ]);
-
-    GearItem::factory()->create([
-        'name' => 'Retired Pegasus',
-        'type' => 'running_shoe',
-        'initial_distance_meters' => 600000.0,
-        'max_distance_meters' => 600000.0,
-        'retired_at' => '2026-01-01',
-    ]);
-
-    // Default: excludes archived goals and retired gear
-    SplitlineServer::tool(GetGoalsAndGearTool::class)
-        ->assertOk()
-        ->assertStructuredContent(fn (AssertableJson $json) => $json
-            ->has('goals.active', 1)
-            ->has('goals.archived', 0)
-            ->where('gear.summary.active_count', 1)
-            ->where('gear.summary.retired_count', 1)
-            ->where('gear.summary.alerts_count', 1)
-            ->has('gear.active', 1)
-            ->has('gear.retired', 0)
-            ->where('gear.active.0.initial_distance_km', 450)
-            ->where('gear.active.0.logged_distance_km', 15)
-            ->where('gear.active.0.total_distance_km', 465)
-            ->where('gear.active.0.max_distance_km', 500)
-            ->where('gear.active.0.alert_status', 'warning')
-            ->has('gear.alerts', 1)
-            ->where('gear.alerts.0.name', 'Alpha Trainer')
-            ->etc());
-
-    // Opt-in flags return archived goals and retired gear
-    SplitlineServer::tool(GetGoalsAndGearTool::class, [
-        'include_archived_goals' => true,
-        'include_retired_gear' => true,
-    ])->assertOk()
-        ->assertStructuredContent(fn (AssertableJson $json) => $json
-            ->has('goals.active', 1)
-            ->has('goals.archived', 1)
-            ->has('gear.active', 1)
-            ->has('gear.retired', 1)
-            ->where('gear.retired.0.name', 'Retired Pegasus')
-            ->where('gear.retired.0.is_retired', true)
             ->etc());
 });
 

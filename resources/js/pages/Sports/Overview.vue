@@ -14,8 +14,6 @@ import BaseChart from '@/components/charts/BaseChart.vue';
 import LatestActivityPill from '@/components/activities/LatestActivityPill.vue';
 import ActivitySummaryCharts from '@/components/charts/ActivitySummaryCharts.vue';
 import type { AnnualActivitySummaryPayload } from '@/components/charts/annualSummaryTypes';
-import type { CompactGoalProgress } from '@/components/goals/GoalProgressStrip.vue';
-import GoalProgressStrip from '@/components/goals/GoalProgressStrip.vue';
 import { useChartTheme } from '@/composables/useChartTheme';
 import {
     formatDurationClock,
@@ -24,7 +22,7 @@ import {
     formatShortDate,
 } from '@/lib/format';
 import { escapeHtml } from '@/lib/html';
-import { goalAccentFromToken, sportSessionNoun, useSports } from '@/lib/sports';
+import { sportSessionNoun, useSports } from '@/lib/sports';
 import { useUnits } from '@/lib/units';
 import { show as showActivity } from '@/routes/activities';
 import type { MetricMode } from '@/types/sports';
@@ -122,7 +120,6 @@ interface SportsOverviewProps {
     disciplineSummaries: FamilyDisciplineSummary[];
     weeklyVolume: FamilyWeeklyVolumePoint[];
     annualSummary: AnnualActivitySummaryPayload;
-    goals: CompactGoalProgress[];
     latestActivity?: LatestFamilyActivity | null;
     reclassifyInbox: ReclassifyActivityItem[];
     reclassifyInboxTotal: number;
@@ -156,10 +153,6 @@ const latestActivityMeta = computed(() => {
 
     return getSportMeta(sportKey);
 });
-
-const goalAccent = computed(() =>
-    goalAccentFromToken(familyMeta.value.color_token),
-);
 
 const sessionNoun = computed(() =>
     sportSessionNoun(props.family.sport_category),
@@ -824,14 +817,6 @@ function optionAccentHex(optionValue: string): string {
                 </div>
             </Link>
         </section>
-
-        <!-- Active Family Goals -->
-        <GoalProgressStrip
-            v-if="goals.length > 0"
-            :goals="goals"
-            :accent="goalAccent"
-            :title="`${family.label} Goals`"
-        />
 
         <!-- 24-Week Stacked Weekly Volume Chart -->
         <section

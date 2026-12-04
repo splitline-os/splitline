@@ -33,8 +33,6 @@ import DateRangeControl, {
     type DateRangePreset,
     type DateWindowMeta,
 } from '@/components/DateRangeControl.vue';
-import type { CompactGoalProgress } from '@/components/goals/GoalProgressStrip.vue';
-import GoalProgressStrip from '@/components/goals/GoalProgressStrip.vue';
 import { useChartTheme } from '@/composables/useChartTheme';
 import {
     buildDateWindowQuery,
@@ -51,7 +49,7 @@ import {
 } from '@/lib/format';
 import { escapeHtml } from '@/lib/html';
 import type { MetricGlossaryTopic } from '@/lib/metricGlossary';
-import { goalAccentFromToken, sportSessionNoun, useSports } from '@/lib/sports';
+import { sportSessionNoun, useSports } from '@/lib/sports';
 import { M_TO_FT, useUnits } from '@/lib/units';
 import {
     compare as activitiesCompare,
@@ -445,7 +443,6 @@ interface SportsEnduranceProps {
             hard_pct: number;
         };
     };
-    goals: CompactGoalProgress[];
     milestones: {
         longest: {
             activity_id: number;
@@ -508,10 +505,6 @@ const accentHex = computed<string>(
 );
 const isPaceSport = computed<boolean>(() => props.sport.metric_mode === 'pace');
 const cadenceUnit = computed<string>(() => props.sport.cadence_unit ?? 'spm');
-
-const goalAccent = computed(() =>
-    goalAccentFromToken(props.sport.color_token || sportMeta.value.color_token),
-);
 
 const sessionNoun = computed(() =>
     sportSessionNoun(props.sport.sport_category),
@@ -3644,14 +3637,6 @@ const recentHasOffroad = computed<boolean>(() =>
                 </p>
             </div>
         </section>
-
-        <!-- Active Goals -->
-        <GoalProgressStrip
-            v-if="goals.length > 0"
-            :goals="goals"
-            :accent="goalAccent"
-            :title="`${sport.label} Goals`"
-        />
 
         <!-- ALWAYS-ON BALANCED CORE: Primary Weekly Volume Chart -->
         <section

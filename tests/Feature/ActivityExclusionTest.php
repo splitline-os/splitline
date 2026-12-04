@@ -9,7 +9,6 @@ use App\Models\ActivityRouteFingerprint;
 use App\Models\ActivityStream;
 use App\Models\ActivityWeather;
 use App\Models\BestEffort;
-use App\Models\GearItem;
 use App\Models\RouteCluster;
 use App\Models\Segment;
 use App\Models\SegmentEffort;
@@ -17,7 +16,6 @@ use App\Services\Activities\ActivityExclusionService;
 use App\Services\Activities\ActivityQueryService;
 use App\Services\Activities\PaceDistributionService;
 use App\Services\Garmin\ActivityStreamSyncService;
-use App\Services\Gear\GearService;
 use App\Services\Ingestion\AutoImportService;
 use App\Services\Ingestion\TelemetryPersistenceService;
 use App\Services\Recap\AnnualRecapService;
@@ -223,7 +221,7 @@ it('prevents AutoImportService and import:fit from re-importing an excluded FIT 
     }
 });
 
-it('removes excluded activities from gear mileage, sport counts, best effort rankings, recap, routes, and segments', function () {
+it('removes excluded activities from sport counts, best effort rankings, recap, routes, and segments', function () {
     $exclusions = app(ActivityExclusionService::class);
 
     $good = Activity::factory()->create([
@@ -243,14 +241,6 @@ it('removes excluded activities from gear mileage, sport counts, best effort ran
         'distance_meters' => 50000.0,
         'duration_seconds' => 1200.0,
     ]);
-
-    // Gear assigned to both
-    $shoe = GearItem::factory()->create([
-        'name' => 'Daily Trainers',
-        'initial_distance_meters' => 0.0,
-    ]);
-    $good->gearItems()->attach($shoe->id);
-    $bung->gearItems()->attach($shoe->id);
 
     // Best efforts (bung has unrealistically fast 5K)
     $goodEffort = BestEffort::factory()->create([
@@ -326,19 +316,11 @@ it('removes excluded activities from gear mileage, sport counts, best effort ran
     // Exclude the bung activity
     $exclusions->exclude($bung);
 
-    // 1. Gear mileage excludes bung activity
-    $gearList = app(GearService::class)->list();
-    expect($gearList['active'])->toHaveCount(1)
-        ->and($gearList['active'][0]['activity_count'])->toBe(1)
-        ->and($gearList['active'][0]['logged_distance_meters'])->toBe(10000.0)
-        ->and($gearList['active'][0]['recent_activities'])->toHaveCount(1)
-        ->and($gearList['active'][0]['recent_activities'][0]['id'])->toBe($good->id);
-
-    // 2. SportRegistry counts exclude bung activity
+    // 1. SportRegistry counts exclude bung activity
     $counts = app(SportRegistry::class)->settingsPayload()['counts'];
     expect($counts['road_running'])->toBe(1);
 
-    // 3. Best effort row is preserved on DB for restore, but excluded from rankings, endurance hub, pace anchor, and recap
+    // 2. Best effort row is preserved on DB for restore, but excluded from rankings, endurance hub, pace anchor, and recap
     expect(BestEffort::query()->whereKey($bungEffort->id)->exists())->toBeTrue();
 
     $goodDetail = app(ActivityQueryService::class)->detail($good);

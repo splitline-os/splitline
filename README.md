@@ -17,8 +17,8 @@ Supports syncing from the **Garmin Connect Personal API** (`GARMIN_KEY`) and imp
 - **Routes & Segments**: Automatic matched route clustering, auto-detected climbs, custom segments with personal leaderboards, and Nominatim place naming.
 - **Historical Weather & Wind**: Route-sampled Open-Meteo weather with headwind/crosswind/tailwind breakdowns, wind-colored routes, and wind arrows.
 - **Sports & Disciplines**: Hubs for Running, Cycling, Hiking, Walking, Swimming, and Strength & Cardio, discipline reclassification, Eddington numbers, and activity exclusion.
-- **Gear, Goals & Exports**: Equipment mileage tracking, goals with streaks, `.fit`/`.zip` folder auto-import, GPX/CSV/JSON/FIT exports, and live SQLite backups.
-- **Read-Only MCP Server**: Built-in Model Context Protocol server (Streamable HTTP `/mcp` + stdio) with 13 read tools, 4 data resources, and 6 guided coaching prompts for external AI clients.
+- **Imports, Exports & Backups**: `.fit`/`.zip` folder auto-import, GPX/CSV/JSON/FIT exports, and live SQLite backups.
+- **Read-Only MCP Server**: Built-in Model Context Protocol server (Streamable HTTP `/mcp` + stdio) with 12 read tools, 4 data resources, and 6 guided coaching prompts for external AI clients.
 - **Units & Themes**: Metric/Imperial units and Light, Dark, or System themes.
 
 ## Quick Start
@@ -69,6 +69,8 @@ docker compose -f compose.yaml -f compose.local.yaml up -d --build
 
 ### Updating
 
+> **Back up before upgrading:** Migrations run automatically on container startup (`migrate --force`). Take a [live SQLite backup](#live-sqlite-backup) first before pulling a new image.
+
 ```bash
 docker compose pull
 docker compose up -d
@@ -92,7 +94,7 @@ Back up `splitline_fits` as well to keep cached FIT archives.
 
 Splitline includes a built-in **read-only Model Context Protocol (MCP) server** exposing your local endurance, recovery, body-composition, and training-load telemetry to external AI assistants. It runs 100% locally against SQLite with zero mutations and zero external network calls, automatically omits excluded activities, and returns canonical metric/SI units alongside your preferred `unit_system`.
 
-- **Primitives:** 13 read tools, 4 data resources/templates (`splitline://overview`, `splitline://athlete/profile`, `splitline://glossary`, `splitline://activities/{activityId}`), and 6 guided prompts (`correlate-lab-results`, `analyze-lifestyle-experiment`, `build-race-plan`, `review-activity`, `daily-training-guidance`, `weekly-training-brief`) with argument autocompletion.
+- **Primitives:** 12 read tools, 4 data resources/templates (`splitline://overview`, `splitline://athlete/profile`, `splitline://glossary`, `splitline://activities/{activityId}`), and 6 guided prompts (`correlate-lab-results`, `analyze-lifestyle-experiment`, `build-race-plan`, `review-activity`, `daily-training-guidance`, `weekly-training-brief`) with argument autocompletion.
 - **Transports:**
     - **Streamable HTTP (`/mcp`):** Authenticated via `Authorization: Bearer <token>`. Fails closed (`401`) until you set `MCP_TOKEN` in `.env` or generate a token in **Settings → MCP Server**.
     - **Stdio (`mcp:start`):** Runs directly over standard input/output with `docker exec -i splitline php artisan mcp:start splitline` (Docker) or `php artisan mcp:start splitline` (local development).

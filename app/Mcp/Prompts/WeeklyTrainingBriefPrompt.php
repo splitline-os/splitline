@@ -14,7 +14,7 @@ use Laravel\Mcp\Server\Prompt;
 use Laravel\Mcp\Server\Prompts\Argument;
 
 #[Name('weekly-training-brief')]
-#[Description('Produce a structured weekly training, load-progression, recovery, and goal-tracking brief from Splitline telemetry.')]
+#[Description('Produce a structured weekly training, load-progression, recovery, and consistency brief from Splitline telemetry.')]
 class WeeklyTrainingBriefPrompt extends Prompt
 {
     use ChecksMcpEnabled;
@@ -71,14 +71,13 @@ You are preparing a concise, structured weekly training and recovery brief using
 2. Call **`aggregate-activities`** with `group_by: "week"`, `from: "{$baselineFrom}"`, `to: "{$to}"` (and optionally `group_by: "sport_category"` if multi-sport) for weekly session counts, distance, duration, elevation, longest session, avg EF/decoupling, and polarized HR split.
 3. Call **`get-training-load`** with `from: "{$baselineFrom}"`, `to: "{$to}"` for PMC metrics (CTL, ATL, TSB, ACWR) and the `weekly_volume_and_load[].wow_ramp_pct` week-over-week ramp %.
 4. Call **`get-health-trends`** with `from: "{$from}"`, `to: "{$to}"` for sleep (duration, efficiency %, score), HRV, RHR, stress, Body Battery, and body composition trends.
-5. Call **`get-goals-and-gear`** for active goal progress, streaks, and gear mileage/replacement alerts.
 
 ## Brief Structure
 1. **Executive Summary:** 3–4 bullet headline takeaways covering training consistency, load progression, and recovery status.
 2. **Training Volume & Intensity Distribution:** Weekly totals, longest session (`longest_distance_km` / `longest_duration_hours`), polarized HR split (`hr_low_pct` / `hr_moderate_pct` / `hr_high_pct`), and week-over-week volume/load ramp %.
 3. **Fitness, Fatigue & Recovery:** PMC CTL/ATL/TSB/ACWR trend alongside sleep efficiency/score, HRV status, RHR, stress, and body composition changes.
-4. **Goals, Streaks & Gear Alerts:** Progress toward active targets, streak status, and any gear nearing or exceeding replacement thresholds.
-5. **Focus for Next Week:** 2–3 concrete recommendations (volume, intensity balance, recovery priorities, or goal adjustments).
+4. **Consistency & Streaks:** Current daily/weekly streak status and adherence highlights from `get-athlete-state`.
+5. **Focus for Next Week:** 2–3 concrete recommendations (volume, intensity balance, or recovery priorities).
 MARKDOWN;
 
         return Response::text($instructions);

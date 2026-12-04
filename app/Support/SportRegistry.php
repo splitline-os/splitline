@@ -417,7 +417,7 @@ class SportRegistry
     }
 
     /**
-     * Resolve enabled sport keys for Dashboard breakdown, Goals, Heatmap, and Streaks.
+     * Resolve enabled sport keys for Dashboard breakdown, Heatmap, and Streaks.
      *
      * @return list<string>
      */
@@ -588,7 +588,7 @@ class SportRegistry
     }
 
     /**
-     * Resolve the canonical sport key for an Activity instance (used for badges, gear matching, and summaries).
+     * Resolve the canonical sport key for an Activity instance (used for badges and summaries).
      */
     public function resolveActivitySportKey(Activity $activity): string
     {
@@ -1005,44 +1005,6 @@ class SportRegistry
         }
 
         return array_values($selected);
-    }
-
-    /**
-     * @return list<string>
-     */
-    public function validGoalSports(): array
-    {
-        return array_values(array_unique([
-            'all',
-            ...array_keys($this->catalog()),
-            'biking',
-            'road_biking',
-            'mtb_biking',
-        ]));
-    }
-
-    /**
-     * @return list<string>
-     */
-    public function validGearTypes(): array
-    {
-        /** @var array<string, string> $types */
-        $types = config('sports.gear_types', []);
-
-        return array_keys($types);
-    }
-
-    /**
-     * @return list<string>
-     */
-    public function validGearDefaultSports(): array
-    {
-        return array_values(array_unique([
-            ...array_keys($this->catalog()),
-            'biking',
-            'road_biking',
-            'mtb_biking',
-        ]));
     }
 
     /**

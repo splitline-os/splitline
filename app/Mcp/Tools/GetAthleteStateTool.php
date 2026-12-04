@@ -18,7 +18,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsOpenWorld;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 #[Name('get-athlete-state')]
-#[Description('Get the athlete readiness snapshot, PMC training load (CTL/ATL/TSB/ACWR), 7d/28d rolling volume and polarized HR split, recent health baselines, active goals and streaks, gear alerts, and last 7 activities in canonical metric units.')]
+#[Description('Get the athlete readiness snapshot, PMC training load (CTL/ATL/TSB/ACWR), 7d/28d rolling volume and polarized HR split, recent health baselines, consistency streaks, and last 7 activities in canonical metric units.')]
 #[IsReadOnly(true)]
 #[IsIdempotent(true)]
 #[IsOpenWorld(false)]

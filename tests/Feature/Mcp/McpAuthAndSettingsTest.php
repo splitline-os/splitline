@@ -493,7 +493,7 @@ it('serves tools/list, tools/call, and resources/read end-to-end over HTTP POST 
         'duration_seconds' => 2700.0,
     ]);
 
-    // tools/list returns all 13 tools in a single page with no nextCursor
+    // tools/list returns all 12 tools in a single page with no nextCursor
     $this->withToken('env-secret-token-e2e-http-test-12345')
         ->postJson('/mcp', [
             'jsonrpc' => '2.0',
@@ -504,7 +504,7 @@ it('serves tools/list, tools/call, and resources/read end-to-end over HTTP POST 
         ->assertOk()
         ->assertJsonPath('jsonrpc', '2.0')
         ->assertJsonPath('id', 2)
-        ->assertJsonCount(13, 'result.tools')
+        ->assertJsonCount(12, 'result.tools')
         ->assertJsonMissingPath('result.nextCursor');
 
     // tools/call executes a read tool over HTTP

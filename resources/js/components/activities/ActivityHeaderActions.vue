@@ -6,23 +6,8 @@ import {
     syncStreams as syncStreamsAction,
     updateDiscipline as updateDisciplineAction,
 } from '@/actions/App/Http/Controllers/ActivityController';
-import { assignToActivity } from '@/actions/App/Http/Controllers/GearController';
 import { useDismissable } from '@/composables/useDismissable';
 import type { ActivityDetail } from '@/types/activity';
-
-export interface ActivityGearOption {
-    id: number;
-    name: string;
-    type: string;
-    default_sport: string | null;
-    is_retired: boolean;
-}
-
-export interface ActivityGearPayload {
-    assigned_id: number | null;
-    assigned_name: string | null;
-    available: ActivityGearOption[];
-}
 
 export interface DisciplineOption {
     value: string;
@@ -32,7 +17,6 @@ export interface DisciplineOption {
 const props = withDefaults(
     defineProps<{
         activity: ActivityDetail;
-        gear?: ActivityGearPayload;
         disciplineOptions?: DisciplineOption[];
         canSyncWeather?: boolean;
         hasWeather?: boolean;
@@ -63,7 +47,6 @@ const triggerButtonRef = ref<HTMLButtonElement | null>(null);
 const menuAlignment = ref<'right' | 'left' | 'custom'>('right');
 const menuCustomLeftPx = ref<number>(0);
 const isUpdatingDiscipline = ref<boolean>(false);
-const isUpdatingGear = ref<boolean>(false);
 
 const MENU_WIDTH_PX = 256;
 const VIEWPORT_MARGIN_PX = 8;
@@ -104,22 +87,6 @@ function updateMenuPosition(): void {
         menuAlignment.value = 'custom';
     }
 }
-
-const selectedGearId = ref<string>(
-    props.gear?.assigned_id !== null && props.gear?.assigned_id !== undefined
-        ? String(props.gear.assigned_id)
-        : '',
-);
-
-watch(
-    () => props.gear?.assigned_id,
-    (assignedId) => {
-        selectedGearId.value =
-            assignedId !== null && assignedId !== undefined
-                ? String(assignedId)
-                : '';
-    },
-);
 
 const selectedDiscipline = ref<string>(
     props.activity.effective_discipline ??
@@ -215,29 +182,6 @@ function updateDiscipline(): void {
     );
 }
 
-function updateGear(): void {
-    if (isUpdatingGear.value) {
-        return;
-    }
-
-    const gearItemId =
-        selectedGearId.value === '' ? null : Number(selectedGearId.value);
-
-    router.patch(
-        assignToActivity.url(props.activity.id),
-        { gear_item_id: gearItemId },
-        {
-            preserveScroll: true,
-            onStart: () => {
-                isUpdatingGear.value = true;
-            },
-            onFinish: () => {
-                isUpdatingGear.value = false;
-            },
-        },
-    );
-}
-
 function syncStreams(): void {
     if (isSyncingStreams.value || props.activity.is_excluded) {
         return;
@@ -320,35 +264,14 @@ defineExpose({
                 </select>
             </label>
 
-            <!-- Assigned Gear -->
-            <label v-if="gear && gear.available.length > 0" class="block">
-                <span
-                    class="block font-mono text-[10px] tracking-wider text-zinc-500 uppercase dark:text-zinc-400"
-                >
-                    Assigned Gear
-                </span>
-                <select
-                    v-model="selectedGearId"
-                    :disabled="isUpdatingGear"
-                    aria-label="Assigned gear"
-                    class="mt-1 w-full cursor-pointer rounded-lg border border-zinc-200/90 bg-[#f7f7f5] px-2.5 py-1.5 font-mono text-xs font-medium text-zinc-900 focus:border-zinc-400 focus:outline-none disabled:opacity-60 dark:border-zinc-800 dark:bg-zinc-900/70 dark:text-zinc-100 dark:focus:border-zinc-600"
-                    @change="updateGear"
-                >
-                    <option value="">None</option>
-                    <option
-                        v-for="item in gear.available"
-                        :key="item.id"
-                        :value="String(item.id)"
-                    >
-                        {{ item.name }}{{ item.is_retired ? ' (Retired)' : '' }}
-                    </option>
-                </select>
-            </label>
-
             <!-- Data Sync Actions -->
             <div
                 v-if="!activity.is_excluded || canSyncWeather"
-                class="space-y-1 border-t border-zinc-200/80 pt-2.5 dark:border-zinc-800/80"
+                :class="[
+                    'space-y-1',
+                    (disciplineOptions?.length ?? 0) > 0 &&
+                        'border-t border-zinc-200/80 pt-2.5 dark:border-zinc-800/80',
+                ]"
             >
                 <button
                     v-if="!activity.is_excluded"
@@ -401,7 +324,12 @@ defineExpose({
 
             <!-- Exclusion Action -->
             <div
-                class="border-t border-zinc-200/80 pt-2.5 dark:border-zinc-800/80"
+                :class="
+                    ((disciplineOptions?.length ?? 0) > 0 ||
+                        !activity.is_excluded ||
+                        canSyncWeather) &&
+                    'border-t border-zinc-200/80 pt-2.5 dark:border-zinc-800/80'
+                "
             >
                 <button
                     v-if="!activity.is_excluded"

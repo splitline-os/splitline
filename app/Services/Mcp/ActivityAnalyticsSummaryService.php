@@ -9,7 +9,6 @@ use App\Models\HeartRateZone;
 use App\Models\HrvRecord;
 use App\Models\SleepRecord;
 use App\Services\Activities\ActivityDerivedMetricsService;
-use App\Services\Gear\GearService;
 use App\Services\Health\TrainingReadinessService;
 use App\Support\AppSettings;
 use App\Support\EfficiencyFactor;
@@ -75,7 +74,6 @@ class ActivityAnalyticsSummaryService
         private readonly ActivityDerivedMetricsService $derivedMetrics,
         private readonly HealthSourceRegistry $healthSources,
         private readonly TrainingReadinessService $readiness,
-        private readonly GearService $gear,
         private readonly AppSettings $settings,
         private readonly SportRegistry $sports,
     ) {}
@@ -113,7 +111,6 @@ class ActivityAnalyticsSummaryService
         $matchedRoute = $this->buildMatchedRouteSummary($activity);
         $segmentEfforts = $this->buildSegmentHighlights($activity);
         $bestEfforts = $this->buildBestEfforts($activity);
-        $gearInfo = $this->gear->forActivity($activity);
 
         $avgSpeedKmh = McpTelemetryHelper::mpsToKmh($activity->avg_speed);
         $maxSpeedKmh = McpTelemetryHelper::mpsToKmh($activity->max_speed);
@@ -220,10 +217,6 @@ class ActivityAnalyticsSummaryService
             'matched_route' => $matchedRoute,
             'segment_efforts' => $segmentEfforts,
             'best_efforts' => $bestEfforts,
-            'gear' => $gearInfo['assigned_id'] !== null ? [
-                'id' => $gearInfo['assigned_id'],
-                'name' => $gearInfo['assigned_name'],
-            ] : null,
         ];
     }
 

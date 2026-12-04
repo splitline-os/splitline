@@ -16,8 +16,7 @@ use InvalidArgumentException;
 use stdClass;
 
 /**
- * Pure SQL aggregation service for activities left-joined with activity_derived_metrics
- * (and activity_gear when grouping/filtering by gear).
+ * Pure SQL aggregation service for activities left-joined with activity_derived_metrics.
  *
  * Computes dominant Efficiency Factor output basis independently per group (and overall) so
  * multi-sport groupings never silence power-based or speed-based sports, and uses the same
@@ -32,7 +31,6 @@ class ActivityAggregationService
         'year',
         'sport_category',
         'discipline',
-        'gear',
         'weekday',
         'hour',
     ];
@@ -110,14 +108,11 @@ class ActivityAggregationService
             TrainingLoadService::BANISTER_TRIMP_TO_TSS_SCALE,
         ];
 
-        $groupedBaseQuery = $this->buildFilteredQuery($params, $normalizedSport, $isIndoor, $groupBy === 'gear');
-        $totalsBaseQuery = $groupBy === 'gear'
-            ? $this->buildFilteredQuery($params, $normalizedSport, $isIndoor, false)
-            : (clone $groupedBaseQuery);
+        $baseQuery = $this->buildFilteredQuery($params, $normalizedSport, $isIndoor);
         $groupConfig = $this->resolveGroupExpression($groupBy);
 
         $groupedQuery = $this->applyAggregationSelects(
-            (clone $groupedBaseQuery)
+            (clone $baseQuery)
                 ->toBase()
                 ->selectRaw($groupConfig['key_select'])
                 ->selectRaw($groupConfig['label_select']),
@@ -167,7 +162,7 @@ class ActivityAggregationService
         }, $buckets);
 
         $totalsRow = $this->applyAggregationSelects(
-            (clone $totalsBaseQuery)->toBase(),
+            (clone $baseQuery)->toBase(),
             $loadBindings,
         )->first();
 
@@ -207,7 +202,6 @@ class ActivityAggregationService
                 'to' => $params['to'] ?? null,
                 'is_indoor' => $isIndoor,
                 'time_of_day' => $params['time_of_day'] ?? null,
-                'gear_item_id' => $params['gear_item_id'] ?? null,
             ],
             'totals' => $totals,
             'groups' => $groups,
@@ -247,15 +241,9 @@ class ActivityAggregationService
         array $params,
         string $normalizedSport,
         ?bool $isIndoor,
-        bool $joinGear,
     ): Builder {
         $query = Activity::query()
             ->leftJoin('activity_derived_metrics', 'activity_derived_metrics.activity_id', '=', 'activities.id');
-
-        if ($joinGear) {
-            $query->join('activity_gear', 'activity_gear.activity_id', '=', 'activities.id')
-                ->join('gear_items', 'gear_items.id', '=', 'activity_gear.gear_item_id');
-        }
 
         if ($normalizedSport !== 'all') {
             $this->sports->applyScope($query, $normalizedSport);
@@ -289,21 +277,6 @@ class ActivityAggregationService
                 $query->whereRaw("CAST(strftime('%H', activities.started_at_local) AS INTEGER) BETWEEN 11 AND 16");
             } elseif ($tod === 'evening') {
                 $query->whereRaw("CAST(strftime('%H', activities.started_at_local) AS INTEGER) >= 17");
-            }
-        }
-
-        if (isset($params['gear_item_id']) && is_numeric($params['gear_item_id'])) {
-            $gearItemId = (int) $params['gear_item_id'];
-
-            if ($joinGear) {
-                $query->where('activity_gear.gear_item_id', $gearItemId);
-            } else {
-                $query->whereExists(static function (QueryBuilder $sub) use ($gearItemId): void {
-                    $sub->selectRaw('1')
-                        ->from('activity_gear')
-                        ->whereColumn('activity_gear.activity_id', 'activities.id')
-                        ->where('activity_gear.gear_item_id', $gearItemId);
-                });
             }
         }
 
@@ -366,11 +339,6 @@ class ActivityAggregationService
                 'key_select' => "COALESCE(activities.discipline_override, activities.sport_discipline, 'unspecified') as group_key",
                 'label_select' => "COALESCE(activities.discipline_override, activities.sport_discipline, 'unspecified') as group_label",
                 'group_by_raw' => "COALESCE(activities.discipline_override, activities.sport_discipline, 'unspecified')",
-            ],
-            'gear' => [
-                'key_select' => 'CAST(gear_items.id AS TEXT) as group_key',
-                'label_select' => 'gear_items.name as group_label',
-                'group_by_raw' => 'gear_items.id, gear_items.name',
             ],
             'weekday' => [
                 'key_select' => "CAST(strftime('%w', activities.started_at_local) AS INTEGER) as group_key",

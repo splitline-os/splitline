@@ -20,7 +20,6 @@ use App\Mcp\Tools\GetActivityAnalysisTool;
 use App\Mcp\Tools\GetActivityWindowTool;
 use App\Mcp\Tools\GetAthleteStateTool;
 use App\Mcp\Tools\GetBestEffortHistoryTool;
-use App\Mcp\Tools\GetGoalsAndGearTool;
 use App\Mcp\Tools\GetHealthTrendsTool;
 use App\Mcp\Tools\GetTrainingLoadTool;
 use App\Mcp\Tools\ListActivitiesTool;
@@ -64,7 +63,6 @@ class SplitlineServer extends Server
         AnalyzeCorrelationsTool::class,
         ListBestEffortsTool::class,
         GetBestEffortHistoryTool::class,
-        GetGoalsAndGearTool::class,
     ];
 
     /**

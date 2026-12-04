@@ -9,7 +9,6 @@ use App\Models\WeightMeasurement;
 use App\Services\Activities\AnnualActivitySummaryService;
 use App\Services\Fitness\TrainingLoadService;
 use App\Services\Garmin\BestEffortCalculator;
-use App\Services\Goals\GoalProgressService;
 use App\Support\AppSettings;
 use App\Support\DateWindowResolver;
 use App\Support\HealthSourceRegistry;
@@ -175,7 +174,6 @@ class EnduranceHubService
 
     public function __construct(
         private readonly SportRegistry $sports,
-        private readonly GoalProgressService $goalProgressService,
         private readonly ?DateWindowResolver $dateWindows = null,
         private readonly AnnualActivitySummaryService $annualActivitySummaryService = new AnnualActivitySummaryService,
         private readonly ?HealthSourceRegistry $healthSources = null,
@@ -384,7 +382,6 @@ class EnduranceHubService
                 : null,
             'aerobicDrift' => $this->buildAerobicDrift($baseQuery, $today),
             'hrZones' => $this->buildHrZones($baseQuery, $zoneWindow),
-            'goals' => $this->collectSportGoals($normalizedKey),
             'milestones' => $this->buildMilestones($baseQuery, $entry['sport_category']),
             'recentActivities' => $this->buildRecentActivities($baseQuery),
             'modules' => [
@@ -908,40 +905,6 @@ class EnduranceHubService
     private function buildHrZones(Builder $baseQuery, array $zoneWindow): array
     {
         return TrainingZones::aggregateHrZones($baseQuery, $zoneWindow);
-    }
-
-    /**
-     * @return list<array<string, mixed>>
-     */
-    private function collectSportGoals(string $sportKey): array
-    {
-        $keys = [$sportKey];
-
-        if ($sportKey === 'cycling') {
-            $keys[] = 'biking';
-        } elseif ($sportKey === 'road_cycling') {
-            $keys[] = 'road_biking';
-        } elseif ($sportKey === 'mtb_cycling') {
-            $keys[] = 'mtb_biking';
-        }
-
-        $goals = [];
-        $seen = [];
-
-        foreach ($keys as $key) {
-            foreach ($this->goalProgressService->activeGoals(sport: $key) as $goal) {
-                $id = $goal['id'];
-
-                if (isset($seen[$id])) {
-                    continue;
-                }
-
-                $seen[$id] = true;
-                $goals[] = $goal;
-            }
-        }
-
-        return $goals;
     }
 
     /**

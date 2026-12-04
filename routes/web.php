@@ -6,8 +6,6 @@ use App\Http\Controllers\BestEffortController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\ExportController;
 use App\Http\Controllers\FitnessController;
-use App\Http\Controllers\GearController;
-use App\Http\Controllers\GoalController;
 use App\Http\Controllers\HealthMetricController;
 use App\Http\Controllers\HeatmapController;
 use App\Http\Controllers\InsightsController;
@@ -52,7 +50,6 @@ Route::post('/activities/{activity}/sync-streams', [ActivityController::class, '
 Route::post('/activities/{activity}/sync-weather', [ActivityController::class, 'syncWeather'])->name('activities.weather.sync');
 Route::post('/activities/{activity}/exclude', [ActivityController::class, 'exclude'])->name('activities.exclude');
 Route::post('/activities/{activity}/restore', [ActivityController::class, 'restore'])->name('activities.restore');
-Route::patch('/activities/{activity}/gear', [GearController::class, 'assignToActivity'])->name('activities.gear.assign');
 
 Route::get('/running', [SportsController::class, 'running'])->name('running.index');
 Route::get('/running/{discipline}', [SportsController::class, 'runningDiscipline'])->name('running.discipline');
@@ -85,18 +82,6 @@ Route::post('/segments/scan', [SegmentController::class, 'scan'])->name('segment
 Route::get('/segments/{segment}', [SegmentController::class, 'show'])->name('segments.show');
 Route::patch('/segments/{segment}', [SegmentController::class, 'update'])->name('segments.update');
 Route::delete('/segments/{segment}', [SegmentController::class, 'destroy'])->name('segments.destroy');
-
-Route::get('/goals', [GoalController::class, 'index'])->name('goals.index');
-Route::post('/goals', [GoalController::class, 'store'])->name('goals.store');
-Route::patch('/goals/{goal}', [GoalController::class, 'update'])->name('goals.update');
-Route::post('/goals/{goal}/archive', [GoalController::class, 'toggleArchive'])->name('goals.archive');
-Route::delete('/goals/{goal}', [GoalController::class, 'destroy'])->name('goals.destroy');
-
-Route::get('/gear', [GearController::class, 'index'])->name('gear.index');
-Route::post('/gear', [GearController::class, 'store'])->name('gear.store');
-Route::patch('/gear/{gearItem}', [GearController::class, 'update'])->name('gear.update');
-Route::post('/gear/{gearItem}/retire', [GearController::class, 'toggleRetire'])->name('gear.retire');
-Route::delete('/gear/{gearItem}', [GearController::class, 'destroy'])->name('gear.destroy');
 
 Route::post('/sync', [SyncController::class, 'store'])->name('sync.store');
 Route::post('/sync/backfill', [SyncController::class, 'backfill'])->name('sync.backfill');

@@ -19,7 +19,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsOpenWorld;
 use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 #[Name('aggregate-activities')]
-#[Description('Aggregate non-excluded activities via SQL grouped by week, month, year, sport_category, discipline, gear, weekday, or hour, returning volume totals, longest_distance_km, longest_duration_hours, avg HR/power, load, dominant-basis EF/decoupling, and polarized HR split.')]
+#[Description('Aggregate non-excluded activities via SQL grouped by week, month, year, sport_category, discipline, weekday, or hour, returning volume totals, longest_distance_km, longest_duration_hours, avg HR/power, load, dominant-basis EF/decoupling, and polarized HR split.')]
 #[IsReadOnly(true)]
 #[IsIdempotent(true)]
 #[IsOpenWorld(false)]
@@ -40,7 +40,7 @@ class AggregateActivitiesTool extends Tool
         return [
             'group_by' => $schema->string()
                 ->enum(ActivityAggregationService::VALID_GROUP_BY)
-                ->description('Grouping dimension: week, month, year, sport_category, discipline, gear, weekday, or hour.')
+                ->description('Grouping dimension: week, month, year, sport_category, discipline, weekday, or hour.')
                 ->required(),
             'sport' => $schema->string()->description('Optional sport filter (e.g. running, road_running, cycling, all).'),
             'discipline' => $schema->string()->description('Optional effective discipline filter (e.g. road, trail, track, gravel, mtb).'),
@@ -50,12 +50,15 @@ class AggregateActivitiesTool extends Tool
             'time_of_day' => $schema->string()
                 ->enum(['morning', 'afternoon', 'evening'])
                 ->description('Optional start time bucket: morning (<11:00), afternoon (11:00-16:59), evening (>=17:00).'),
-            'gear_item_id' => $schema->integer()->min(1)->description('Optional gear item ID filter.'),
         ];
     }
 
     public function handle(Request $request): Response|ResponseFactory
     {
+        if ($request->get('gear_item_id') !== null) {
+            return Response::error('The gear_item_id filter has been removed because Gear tracking is no longer supported.');
+        }
+
         $emptyToNull = [];
 
         foreach (['sport', 'discipline', 'from', 'to', 'time_of_day'] as $field) {
@@ -78,7 +81,6 @@ class AggregateActivitiesTool extends Tool
             'to' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:from'],
             'is_indoor' => ['nullable', 'boolean'],
             'time_of_day' => ['nullable', 'string', Rule::in(['morning', 'afternoon', 'evening'])],
-            'gear_item_id' => ['nullable', 'integer', 'min:1'],
         ]);
 
         try {

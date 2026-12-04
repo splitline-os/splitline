@@ -12,8 +12,6 @@ import DateRangeControl, {
     type DateRangePreset,
     type DateWindowMeta,
 } from '@/components/DateRangeControl.vue';
-import type { CompactGoalProgress } from '@/components/goals/GoalProgressStrip.vue';
-import GoalProgressStrip from '@/components/goals/GoalProgressStrip.vue';
 import { useChartTheme } from '@/composables/useChartTheme';
 import { hrZoneBarClass } from '@/lib/badges';
 import {
@@ -28,7 +26,7 @@ import {
     formatTimeOfDay,
 } from '@/lib/format';
 import { escapeHtml } from '@/lib/html';
-import { goalAccentFromToken, useSports } from '@/lib/sports';
+import { useSports } from '@/lib/sports';
 import { useUnits } from '@/lib/units';
 import {
     index as activitiesIndex,
@@ -118,7 +116,6 @@ interface SportsGeneralProps {
         current_weeks: number;
         longest_weeks: number;
     };
-    goals: CompactGoalProgress[];
     recentActivities: GeneralRecentActivity[];
 }
 
@@ -158,10 +155,6 @@ const showsPace = computed<boolean>(
     () =>
         props.sport.metric_mode === 'pace' ||
         props.sport.metric_mode === 'pace_100m',
-);
-
-const goalAccent = computed(() =>
-    goalAccentFromToken(props.sport.color_token || sportMeta.value.color_token),
 );
 
 const volumeMetricOptions = computed<
@@ -665,14 +658,6 @@ const activeAvgHr = computed<number | null>(
                 </p>
             </div>
         </section>
-
-        <!-- Active Goals -->
-        <GoalProgressStrip
-            v-if="goals.length > 0"
-            :goals="goals"
-            :accent="goalAccent"
-            :title="`${sport.label} Goals`"
-        />
 
         <!-- Weekly Volume + HR Zone Distribution -->
         <section class="grid gap-4 lg:grid-cols-12">

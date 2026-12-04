@@ -40,7 +40,6 @@ import ActivityDerivedMetricsCard from '@/components/activities/ActivityDerivedM
 import ActivityEffortContext from '@/components/activities/ActivityEffortContext.vue';
 import ActivityExportMenu from '@/components/activities/ActivityExportMenu.vue';
 import ActivityHeaderActions, {
-    type ActivityGearPayload,
     type DisciplineOption,
 } from '@/components/activities/ActivityHeaderActions.vue';
 import ActivityMatchedRoute from '@/components/activities/ActivityMatchedRoute.vue';
@@ -140,7 +139,6 @@ interface ActivityShowProps {
     athleteWeightKg?: number | null;
     prevActivity: AdjacentActivity | null;
     nextActivity: AdjacentActivity | null;
-    gear?: ActivityGearPayload;
     matchedRoute?: ActivityMatchedRoutePayload | null;
     segmentEfforts?: ActivitySegmentEffortItem[];
     hasOriginalArchive?: boolean;
@@ -1622,8 +1620,8 @@ watch(tabs, (availableTabs) => {
                         Excluded from stats &amp; analytics
                     </p>
                     <p class="mt-0.5 text-rose-700/90 dark:text-rose-300/80">
-                        This activity is hidden from totals, PRs, gear mileage,
-                        matched routes, and segments, and will not be re-synced.
+                        This activity is hidden from totals, PRs, matched
+                        routes, and segments, and will not be re-synced.
                     </p>
                 </div>
             </div>
@@ -1762,12 +1760,6 @@ watch(tabs, (availableTabs) => {
                         <MapPin class="size-3 text-zinc-400" />
                         {{ activity.location_name }}
                     </span>
-                    <span
-                        v-if="gear?.assigned_name"
-                        class="text-zinc-400 dark:text-zinc-500"
-                    >
-                        · {{ gear.assigned_name }}
-                    </span>
                 </div>
             </div>
 
@@ -1799,7 +1791,6 @@ watch(tabs, (availableTabs) => {
                     ref="headerActionsRef"
                     v-model:syncing-streams="isSyncingStreams"
                     :activity="activity"
-                    :gear="gear"
                     :discipline-options="discipline_options"
                     :can-sync-weather="canSyncWeather"
                     :has-weather="weather !== null"
@@ -2519,8 +2510,8 @@ watch(tabs, (availableTabs) => {
                         >
                             {{ activity.name }}
                         </span>
-                        will be removed from all dashboards, totals, PRs, gear
-                        mileage, matched routes, and segments.
+                        will be removed from all dashboards, totals, PRs,
+                        matched routes, and segments.
                     </p>
 
                     <ul
