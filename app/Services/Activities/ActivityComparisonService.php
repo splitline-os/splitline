@@ -4,12 +4,18 @@ namespace App\Services\Activities;
 
 use App\Models\Activity;
 use App\Models\ActivityWeather;
+use App\Models\BestEffort;
 use App\Support\AppSettings;
+use App\Support\SportRegistry;
 
 /**
  * Builds side-by-side activity comparisons ("Ghost Pacer"):
- * headline KPI + weather diffs, distance- or time-aligned interpolated telemetry
- * and time-gap curves, and aligned kilometer split diffs.
+ * headline KPI + weather + efficiency diffs, distance-, time-, or best-effort-window-aligned
+ * interpolated telemetry and time-gap curves, and aligned kilometer/mile split diffs.
+ *
+ * @phpstan-import-type ComparisonCandidate from ActivityComparisonCandidateService
+ * @phpstan-import-type CandidateFilterOptions from ActivityComparisonCandidateService
+ * @phpstan-import-type CandidateSuggestionGroup from ActivityComparisonCandidateService
  *
  * @phpstan-type StreamPoint array{
  *     time: float,
@@ -47,6 +53,8 @@ use App\Support\AppSettings;
  *     training_load_delta: ?float,
  *     tss_delta: ?float,
  *     calories_delta: ?int,
+ *     efficiency_factor_delta: ?float,
+ *     decoupling_pct_delta: ?float,
  *     temp_delta_c: ?float,
  *     wind_delta_kmh: ?float,
  *     effective_wind_delta_kmh: ?float
@@ -73,24 +81,46 @@ use App\Support\AppSettings;
  *     training_load: ?float,
  *     tss: ?float,
  *     calories: ?int,
+ *     efficiency_factor: ?float,
+ *     efficiency_basis: 'power'|'gap'|'speed'|null,
+ *     power_ef_metric: 'np'|'avg'|null,
+ *     decoupling_pct: ?float,
+ *     decoupling_metric: ?string,
+ *     decoupling_rating: ?string,
+ *     pacing_strategy: ?string,
  *     has_streams: bool,
  *     is_baseline: bool,
  *     weather: ?ComparisonWeather,
  *     deltas: ?ComparisonDeltas
  * }
- * @phpstan-type ComparisonCandidate array{
- *     id: int,
- *     name: string,
- *     started_at_local: string,
- *     sport_category: string,
- *     effective_discipline: ?string,
- *     is_indoor: bool,
- *     location_name: ?string,
+ * @phpstan-type SharedEffortOption array{
+ *     key: string,
+ *     label: string,
  *     distance_meters: float,
- *     duration_seconds: float,
- *     avg_speed: ?float,
+ *     can_slice: bool
+ * }
+ * @phpstan-type ActiveEffortEntry array{
+ *     activity_id: int,
+ *     effective_seconds: float,
+ *     elapsed_seconds: float,
+ *     has_override: bool,
+ *     stream_elapsed_seconds: ?float,
+ *     avg_speed_mps: ?float,
  *     avg_hr: ?int,
- *     has_streams: bool
+ *     efficiency_factor: ?float,
+ *     elevation_delta: ?float,
+ *     start_distance_meters: ?float,
+ *     end_distance_meters: ?float,
+ *     delta_seconds: ?float,
+ *     hr_delta: ?int,
+ *     efficiency_factor_delta: ?float
+ * }
+ * @phpstan-type ActiveEffortSummary array{
+ *     key: string,
+ *     label: string,
+ *     distance_meters: float,
+ *     can_align_streams: bool,
+ *     entries: list<ActiveEffortEntry>
  * }
  * @phpstan-type AlignedSeriesSummary array{
  *     final_time_delta_seconds: ?float,
@@ -113,7 +143,7 @@ use App\Support\AppSettings;
  *     summary: AlignedSeriesSummary
  * }
  * @phpstan-type AlignedTelemetryPayload array{
- *     mode: 'distance'|'time',
+ *     mode: 'distance'|'time'|'effort',
  *     can_align_distance: bool,
  *     axis_max: float,
  *     bins: list<float>,
@@ -184,6 +214,8 @@ class ActivityComparisonService
 
     public function __construct(
         private readonly AppSettings $settings,
+        private readonly ActivityComparisonCandidateService $candidateService,
+        private readonly SportRegistry $sports,
     ) {}
 
     /**
@@ -240,39 +272,57 @@ class ActivityComparisonService
     /**
      * Normalize requested alignment axis.
      *
-     * @return 'distance'|'time'
+     * @return 'distance'|'time'|'effort'
      */
     public function normalizeAlign(mixed $align): string
     {
-        return $align === 'time' ? 'time' : 'distance';
+        return match ($align) {
+            'time' => 'time',
+            'effort' => 'effort',
+            default => 'distance',
+        };
     }
 
     /**
      * Build the full side-by-side comparison payload for up to 3 activities.
      *
      * @return array{
-     *     align: 'distance'|'time',
-     *     requested_align: 'distance'|'time',
+     *     align: 'distance'|'time'|'effort',
+     *     requested_align: 'distance'|'time'|'effort',
+     *     requested_effort: ?string,
      *     fallback_reason: ?string,
      *     selected_ids: list<int>,
      *     activities: list<ComparisonActivity>,
      *     candidates: list<ComparisonCandidate>,
+     *     filter_options: CandidateFilterOptions,
+     *     suggestions: list<CandidateSuggestionGroup>,
+     *     shared_efforts: list<SharedEffortOption>,
+     *     active_effort: ?ActiveEffortSummary,
      *     aligned: AlignedTelemetryPayload,
      *     split_unit: 'km'|'mi',
      *     splits: list<AlignedSplitRow>
      * }
      */
-    public function compare(mixed $rawIds = null, mixed $align = 'distance'): array
+    public function compare(mixed $rawIds = null, mixed $align = 'distance', mixed $requestedEffort = null): array
     {
         $requestedIds = $this->parseIds($rawIds);
         $requestedAlign = $this->normalizeAlign($align);
+        $normalizedEffort = is_string($requestedEffort) && trim($requestedEffort) !== ''
+            ? trim($requestedEffort)
+            : null;
 
         /** @var list<Activity> $activities */
         $activities = [];
 
         if ($requestedIds !== []) {
             $found = Activity::query()
-                ->with(['stream:id,activity_id,series,km_splits', 'weather'])
+                ->with([
+                    'stream:id,activity_id,series,km_splits',
+                    'weather',
+                    'derivedMetrics',
+                    'bestEfforts',
+                    'routeFingerprint.cluster',
+                ])
                 ->whereIn('id', $requestedIds)
                 ->get()
                 ->keyBy('id');
@@ -293,6 +343,8 @@ class ActivityComparisonService
 
         /** @var array<int, list<StreamPoint>> $distanceStreams */
         $distanceStreams = [];
+        /** @var array<int, list<StreamPoint>> $firstArrivalDistanceStreams */
+        $firstArrivalDistanceStreams = [];
         /** @var array<int, list<StreamPoint>> $timeStreams */
         $timeStreams = [];
         /** @var array<int, bool> $hasStreams */
@@ -305,13 +357,15 @@ class ActivityComparisonService
             $activity->stream?->offsetUnset('series');
 
             $hasStreams[$activity->id] = count($points) >= 2;
-            $distanceStreams[$activity->id] = $this->extractMonotonicPoints($points, 'distance');
-            $timeStreams[$activity->id] = $this->extractMonotonicPoints($points, 'time');
+            $distanceStreams[$activity->id] = $this->extractMonotonicPoints($points, 'distance', keepLastDuplicate: true);
+            $firstArrivalDistanceStreams[$activity->id] = $this->extractMonotonicPoints($points, 'distance', keepLastDuplicate: false);
+            $timeStreams[$activity->id] = $this->extractMonotonicPoints($points, 'time', keepLastDuplicate: true);
 
             unset($points);
         }
 
         $baseline = $activities[0] ?? null;
+        [$efficiencyBasis, $powerEfMetric] = $this->resolveEfficiencyBasis($activities);
         $mappedActivities = [];
 
         foreach ($activities as $index => $activity) {
@@ -319,31 +373,121 @@ class ActivityComparisonService
                 $activity,
                 $index === 0 ? null : $baseline,
                 $hasStreams[$activity->id],
+                $efficiencyBasis,
+                $powerEfMetric,
             );
         }
 
-        $candidates = $this->fetchCandidates(
-            $selectedIds,
-            $baseline?->sport_category,
-        );
+        $canAddMore = count($activities) < self::MAX_ACTIVITIES;
+        $candidates = $canAddMore
+            ? $this->candidateService->recentCandidates(
+                $selectedIds,
+                $baseline?->sport_category,
+                self::MAX_CANDIDATES,
+            )
+            : [];
+        $filterOptions = $canAddMore
+            ? $this->candidateService->filterOptions($baseline, $selectedIds)
+            : $this->candidateService->emptyFilterOptions();
+        $suggestions = count($activities) < 2
+            ? $this->candidateService->smartSuggestions($baseline, $selectedIds, $normalizedEffort)
+            : [];
 
-        [$aligned, $fallbackReason] = $this->buildAlignedTelemetry(
+        [$sharedEfforts, $effortsByKey, $slicedByKey] = $this->resolveSharedEfforts(
             $activities,
-            $distanceStreams,
+            $firstArrivalDistanceStreams,
             $timeStreams,
-            $requestedAlign,
         );
 
-        $splitUnit = $this->resolveSplitUnit($activities, $distanceStreams);
-        $splits = $this->buildAlignedSplits($activities, $distanceStreams, $splitUnit);
+        unset($firstArrivalDistanceStreams);
+
+        $activeEffortKey = null;
+        /** @var array<int, list<StreamPoint>> $effortDistanceStreams */
+        $effortDistanceStreams = [];
+        $activeEffortSummary = null;
+        $effortFallbackReason = null;
+
+        if ($requestedAlign === 'effort' && count($activities) >= 2) {
+            $candidateKey = $normalizedEffort;
+
+            if ($candidateKey === null) {
+                $firstSliceable = null;
+
+                foreach ($sharedEfforts as $opt) {
+                    if ($opt['can_slice']) {
+                        $firstSliceable = $opt['key'];
+                        break;
+                    }
+                }
+
+                $candidateKey = $firstSliceable ?? ($sharedEfforts[0]['key'] ?? null);
+            }
+
+            if ($candidateKey !== null && isset($effortsByKey[$candidateKey])) {
+                $matchedEfforts = $effortsByKey[$candidateKey];
+                $slicedForKey = $slicedByKey[$candidateKey] ?? [];
+                $baselineId = $activities[0]->id;
+                $canAlignEffortStreams = isset($slicedForKey[$baselineId]) && count($slicedForKey) >= 2;
+
+                if ($canAlignEffortStreams) {
+                    $activeEffortKey = $candidateKey;
+                    $effortDistanceStreams = $slicedForKey;
+
+                    if (count($slicedForKey) < count($activities)) {
+                        $effortFallbackReason = 'partial_effort_window';
+                    }
+                } else {
+                    $effortFallbackReason = 'missing_effort_window';
+                }
+
+                // Always build the saved Best-Effort summary even when stream slicing falls back.
+                $activeEffortSummary = $this->buildActiveEffortSummary(
+                    $candidateKey,
+                    $activities,
+                    $matchedEfforts,
+                    $slicedForKey,
+                    $canAlignEffortStreams,
+                );
+            } else {
+                $effortFallbackReason = 'missing_shared_effort';
+            }
+        }
+
+        unset($slicedByKey);
+
+        $telemetryRequestedAlign = $requestedAlign === 'effort' && $activeEffortKey === null
+            ? 'distance'
+            : $requestedAlign;
+
+        [$aligned, $telemetryFallbackReason] = $this->buildAlignedTelemetry(
+            $activities,
+            $activeEffortKey !== null ? $effortDistanceStreams : $distanceStreams,
+            $timeStreams,
+            $telemetryRequestedAlign,
+        );
+
+        $fallbackReason = $effortFallbackReason ?? $telemetryFallbackReason;
+        $activeDistanceStreams = $aligned['mode'] === 'effort' ? $effortDistanceStreams : $distanceStreams;
+        $splitUnit = $this->resolveSplitUnit($activities, $activeDistanceStreams);
+        $splits = $this->buildAlignedSplits(
+            $activities,
+            $activeDistanceStreams,
+            $splitUnit,
+            $aligned['mode'] === 'effort',
+        );
 
         return [
             'align' => $aligned['mode'],
             'requested_align' => $requestedAlign,
+            'requested_effort' => $activeEffortKey ?? $activeEffortSummary['key'] ?? $normalizedEffort,
             'fallback_reason' => $fallbackReason,
             'selected_ids' => $selectedIds,
             'activities' => $mappedActivities,
             'candidates' => $candidates,
+            'filter_options' => $filterOptions,
+            'suggestions' => $suggestions,
+            'shared_efforts' => $sharedEfforts,
+            'active_effort' => $activeEffortSummary,
             'aligned' => $aligned,
             'split_unit' => $splitUnit,
             'splits' => $splits,
@@ -351,13 +495,119 @@ class ActivityComparisonService
     }
 
     /**
+     * Resolve a single comparable Efficiency Factor basis across all selected activities so deltas
+     * never mix W/bpm with m/min/bpm, or Normalized Power with Average Power.
+     *
+     * @param  list<Activity>  $activities
+     * @return array{0: 'power'|'gap'|'speed'|null, 1: 'np'|'avg'|null}
+     */
+    private function resolveEfficiencyBasis(array $activities): array
+    {
+        if ($activities === []) {
+            return [null, null];
+        }
+
+        $baseline = $activities[0];
+        $allHaveNpHr = true;
+        $allHaveAvgPowerHr = true;
+        $anyHasNpHr = false;
+        $anyHasAvgPowerHr = false;
+        $allHaveGapHr = true;
+        $anyHasSpeedHr = false;
+
+        foreach ($activities as $activity) {
+            $hasHr = $activity->avg_hr !== null && $activity->avg_hr > 0;
+            $hasNpHr = $hasHr && $activity->normalized_power !== null && $activity->normalized_power > 0.0;
+            $hasAvgPowerHr = $hasHr && $activity->avg_power !== null && $activity->avg_power > 0.0;
+            $hasGapHr = $hasHr && $activity->avg_grade_adjusted_speed !== null && $activity->avg_grade_adjusted_speed > 0.0;
+            $hasSpeedHr = $hasHr && $activity->avg_speed !== null && $activity->avg_speed > 0.0;
+
+            $allHaveNpHr = $allHaveNpHr && $hasNpHr;
+            $allHaveAvgPowerHr = $allHaveAvgPowerHr && $hasAvgPowerHr;
+            $anyHasNpHr = $anyHasNpHr || $hasNpHr;
+            $anyHasAvgPowerHr = $anyHasAvgPowerHr || $hasAvgPowerHr;
+            $allHaveGapHr = $allHaveGapHr && $hasGapHr;
+            $anyHasSpeedHr = $anyHasSpeedHr || $hasSpeedHr;
+        }
+
+        if ($baseline->sport_category === 'biking') {
+            if ($allHaveNpHr) {
+                return ['power', 'np'];
+            }
+
+            if ($allHaveAvgPowerHr) {
+                return ['power', 'avg'];
+            }
+        }
+
+        if ($allHaveGapHr) {
+            return ['gap', null];
+        }
+
+        if ($anyHasSpeedHr) {
+            return ['speed', null];
+        }
+
+        if ($anyHasNpHr) {
+            return ['power', $allHaveNpHr ? 'np' : ($allHaveAvgPowerHr ? 'avg' : 'np')];
+        }
+
+        if ($anyHasAvgPowerHr) {
+            return ['power', 'avg'];
+        }
+
+        return [null, null];
+    }
+
+    /**
+     * Compute activity Efficiency Factor on the shared comparison basis.
+     *
+     * @param  'power'|'gap'|'speed'|null  $basis
+     * @param  'np'|'avg'|null  $powerMetric
+     */
+    private function computeEfficiencyFactor(Activity $activity, ?string $basis, ?string $powerMetric): ?float
+    {
+        if ($basis === null || $activity->avg_hr === null || $activity->avg_hr <= 0) {
+            return null;
+        }
+
+        if ($basis === 'power') {
+            $power = $powerMetric === 'np' ? $activity->normalized_power : $activity->avg_power;
+
+            if ($power === null || $power <= 0.0) {
+                return null;
+            }
+
+            return round($power / $activity->avg_hr, 3);
+        }
+
+        $speed = $basis === 'gap' ? $activity->avg_grade_adjusted_speed : $activity->avg_speed;
+
+        if ($speed === null || $speed <= 0.0) {
+            return null;
+        }
+
+        return round(($speed * 60.0) / $activity->avg_hr, 3);
+    }
+
+    /**
+     * @param  'power'|'gap'|'speed'|null  $efficiencyBasis
+     * @param  'np'|'avg'|null  $powerEfMetric
      * @return ComparisonActivity
      */
-    private function mapActivity(Activity $activity, ?Activity $baseline, bool $hasStreams): array
-    {
+    private function mapActivity(
+        Activity $activity,
+        ?Activity $baseline,
+        bool $hasStreams,
+        ?string $efficiencyBasis,
+        ?string $powerEfMetric,
+    ): array {
         $weather = $this->mapWeather($activity->weather);
+        $derived = $activity->derivedMetrics;
+        $ef = $this->computeEfficiencyFactor($activity, $efficiencyBasis, $powerEfMetric);
+        $baseEf = $baseline !== null ? $this->computeEfficiencyFactor($baseline, $efficiencyBasis, $powerEfMetric) : null;
         $deltas = $baseline !== null
-            ? $this->computeDeltas($activity, $baseline)
+            ? $this->computeDeltas($activity, $baseline, $ef, $baseEf)
             : null;
 
         return [
@@ -382,6 +632,13 @@ class ActivityComparisonService
             'training_load' => $activity->training_load,
             'tss' => $activity->tss,
             'calories' => $activity->calories,
+            'efficiency_factor' => $ef,
+            'efficiency_basis' => $ef !== null ? $efficiencyBasis : null,
+            'power_ef_metric' => $ef !== null && $efficiencyBasis === 'power' ? $powerEfMetric : null,
+            'decoupling_pct' => $derived?->decoupling_pct !== null ? round($derived->decoupling_pct, 1) : null,
+            'decoupling_metric' => $derived?->decoupling_metric,
+            'decoupling_rating' => $derived?->decoupling_rating,
+            'pacing_strategy' => $derived?->pacing_strategy,
             'has_streams' => $hasStreams,
             'is_baseline' => $baseline === null,
             'weather' => $weather,
@@ -414,10 +671,19 @@ class ActivityComparisonService
     /**
      * @return ComparisonDeltas
      */
-    private function computeDeltas(Activity $activity, Activity $baseline): array
-    {
+    private function computeDeltas(
+        Activity $activity,
+        Activity $baseline,
+        ?float $efficiencyFactor,
+        ?float $baselineEfficiencyFactor,
+    ): array {
         $weather = $activity->weather;
         $baseWeather = $baseline->weather;
+        $derived = $activity->derivedMetrics;
+        $baseDerived = $baseline->derivedMetrics;
+
+        $sameDecouplingMetric = $derived?->decoupling_metric !== null
+            && $derived->decoupling_metric === $baseDerived?->decoupling_metric;
 
         return [
             'duration_delta_s' => round($activity->duration_seconds - $baseline->duration_seconds, 1),
@@ -434,6 +700,10 @@ class ActivityComparisonService
             'training_load_delta' => $this->diffFloat($activity->training_load, $baseline->training_load, 1),
             'tss_delta' => $this->diffFloat($activity->tss, $baseline->tss, 1),
             'calories_delta' => $this->diffInt($activity->calories, $baseline->calories),
+            'efficiency_factor_delta' => $this->diffFloat($efficiencyFactor, $baselineEfficiencyFactor, 3),
+            'decoupling_pct_delta' => $sameDecouplingMetric
+                ? $this->diffFloat($derived->decoupling_pct, $baseDerived->decoupling_pct, 1)
+                : null,
             'temp_delta_c' => $this->diffFloat($weather?->temperature_c, $baseWeather?->temperature_c, 1),
             'wind_delta_kmh' => $this->diffFloat($weather?->wind_speed_kmh, $baseWeather?->wind_speed_kmh, 1),
             'effective_wind_delta_kmh' => $this->diffFloat($weather?->avg_effective_wind_kmh, $baseWeather?->avg_effective_wind_kmh, 1),
@@ -441,63 +711,399 @@ class ActivityComparisonService
     }
 
     /**
-     * Fetch up to MAX_CANDIDATES recent activities (filtered to baseline sport_category when selected).
+     * Find canonical BestEffort distance keys present across every compared activity and pre-slice
+     * eligible streams so callers know which shared efforts can align telemetry.
      *
-     * @param  list<int>  $selectedIds
-     * @return list<ComparisonCandidate>
+     * @param  list<Activity>  $activities
+     * @param  array<int, list<StreamPoint>>  $firstArrivalDistanceStreams
+     * @param  array<int, list<StreamPoint>>  $timeStreams
+     * @return array{
+     *     0: list<SharedEffortOption>,
+     *     1: array<string, array<int, BestEffort>>,
+     *     2: array<string, array<int, list<StreamPoint>>>
+     * }
      */
-    private function fetchCandidates(array $selectedIds, ?string $sportCategory): array
+    private function resolveSharedEfforts(
+        array $activities,
+        array $firstArrivalDistanceStreams,
+        array $timeStreams,
+    ): array {
+        if (count($activities) < 2) {
+            return [[], [], []];
+        }
+
+        /** @var array<int, array<string, BestEffort>> $perActivity */
+        $perActivity = [];
+
+        foreach ($activities as $activity) {
+            $boardKey = $this->sports->resolveBestEffortBoardKey($activity);
+
+            if ($activity->is_indoor || $boardKey === null) {
+                $perActivity[$activity->id] = [];
+
+                continue;
+            }
+
+            $effortSports = $this->sports->bestEffortSportsFor($boardKey);
+
+            if ($effortSports === []) {
+                $perActivity[$activity->id] = [];
+
+                continue;
+            }
+
+            $eligible = [];
+
+            foreach ($activity->bestEfforts as $effort) {
+                if ($effort->is_excluded || $effort->effectiveSeconds() <= 0.0) {
+                    continue;
+                }
+
+                if (! in_array($effort->sport, $effortSports, true)) {
+                    continue;
+                }
+
+                $effort->setRelation('activity', $activity);
+                $eligible[] = $effort;
+            }
+
+            $canonical = $this->sports->deduplicateBestEfforts($eligible, $boardKey, $effortSports);
+            $bestByKey = [];
+
+            foreach ($canonical as $effort) {
+                $bestByKey[$effort->distance_key] = $effort;
+            }
+
+            $perActivity[$activity->id] = $bestByKey;
+        }
+
+        $baselineId = $activities[0]->id;
+        $baselineMap = $perActivity[$baselineId] ?? [];
+        $sharedOptions = [];
+        $effortsByKey = [];
+        $slicedByKey = [];
+
+        foreach ($baselineMap as $distanceKey => $baseEffort) {
+            $matched = [$baselineId => $baseEffort];
+            $allHave = true;
+
+            for ($i = 1; $i < count($activities); $i++) {
+                $otherId = $activities[$i]->id;
+
+                if (! isset($perActivity[$otherId][$distanceKey])) {
+                    $allHave = false;
+                    break;
+                }
+
+                $matched[$otherId] = $perActivity[$otherId][$distanceKey];
+            }
+
+            if (! $allHave) {
+                continue;
+            }
+
+            /** @var array<int, list<StreamPoint>> $slicedForKey */
+            $slicedForKey = [];
+
+            foreach ($activities as $activity) {
+                $sliced = $this->sliceStreamForEffort(
+                    $firstArrivalDistanceStreams[$activity->id] ?? [],
+                    $timeStreams[$activity->id] ?? [],
+                    $matched[$activity->id],
+                );
+
+                if (count($sliced) >= 2) {
+                    $slicedForKey[$activity->id] = $sliced;
+                }
+            }
+
+            $canSlice = isset($slicedForKey[$baselineId]) && count($slicedForKey) >= 2;
+
+            $sharedOptions[] = [
+                'key' => $distanceKey,
+                'label' => BestEffort::distanceLabel($distanceKey),
+                'distance_meters' => $baseEffort->distance_meters,
+                'can_slice' => $canSlice,
+            ];
+            $effortsByKey[$distanceKey] = $matched;
+            $slicedByKey[$distanceKey] = $slicedForKey;
+        }
+
+        usort(
+            $sharedOptions,
+            static fn (array $a, array $b): int => $b['distance_meters'] <=> $a['distance_meters'],
+        );
+
+        return [$sharedOptions, $effortsByKey, $slicedByKey];
+    }
+
+    /**
+     * Slice an activity's first-arrival monotonic distance stream to a BestEffort's window and rebase
+     * distance and time to 0. Bounds samples by `start_offset_seconds` + `elapsed_seconds` when present
+     * so post-finish pauses never inflate effort time, and rejects materially truncated windows (< 95%).
+     *
+     * @param  list<StreamPoint>  $distancePoints
+     * @param  list<StreamPoint>  $timePoints
+     * @return list<StreamPoint>
+     */
+    private function sliceStreamForEffort(array $distancePoints, array $timePoints, BestEffort $effort): array
     {
-        $query = Activity::query()
-            ->select([
-                'id',
-                'name',
-                'started_at_local',
-                'sport_category',
-                'sport_discipline',
-                'discipline_override',
-                'is_indoor',
-                'location_name',
-                'distance_meters',
-                'duration_seconds',
-                'avg_speed',
-                'avg_hr',
-                'streams_synced_at',
-            ])
-            ->withExists('stream')
-            ->orderByDesc('started_at_local')
-            ->orderByDesc('id')
-            ->limit(self::MAX_CANDIDATES);
-
-        if ($sportCategory !== null) {
-            $query->where('sport_category', $sportCategory);
+        if (count($distancePoints) < 2) {
+            return [];
         }
 
-        if ($selectedIds !== []) {
-            $query->whereNotIn('id', $selectedIds);
+        // If time bounds exist, prefer the time-bounded slice so pauses before start or after finish are excluded.
+        $workingPoints = $distancePoints;
+
+        if ($effort->start_offset_seconds !== null && $effort->elapsed_seconds > 0.0) {
+            $startT = $effort->start_offset_seconds;
+            $endT = $effort->start_offset_seconds + $effort->elapsed_seconds;
+            $minT = max(0.0, $startT - 2.0);
+            $maxT = $endT + 2.0;
+
+            $firstIdx = null;
+            $lastIdx = null;
+            $pointCount = count($distancePoints);
+
+            for ($i = 0; $i < $pointCount; $i++) {
+                $t = $distancePoints[$i]['time'];
+
+                if ($t >= $minT && $t <= $maxT) {
+                    $firstIdx ??= $i;
+                    $lastIdx = $i;
+                }
+            }
+
+            if ($firstIdx !== null && $lastIdx !== null) {
+                if ($firstIdx > 0 && $distancePoints[$firstIdx]['time'] > $startT) {
+                    $firstIdx--;
+                }
+
+                if ($lastIdx < $pointCount - 1 && $distancePoints[$lastIdx]['time'] < $endT) {
+                    $lastIdx++;
+                }
+
+                $bounded = array_slice($distancePoints, $firstIdx, ($lastIdx - $firstIdx) + 1);
+
+                if (count($bounded) >= 2) {
+                    $workingPoints = $bounded;
+                }
+            }
         }
 
-        $rows = $query->get();
-        $candidates = [];
+        $startDist = $effort->start_distance_meters;
+        $endDist = $effort->end_distance_meters;
 
-        foreach ($rows as $activity) {
-            $candidates[] = [
-                'id' => $activity->id,
-                'name' => $activity->name,
-                'started_at_local' => $activity->started_at_local->format('Y-m-d H:i:s'),
-                'sport_category' => $activity->sport_category,
-                'effective_discipline' => $activity->effectiveDiscipline(),
-                'is_indoor' => $activity->is_indoor,
-                'location_name' => $activity->location_name,
-                'distance_meters' => $activity->distance_meters,
-                'duration_seconds' => $activity->duration_seconds,
-                'avg_speed' => $activity->avg_speed,
-                'avg_hr' => $activity->avg_hr,
-                'has_streams' => $activity->streams_synced_at !== null || (bool) $activity->getAttribute('stream_exists'),
+        if ($startDist === null || $endDist === null || $endDist <= $startDist) {
+            if ($effort->start_offset_seconds === null || $effort->elapsed_seconds <= 0.0 || count($timePoints) < 2) {
+                return [];
+            }
+
+            $startPt = $this->interpolatePointAtAxis($timePoints, $effort->start_offset_seconds, 'time');
+            $endPt = $this->interpolatePointAtAxis($timePoints, $effort->start_offset_seconds + $effort->elapsed_seconds, 'time');
+            $startDist = $startPt['distance'];
+            $endDist = $endPt['distance'];
+
+            if ($startDist === null || $endDist === null || $endDist <= $startDist) {
+                return [];
+            }
+        }
+
+        $streamMinDist = $workingPoints[0]['distance'] ?? 0.0;
+        $streamMaxDist = $workingPoints[count($workingPoints) - 1]['distance'] ?? 0.0;
+
+        if ($endDist <= $streamMinDist || $startDist >= $streamMaxDist) {
+            // Retry against unbounded distance points in case stored offsets slightly drifted from distance coordinates.
+            if ($workingPoints !== $distancePoints) {
+                $workingPoints = $distancePoints;
+                $streamMinDist = $workingPoints[0]['distance'] ?? 0.0;
+                $streamMaxDist = $workingPoints[count($workingPoints) - 1]['distance'] ?? 0.0;
+            }
+
+            if ($endDist <= $streamMinDist || $startDist >= $streamMaxDist) {
+                return [];
+            }
+        }
+
+        $clampedStart = max($startDist, $streamMinDist);
+        $clampedEnd = min($endDist, $streamMaxDist);
+        $requiredSpan = max(self::MIN_TRAILING_SPLIT_METERS, $effort->distance_meters * self::PARTIAL_SPLIT_RATIO);
+
+        if (($clampedEnd - $clampedStart) < $requiredSpan) {
+            if ($workingPoints !== $distancePoints) {
+                $workingPoints = $distancePoints;
+                $streamMinDist = $workingPoints[0]['distance'] ?? 0.0;
+                $streamMaxDist = $workingPoints[count($workingPoints) - 1]['distance'] ?? 0.0;
+                $clampedStart = max($startDist, $streamMinDist);
+                $clampedEnd = min($endDist, $streamMaxDist);
+            }
+
+            if (($clampedEnd - $clampedStart) < $requiredSpan) {
+                return [];
+            }
+        }
+
+        $startPoint = $this->interpolatePointAtAxis($workingPoints, $clampedStart, 'distance');
+        $endPoint = $this->interpolatePointAtAxis($workingPoints, $clampedEnd, 'distance');
+        $baseTime = $startPoint['time'];
+        $rebasedEndDist = round($clampedEnd - $clampedStart, 2);
+
+        $sliced = [$this->rebaseStreamPoint($startPoint, $clampedStart, $baseTime)];
+        $lastRebasedDist = 0.0;
+
+        foreach ($workingPoints as $point) {
+            $dist = $point['distance'];
+
+            if ($dist === null || $dist <= $clampedStart || $dist >= $clampedEnd) {
+                continue;
+            }
+
+            $rebased = $this->rebaseStreamPoint($point, $clampedStart, $baseTime);
+            $rebasedDist = $rebased['distance'] ?? 0.0;
+
+            if ($rebasedDist <= $lastRebasedDist || $rebasedDist >= $rebasedEndDist) {
+                continue;
+            }
+
+            $sliced[] = $rebased;
+            $lastRebasedDist = $rebasedDist;
+        }
+
+        $sliced[] = $this->rebaseStreamPoint($endPoint, $clampedStart, $baseTime);
+
+        return $sliced;
+    }
+
+    /**
+     * @param  list<StreamPoint>  $points
+     * @param  'distance'|'time'  $axis
+     * @return StreamPoint
+     */
+    private function interpolatePointAtAxis(array $points, float $target, string $axis): array
+    {
+        $count = count($points);
+
+        if ($target <= ($points[0][$axis] ?? 0.0)) {
+            return $points[0];
+        }
+
+        if ($target >= ($points[$count - 1][$axis] ?? 0.0)) {
+            return $points[$count - 1];
+        }
+
+        $lo = 0;
+        $hi = $count - 1;
+
+        while ($lo + 1 < $hi) {
+            $mid = intdiv($lo + $hi, 2);
+
+            if (($points[$mid][$axis] ?? 0.0) <= $target) {
+                $lo = $mid;
+            } else {
+                $hi = $mid;
+            }
+        }
+
+        $p0 = $points[$lo];
+        $p1 = $points[$hi];
+        $x0 = $p0[$axis] ?? 0.0;
+        $x1 = $p1[$axis] ?? $x0;
+        $t = $x1 > $x0 ? ($target - $x0) / ($x1 - $x0) : 0.0;
+
+        return [
+            'time' => $axis === 'time' ? $target : ($p0['time'] + ($t * ($p1['time'] - $p0['time']))),
+            'distance' => $axis === 'distance' ? $target : $this->lerpNullable($p0['distance'], $p1['distance'], $t, 2),
+            'speed' => $this->lerpNullable($p0['speed'], $p1['speed'], $t, 3),
+            'gap_speed' => $this->lerpNullable($p0['gap_speed'], $p1['gap_speed'], $t, 3),
+            'hr' => $this->lerpNullable($p0['hr'], $p1['hr'], $t, 1),
+            'power' => $this->lerpNullable($p0['power'], $p1['power'], $t, 1),
+            'altitude' => $this->lerpNullable($p0['altitude'], $p1['altitude'], $t, 2),
+            'cadence' => $this->lerpNullable($p0['cadence'], $p1['cadence'], $t, 1),
+        ];
+    }
+
+    /**
+     * @param  StreamPoint  $point
+     * @return StreamPoint
+     */
+    private function rebaseStreamPoint(array $point, float $baseDistance, float $baseTime): array
+    {
+        return [
+            'time' => max(0.0, round($point['time'] - $baseTime, 3)),
+            'distance' => $point['distance'] !== null ? max(0.0, round($point['distance'] - $baseDistance, 2)) : null,
+            'speed' => $point['speed'],
+            'gap_speed' => $point['gap_speed'],
+            'hr' => $point['hr'],
+            'power' => $point['power'],
+            'altitude' => $point['altitude'],
+            'cadence' => $point['cadence'],
+        ];
+    }
+
+    /**
+     * @param  list<Activity>  $activities
+     * @param  array<int, BestEffort>  $matchedEfforts
+     * @param  array<int, list<StreamPoint>>  $slicedForKey
+     * @return ActiveEffortSummary
+     */
+    private function buildActiveEffortSummary(
+        string $distanceKey,
+        array $activities,
+        array $matchedEfforts,
+        array $slicedForKey,
+        bool $canAlignStreams,
+    ): array {
+        $baseEffort = $matchedEfforts[$activities[0]->id];
+        $baseSeconds = $baseEffort->effectiveSeconds();
+        $baseSpeed = $baseSeconds > 0.0 ? $baseEffort->distance_meters / $baseSeconds : null;
+        $baseEf = ($baseSpeed !== null && $baseEffort->avg_hr !== null && $baseEffort->avg_hr > 0)
+            ? round(($baseSpeed * 60.0) / $baseEffort->avg_hr, 3)
+            : null;
+        $entries = [];
+
+        foreach ($activities as $idx => $activity) {
+            $effort = $matchedEfforts[$activity->id];
+            $effectiveSeconds = $effort->effectiveSeconds();
+            $avgSpeed = $effectiveSeconds > 0.0 ? $effort->distance_meters / $effectiveSeconds : null;
+            $ef = ($avgSpeed !== null && $effort->avg_hr !== null && $effort->avg_hr > 0)
+                ? round(($avgSpeed * 60.0) / $effort->avg_hr, 3)
+                : null;
+            $sliced = $slicedForKey[$activity->id] ?? [];
+            $streamElapsed = count($sliced) >= 2
+                ? round($sliced[count($sliced) - 1]['time'], 2)
+                : null;
+
+            $entries[] = [
+                'activity_id' => $activity->id,
+                'effective_seconds' => round($effectiveSeconds, 2),
+                'elapsed_seconds' => round($effort->elapsed_seconds, 2),
+                'has_override' => $effort->override_seconds !== null,
+                'stream_elapsed_seconds' => $streamElapsed,
+                'avg_speed_mps' => $avgSpeed !== null ? round($avgSpeed, 4) : null,
+                'avg_hr' => $effort->avg_hr,
+                'efficiency_factor' => $ef,
+                'elevation_delta' => $effort->elevation_delta !== null ? round($effort->elevation_delta, 1) : null,
+                'start_distance_meters' => $effort->start_distance_meters !== null ? round($effort->start_distance_meters, 1) : null,
+                'end_distance_meters' => $effort->end_distance_meters !== null ? round($effort->end_distance_meters, 1) : null,
+                'delta_seconds' => $idx > 0
+                    ? round($effectiveSeconds - $baseSeconds, 2)
+                    : null,
+                'hr_delta' => $idx > 0
+                    ? $this->diffInt($effort->avg_hr, $baseEffort->avg_hr)
+                    : null,
+                'efficiency_factor_delta' => $idx > 0
+                    ? $this->diffFloat($ef, $baseEf, 3)
+                    : null,
             ];
         }
 
-        return $candidates;
+        return [
+            'key' => $distanceKey,
+            'label' => BestEffort::distanceLabel($distanceKey),
+            'distance_meters' => $baseEffort->distance_meters,
+            'can_align_streams' => $canAlignStreams,
+            'entries' => $entries,
+        ];
     }
 
     /**
@@ -576,12 +1182,12 @@ class ActivityComparisonService
     }
 
     /**
-     * Build distance- or time-aligned telemetry curves and Ghost Pacer gap deltas.
+     * Build distance-, time-, or best-effort-window-aligned telemetry curves and Ghost Pacer gap deltas.
      *
      * @param  list<Activity>  $activities
      * @param  array<int, list<StreamPoint>>  $monotonicDistanceStreams
      * @param  array<int, list<StreamPoint>>  $monotonicTimeStreams
-     * @param  'distance'|'time'  $requestedAlign
+     * @param  'distance'|'time'|'effort'  $requestedAlign
      * @return array{0: AlignedTelemetryPayload, 1: ?string}
      */
     private function buildAlignedTelemetry(
@@ -629,9 +1235,9 @@ class ActivityComparisonService
         $effectiveAlign = $requestedAlign;
         $fallbackReason = null;
 
-        if ($requestedAlign === 'distance' && ! $canAlignDistance) {
+        if (($requestedAlign === 'distance' || $requestedAlign === 'effort') && ! $canAlignDistance) {
             if (! $canAlignTime) {
-                return [$this->emptyAlignedPayload('distance', false), 'missing_streams'];
+                return [$this->emptyAlignedPayload($requestedAlign, false), 'missing_streams'];
             }
 
             $effectiveAlign = 'time';
@@ -647,11 +1253,13 @@ class ActivityComparisonService
             $fallbackReason = 'missing_time_stream';
         }
 
+        $isDistanceAxis = $effectiveAlign === 'distance' || $effectiveAlign === 'effort';
+        $sampleAxis = $isDistanceAxis ? 'distance' : 'time';
         $axisMax = 0.0;
 
-        if ($effectiveAlign === 'distance' && $maxDistances !== []) {
+        if ($isDistanceAxis && $maxDistances !== []) {
             $axisMax = min($maxDistances);
-        } elseif ($effectiveAlign === 'time' && $maxTimes !== []) {
+        } elseif (! $isDistanceAxis && $maxTimes !== []) {
             $axisMax = min($maxTimes);
         }
 
@@ -669,7 +1277,7 @@ class ActivityComparisonService
         $rawSampled = [];
 
         foreach ($activities as $index => $activity) {
-            $points = $effectiveAlign === 'distance'
+            $points = $isDistanceAxis
                 ? ($distanceStreams[$activity->id] ?? null)
                 : ($timeStreams[$activity->id] ?? null);
 
@@ -679,7 +1287,7 @@ class ActivityComparisonService
                 continue;
             }
 
-            $rawSampled[$index] = $this->sampleStreamAtBins($points, $bins, $effectiveAlign);
+            $rawSampled[$index] = $this->sampleStreamAtBins($points, $bins, $sampleAxis);
         }
 
         $baselineSampled = $rawSampled[0];
@@ -734,7 +1342,7 @@ class ActivityComparisonService
             $finalDistanceDelta = null;
 
             for ($i = 0; $i < $binCount; $i++) {
-                if ($effectiveAlign === 'distance') {
+                if ($isDistanceAxis) {
                     $distanceDeltas[] = null;
 
                     if ($isBaseline) {
@@ -813,9 +1421,10 @@ class ActivityComparisonService
      *
      * @param  list<StreamPoint>  $points
      * @param  'distance'|'time'  $axis
+     * @param  bool  $keepLastDuplicate  Keep the latest sample at a repeated coordinate (full-run pauses) or the first arrival (effort windows).
      * @return list<StreamPoint>
      */
-    private function extractMonotonicPoints(array $points, string $axis): array
+    private function extractMonotonicPoints(array $points, string $axis, bool $keepLastDuplicate = true): array
     {
         $filtered = [];
         $lastAxis = null;
@@ -831,9 +1440,10 @@ class ActivityComparisonService
                 continue;
             }
 
-            // Replace duplicate axis coordinate with the latest sample so interpolation spans cleanly
             if ($lastAxis !== null && $value === $lastAxis && $filtered !== []) {
-                $filtered[count($filtered) - 1] = $point;
+                if ($keepLastDuplicate) {
+                    $filtered[count($filtered) - 1] = $point;
+                }
 
                 continue;
             }
@@ -970,8 +1580,12 @@ class ActivityComparisonService
      * @param  'km'|'mi'  $splitUnit
      * @return list<AlignedSplitRow>
      */
-    private function buildAlignedSplits(array $activities, array $distanceStreams, string $splitUnit): array
-    {
+    private function buildAlignedSplits(
+        array $activities,
+        array $distanceStreams,
+        string $splitUnit,
+        bool $forceStreamSplits = false,
+    ): array {
         if (count($activities) < 2) {
             return [];
         }
@@ -984,7 +1598,7 @@ class ActivityComparisonService
         $maxSplitIndex = 0;
 
         foreach ($activities as $idx => $activity) {
-            $sources = $splitUnit === 'mi'
+            $sources = ($splitUnit === 'mi' || $forceStreamSplits)
                 ? $this->buildSplitsFromStream($distanceStreams[$activity->id] ?? [], $splitMeters)
                 : $this->normalizeStoredSplits($activity->stream?->km_splits);
 
@@ -1162,7 +1776,8 @@ class ActivityComparisonService
     }
 
     /**
-     * Build fixed-length splits (e.g. miles) from a monotonic distance stream by interpolating boundary crossings.
+     * Build fixed-length splits (e.g. miles or effort-window kilometers) from a monotonic distance stream
+     * by interpolating boundary crossings and time-weighting HR, power, and GAP across each sub-segment.
      * Pace and GAP are expressed per kilometer to match stored km_splits; the client converts for display.
      *
      * @param  list<StreamPoint>  $points
@@ -1182,28 +1797,38 @@ class ActivityComparisonService
         $boundary = $splitStartDistance + $splitMeters;
 
         $accumulator = $this->newSplitAccumulator();
-        $this->accumulateSplitSample($accumulator, $previous);
-
         $count = count($points);
 
         for ($i = 1; $i < $count; $i++) {
             $current = $points[$i];
             $currentDistance = $current['distance'] ?? 0.0;
 
-            $segmentDistance = $previous['distance'] ?? 0.0;
-            $segmentTime = $previous['time'];
-            $segmentAltitude = $previous['altitude'];
+            $segDist = $previous['distance'] ?? 0.0;
+            $segTime = $previous['time'];
+            $segAlt = $previous['altitude'];
+            $segHr = $previous['hr'];
+            $segPower = $previous['power'];
+            $segGap = $previous['gap_speed'];
 
-            while ($currentDistance >= $boundary && $currentDistance > $segmentDistance) {
-                $fraction = ($boundary - $segmentDistance) / ($currentDistance - $segmentDistance);
-                $crossTime = $segmentTime + ($fraction * ($current['time'] - $segmentTime));
-                $crossAltitude = $this->lerpNullable($segmentAltitude, $current['altitude'], $fraction, 3);
+            while ($currentDistance >= $boundary && $currentDistance > $segDist) {
+                $fraction = ($boundary - $segDist) / ($currentDistance - $segDist);
+                $crossTime = $segTime + ($fraction * ($current['time'] - $segTime));
+                $crossAlt = $this->lerpNullable($segAlt, $current['altitude'], $fraction, 3);
+                $crossHr = $this->lerpNullable($segHr, $current['hr'], $fraction, 3);
+                $crossPower = $this->lerpNullable($segPower, $current['power'], $fraction, 3);
+                $crossGap = $this->lerpNullable($segGap, $current['gap_speed'], $fraction, 4);
 
-                $this->accumulateSplitElevation($accumulator, $segmentAltitude, $crossAltitude);
-
-                if ($accumulator['sample_count'] === 0) {
-                    $this->accumulateSplitSample($accumulator, $current);
-                }
+                $this->accumulateSplitElevation($accumulator, $segAlt, $crossAlt);
+                $this->accumulateSplitSegment(
+                    $accumulator,
+                    $crossTime - $segTime,
+                    $segHr,
+                    $crossHr,
+                    $segPower,
+                    $crossPower,
+                    $segGap,
+                    $crossGap,
+                );
 
                 $splits[] = $this->finalizeStreamSplit(
                     $splitIndex,
@@ -1217,15 +1842,29 @@ class ActivityComparisonService
                 $splitStartTime = $crossTime;
                 $boundary += $splitMeters;
 
-                $segmentDistance = $splitStartDistance;
-                $segmentTime = $crossTime;
-                $segmentAltitude = $crossAltitude;
+                $segDist = $splitStartDistance;
+                $segTime = $crossTime;
+                $segAlt = $crossAlt;
+                $segHr = $crossHr;
+                $segPower = $crossPower;
+                $segGap = $crossGap;
 
                 $accumulator = $this->newSplitAccumulator();
             }
 
-            $this->accumulateSplitElevation($accumulator, $segmentAltitude, $current['altitude']);
-            $this->accumulateSplitSample($accumulator, $current);
+            if ($currentDistance > $segDist) {
+                $this->accumulateSplitElevation($accumulator, $segAlt, $current['altitude']);
+                $this->accumulateSplitSegment(
+                    $accumulator,
+                    $current['time'] - $segTime,
+                    $segHr,
+                    $current['hr'],
+                    $segPower,
+                    $current['power'],
+                    $segGap,
+                    $current['gap_speed'],
+                );
+            }
 
             $previous = $current;
         }
@@ -1245,49 +1884,74 @@ class ActivityComparisonService
     }
 
     /**
-     * @return array{sample_count: int, hr_sum: float, hr_count: int, power_sum: float, power_count: int, gap_sum: float, gap_count: int, gain: float, loss: float}
+     * @return array{hr_weighted_sum: float, hr_weight: float, power_weighted_sum: float, power_weight: float, gap_weighted_sum: float, gap_weight: float, gain: float, loss: float}
      */
     private function newSplitAccumulator(): array
     {
         return [
-            'sample_count' => 0,
-            'hr_sum' => 0.0,
-            'hr_count' => 0,
-            'power_sum' => 0.0,
-            'power_count' => 0,
-            'gap_sum' => 0.0,
-            'gap_count' => 0,
+            'hr_weighted_sum' => 0.0,
+            'hr_weight' => 0.0,
+            'power_weighted_sum' => 0.0,
+            'power_weight' => 0.0,
+            'gap_weighted_sum' => 0.0,
+            'gap_weight' => 0.0,
             'gain' => 0.0,
             'loss' => 0.0,
         ];
     }
 
     /**
-     * @param  array{sample_count: int, hr_sum: float, hr_count: int, power_sum: float, power_count: int, gap_sum: float, gap_count: int, gain: float, loss: float}  $accumulator
-     * @param  StreamPoint  $point
+     * Integrate HR, power, and GAP over a sub-segment using elapsed-time weighting (trapezoidal midpoint).
+     *
+     * @param  array{hr_weighted_sum: float, hr_weight: float, power_weighted_sum: float, power_weight: float, gap_weighted_sum: float, gap_weight: float, gain: float, loss: float}  $accumulator
      */
-    private function accumulateSplitSample(array &$accumulator, array $point): void
-    {
-        $accumulator['sample_count']++;
+    private function accumulateSplitSegment(
+        array &$accumulator,
+        float $dt,
+        ?float $fromHr,
+        ?float $toHr,
+        ?float $fromPower,
+        ?float $toPower,
+        ?float $fromGap,
+        ?float $toGap,
+    ): void {
+        $weight = $dt > 0.0 ? $dt : 1.0;
 
-        if ($point['hr'] !== null) {
-            $accumulator['hr_sum'] += $point['hr'];
-            $accumulator['hr_count']++;
+        $midHr = $this->midpointNullable($fromHr, $toHr);
+
+        if ($midHr !== null) {
+            $accumulator['hr_weighted_sum'] += $midHr * $weight;
+            $accumulator['hr_weight'] += $weight;
         }
 
-        if ($point['power'] !== null) {
-            $accumulator['power_sum'] += $point['power'];
-            $accumulator['power_count']++;
+        $midPower = $this->midpointNullable($fromPower, $toPower);
+
+        if ($midPower !== null) {
+            $accumulator['power_weighted_sum'] += $midPower * $weight;
+            $accumulator['power_weight'] += $weight;
         }
 
-        if ($point['gap_speed'] !== null && $point['gap_speed'] > 0.0) {
-            $accumulator['gap_sum'] += $point['gap_speed'];
-            $accumulator['gap_count']++;
+        $validFromGap = ($fromGap !== null && $fromGap > 0.0) ? $fromGap : null;
+        $validToGap = ($toGap !== null && $toGap > 0.0) ? $toGap : null;
+        $midGap = $this->midpointNullable($validFromGap, $validToGap);
+
+        if ($midGap !== null && $midGap > 0.0) {
+            $accumulator['gap_weighted_sum'] += $midGap * $weight;
+            $accumulator['gap_weight'] += $weight;
         }
     }
 
+    private function midpointNullable(?float $a, ?float $b): ?float
+    {
+        if ($a !== null && $b !== null) {
+            return ($a + $b) / 2.0;
+        }
+
+        return $a ?? $b;
+    }
+
     /**
-     * @param  array{sample_count: int, hr_sum: float, hr_count: int, power_sum: float, power_count: int, gap_sum: float, gap_count: int, gain: float, loss: float}  $accumulator
+     * @param  array{hr_weighted_sum: float, hr_weight: float, power_weighted_sum: float, power_weight: float, gap_weighted_sum: float, gap_weight: float, gain: float, loss: float}  $accumulator
      */
     private function accumulateSplitElevation(array &$accumulator, ?float $fromAltitude, ?float $toAltitude): void
     {
@@ -1305,14 +1969,14 @@ class ActivityComparisonService
     }
 
     /**
-     * @param  array{sample_count: int, hr_sum: float, hr_count: int, power_sum: float, power_count: int, gap_sum: float, gap_count: int, gain: float, loss: float}  $accumulator
+     * @param  array{hr_weighted_sum: float, hr_weight: float, power_weighted_sum: float, power_weight: float, gap_weighted_sum: float, gap_weight: float, gain: float, loss: float}  $accumulator
      * @return SplitSource
      */
     private function finalizeStreamSplit(int $splitIndex, float $distance, float $duration, array $accumulator): array
     {
         $duration = max(0.0, $duration);
         $avgSpeed = $duration > 0.0 ? $distance / $duration : null;
-        $avgGapSpeed = $accumulator['gap_count'] > 0 ? $accumulator['gap_sum'] / $accumulator['gap_count'] : null;
+        $avgGapSpeed = $accumulator['gap_weight'] > 0.0 ? $accumulator['gap_weighted_sum'] / $accumulator['gap_weight'] : null;
 
         return [
             'km' => $splitIndex,
@@ -1320,9 +1984,9 @@ class ActivityComparisonService
             'duration_seconds' => round($duration, 2),
             'avg_speed' => $avgSpeed !== null ? round($avgSpeed, 3) : null,
             'pace_seconds_per_km' => $avgSpeed !== null && $avgSpeed > 0.0 ? round(self::METERS_PER_KM / $avgSpeed, 2) : null,
-            'gap_seconds_per_km' => $avgGapSpeed !== null ? round(self::METERS_PER_KM / $avgGapSpeed, 2) : null,
-            'avg_hr' => $accumulator['hr_count'] > 0 ? (int) round($accumulator['hr_sum'] / $accumulator['hr_count']) : null,
-            'avg_power' => $accumulator['power_count'] > 0 ? round($accumulator['power_sum'] / $accumulator['power_count'], 1) : null,
+            'gap_seconds_per_km' => $avgGapSpeed !== null && $avgGapSpeed > 0.0 ? round(self::METERS_PER_KM / $avgGapSpeed, 2) : null,
+            'avg_hr' => $accumulator['hr_weight'] > 0.0 ? (int) round($accumulator['hr_weighted_sum'] / $accumulator['hr_weight']) : null,
+            'avg_power' => $accumulator['power_weight'] > 0.0 ? round($accumulator['power_weighted_sum'] / $accumulator['power_weight'], 1) : null,
             'elevation_gain' => round($accumulator['gain'], 1),
             'elevation_loss' => round($accumulator['loss'], 1),
         ];
@@ -1334,7 +1998,7 @@ class ActivityComparisonService
     }
 
     /**
-     * @param  'distance'|'time'  $mode
+     * @param  'distance'|'time'|'effort'  $mode
      * @return AlignedTelemetryPayload
      */
     private function emptyAlignedPayload(string $mode, bool $canAlignDistance): array

@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import { Link } from '@inertiajs/vue3';
 import type { EChartsOption } from 'echarts';
-import { Trophy, X } from '@lucide/vue';
+import { ArrowLeftRight, Trophy, X } from '@lucide/vue';
 import { computed, ref, watch } from 'vue';
 import BaseChart from '@/components/charts/BaseChart.vue';
 import { useChartTheme } from '@/composables/useChartTheme';
@@ -19,6 +20,7 @@ import {
     paceSecondsFromMps,
     useUnits,
 } from '@/lib/units';
+import { compare as activitiesCompare } from '@/routes/activities';
 import type {
     ActivityBestEffortItem,
     HighlightRange,
@@ -27,6 +29,7 @@ import type {
 
 const props = withDefaults(
     defineProps<{
+        activityId?: number | null;
         bestEfforts: ActivityBestEffortItem[];
         durationEfforts: AllDurationPeakEfforts;
         series: StreamPoint[];
@@ -36,6 +39,7 @@ const props = withDefaults(
         highlightedRange?: HighlightRange | null;
     }>(),
     {
+        activityId: null,
         isRunning: false,
         athleteWeightKg: null,
         highlightedRange: undefined,
@@ -796,10 +800,17 @@ const previewOption = computed<EChartsOption>(() => {
                         v-for="effort in bestEfforts"
                         :key="effort.id"
                         tabindex="0"
-                        :aria-selected="
+                        :aria-current="
                             selectedRowKey === `distance-${effort.id}`
+                                ? 'true'
+                                : undefined
                         "
-                        class="cursor-pointer transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-orange-500"
+                        :data-selected="
+                            selectedRowKey === `distance-${effort.id}`
+                                ? 'true'
+                                : undefined
+                        "
+                        class="cursor-pointer transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-orange-500 focus-visible:[&>td]:ring-1 focus-visible:[&>td]:ring-orange-500 focus-visible:[&>td]:ring-inset"
                         :class="[
                             selectedRowKey === `distance-${effort.id}`
                                 ? 'bg-orange-50/80 dark:bg-orange-500/10'
@@ -807,8 +818,12 @@ const previewOption = computed<EChartsOption>(() => {
                             effort.is_excluded && 'opacity-50',
                         ]"
                         @click="toggleDistanceSelect(effort)"
-                        @keydown.enter.prevent="toggleDistanceSelect(effort)"
-                        @keydown.space.prevent="toggleDistanceSelect(effort)"
+                        @keydown.enter.self.prevent="
+                            !$event.repeat && toggleDistanceSelect(effort)
+                        "
+                        @keydown.space.self.prevent="
+                            !$event.repeat && toggleDistanceSelect(effort)
+                        "
                     >
                         <td
                             class="px-4 py-2.5 font-semibold text-zinc-900 dark:text-zinc-100"
@@ -884,28 +899,57 @@ const previewOption = computed<EChartsOption>(() => {
                             </span>
                         </td>
                         <td class="px-4 py-2.5 text-right">
-                            <span
-                                v-if="effort.override_seconds !== null"
-                                class="text-[10px] text-amber-600 dark:text-amber-400"
+                            <div
+                                class="inline-flex items-center justify-end gap-1.5"
                             >
-                                Override
-                            </span>
-                            <span
-                                v-else-if="effort.is_excluded"
-                                class="text-[10px] text-rose-500"
-                            >
-                                Excluded
-                            </span>
-                            <span
-                                v-else
-                                class="rounded border border-zinc-200/90 bg-white px-1.5 py-0.5 text-[9px] tracking-wider text-zinc-500 uppercase dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-400"
-                            >
-                                {{
-                                    effort.source === 'fit_stream'
-                                        ? 'FIT'
-                                        : 'Garmin'
-                                }}
-                            </span>
+                                <Link
+                                    v-if="
+                                        activityId !== null &&
+                                        !effort.is_excluded &&
+                                        effort.pr_activity_id !== null &&
+                                        effort.pr_activity_id !== activityId
+                                    "
+                                    :href="
+                                        activitiesCompare.url({
+                                            query: {
+                                                ids: `${activityId},${effort.pr_activity_id}`,
+                                                align: 'effort',
+                                                effort: effort.distance_key,
+                                            },
+                                        })
+                                    "
+                                    :aria-label="`Compare ${effort.label} effort against PR`"
+                                    title="Compare this effort window against your all-time PR"
+                                    class="inline-flex items-center gap-1 rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium whitespace-nowrap text-emerald-700 transition-colors hover:border-emerald-500/50 hover:bg-emerald-500/15 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-500 dark:text-emerald-300"
+                                    @click.stop
+                                    @keydown.stop
+                                >
+                                    <ArrowLeftRight class="size-2.5" />
+                                    vs PR
+                                </Link>
+                                <span
+                                    v-if="effort.override_seconds !== null"
+                                    class="text-[10px] text-amber-600 dark:text-amber-400"
+                                >
+                                    Override
+                                </span>
+                                <span
+                                    v-else-if="effort.is_excluded"
+                                    class="text-[10px] text-rose-500"
+                                >
+                                    Excluded
+                                </span>
+                                <span
+                                    v-else
+                                    class="rounded border border-zinc-200/90 bg-white px-1.5 py-0.5 text-[9px] tracking-wider text-zinc-500 uppercase dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-400"
+                                >
+                                    {{
+                                        effort.source === 'fit_stream'
+                                            ? 'FIT'
+                                            : 'Garmin'
+                                    }}
+                                </span>
+                            </div>
                         </td>
                     </tr>
                 </tbody>
@@ -941,16 +985,25 @@ const previewOption = computed<EChartsOption>(() => {
                         v-for="effort in activeDurationRows"
                         :key="effort.id"
                         tabindex="0"
-                        :aria-selected="selectedRowKey === effort.id"
-                        class="cursor-pointer transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-orange-500"
+                        :aria-current="
+                            selectedRowKey === effort.id ? 'true' : undefined
+                        "
+                        :data-selected="
+                            selectedRowKey === effort.id ? 'true' : undefined
+                        "
+                        class="cursor-pointer transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-orange-500 focus-visible:[&>td]:ring-1 focus-visible:[&>td]:ring-orange-500 focus-visible:[&>td]:ring-inset"
                         :class="
                             selectedRowKey === effort.id
                                 ? 'bg-orange-50/80 dark:bg-orange-500/10'
                                 : 'hover:bg-zinc-50/80 dark:hover:bg-zinc-900/40'
                         "
                         @click="toggleDurationSelect(effort)"
-                        @keydown.enter.prevent="toggleDurationSelect(effort)"
-                        @keydown.space.prevent="toggleDurationSelect(effort)"
+                        @keydown.enter.self.prevent="
+                            !$event.repeat && toggleDurationSelect(effort)
+                        "
+                        @keydown.space.self.prevent="
+                            !$event.repeat && toggleDurationSelect(effort)
+                        "
                     >
                         <td
                             class="px-4 py-2.5 font-semibold text-zinc-900 dark:text-zinc-100"
@@ -1072,16 +1125,25 @@ const previewOption = computed<EChartsOption>(() => {
                         v-for="effort in activeDurationRows"
                         :key="effort.id"
                         tabindex="0"
-                        :aria-selected="selectedRowKey === effort.id"
-                        class="cursor-pointer transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-orange-500"
+                        :aria-current="
+                            selectedRowKey === effort.id ? 'true' : undefined
+                        "
+                        :data-selected="
+                            selectedRowKey === effort.id ? 'true' : undefined
+                        "
+                        class="cursor-pointer transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-orange-500 focus-visible:[&>td]:ring-1 focus-visible:[&>td]:ring-orange-500 focus-visible:[&>td]:ring-inset"
                         :class="
                             selectedRowKey === effort.id
                                 ? 'bg-orange-50/80 dark:bg-orange-500/10'
                                 : 'hover:bg-zinc-50/80 dark:hover:bg-zinc-900/40'
                         "
                         @click="toggleDurationSelect(effort)"
-                        @keydown.enter.prevent="toggleDurationSelect(effort)"
-                        @keydown.space.prevent="toggleDurationSelect(effort)"
+                        @keydown.enter.self.prevent="
+                            !$event.repeat && toggleDurationSelect(effort)
+                        "
+                        @keydown.space.self.prevent="
+                            !$event.repeat && toggleDurationSelect(effort)
+                        "
                     >
                         <td
                             class="px-4 py-2.5 font-semibold text-zinc-900 dark:text-zinc-100"
@@ -1188,16 +1250,25 @@ const previewOption = computed<EChartsOption>(() => {
                         v-for="effort in activeDurationRows"
                         :key="effort.id"
                         tabindex="0"
-                        :aria-selected="selectedRowKey === effort.id"
-                        class="cursor-pointer transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-orange-500"
+                        :aria-current="
+                            selectedRowKey === effort.id ? 'true' : undefined
+                        "
+                        :data-selected="
+                            selectedRowKey === effort.id ? 'true' : undefined
+                        "
+                        class="cursor-pointer transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-orange-500 focus-visible:[&>td]:ring-1 focus-visible:[&>td]:ring-orange-500 focus-visible:[&>td]:ring-inset"
                         :class="
                             selectedRowKey === effort.id
                                 ? 'bg-orange-50/80 dark:bg-orange-500/10'
                                 : 'hover:bg-zinc-50/80 dark:hover:bg-zinc-900/40'
                         "
                         @click="toggleDurationSelect(effort)"
-                        @keydown.enter.prevent="toggleDurationSelect(effort)"
-                        @keydown.space.prevent="toggleDurationSelect(effort)"
+                        @keydown.enter.self.prevent="
+                            !$event.repeat && toggleDurationSelect(effort)
+                        "
+                        @keydown.space.self.prevent="
+                            !$event.repeat && toggleDurationSelect(effort)
+                        "
                     >
                         <td
                             class="px-4 py-2.5 font-semibold text-zinc-900 dark:text-zinc-100"
@@ -1308,16 +1379,25 @@ const previewOption = computed<EChartsOption>(() => {
                         v-for="effort in activeDurationRows"
                         :key="effort.id"
                         tabindex="0"
-                        :aria-selected="selectedRowKey === effort.id"
-                        class="cursor-pointer transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-orange-500"
+                        :aria-current="
+                            selectedRowKey === effort.id ? 'true' : undefined
+                        "
+                        :data-selected="
+                            selectedRowKey === effort.id ? 'true' : undefined
+                        "
+                        class="cursor-pointer transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-orange-500 focus-visible:[&>td]:ring-1 focus-visible:[&>td]:ring-orange-500 focus-visible:[&>td]:ring-inset"
                         :class="
                             selectedRowKey === effort.id
                                 ? 'bg-orange-50/80 dark:bg-orange-500/10'
                                 : 'hover:bg-zinc-50/80 dark:hover:bg-zinc-900/40'
                         "
                         @click="toggleDurationSelect(effort)"
-                        @keydown.enter.prevent="toggleDurationSelect(effort)"
-                        @keydown.space.prevent="toggleDurationSelect(effort)"
+                        @keydown.enter.self.prevent="
+                            !$event.repeat && toggleDurationSelect(effort)
+                        "
+                        @keydown.space.self.prevent="
+                            !$event.repeat && toggleDurationSelect(effort)
+                        "
                     >
                         <td
                             class="px-4 py-2.5 font-semibold text-zinc-900 dark:text-zinc-100"

@@ -712,6 +712,8 @@ export interface ActivityBestEffortItem {
     start_distance_meters: number | null;
     end_distance_meters: number | null;
     all_time_rank: number | null;
+    pr_activity_id: number | null;
+    pr_seconds: number | null;
     source: string;
     override_seconds: number | null;
     is_excluded: boolean;

@@ -254,29 +254,6 @@ class AnnualRecapService
     ];
 
     /**
-     * @var array<string, string>
-     */
-    private const array DISTANCE_LABELS = [
-        '400m' => '400m',
-        'half_mile' => '½ Mile',
-        '1k' => '1K',
-        '1mi' => '1 Mile',
-        '2mi' => '2 Miles',
-        '5k' => '5K',
-        '10k' => '10K',
-        '15k' => '15K',
-        '10mi' => '10 Miles',
-        '20k' => '20K',
-        'half_marathon' => 'Half Marathon',
-        '30k' => '30K',
-        '40k' => '40K',
-        'marathon' => 'Marathon',
-        '50k' => '50K',
-        '80k' => '80K',
-        '100k' => '100K',
-    ];
-
-    /**
      * Preference ordering for selecting the cleanest benchmark distances in the recap highlight grid.
      *
      * @var array<string, int>
@@ -1180,8 +1157,7 @@ class AnnualRecapService
 
             $sportEntry = $this->sportRegistry->get($effort->sport)
                 ?? $this->sportRegistry->get($effort->activity->sport_category);
-            $distanceLabel = self::DISTANCE_LABELS[$effort->distance_key]
-                ?? strtoupper(str_replace('_', ' ', $effort->distance_key));
+            $distanceLabel = BestEffort::distanceLabel($effort->distance_key);
 
             $items[] = [
                 'id' => $effort->id,

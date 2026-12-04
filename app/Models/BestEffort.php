@@ -35,6 +35,29 @@ class BestEffort extends Model
     use HasFactory;
 
     /**
+     * @var array<string, string>
+     */
+    public const array DISTANCE_LABELS = [
+        '400m' => '400m',
+        'half_mile' => '½ Mile',
+        '1k' => '1K',
+        '1mi' => '1 Mile',
+        '2mi' => '2 Miles',
+        '5k' => '5K',
+        '10k' => '10K',
+        '15k' => '15K',
+        '10mi' => '10 Miles',
+        '20k' => '20K',
+        'half_marathon' => 'Half Marathon',
+        '30k' => '30K',
+        '40k' => '40K',
+        'marathon' => 'Marathon',
+        '50k' => '50K',
+        '80k' => '80K',
+        '100k' => '100K',
+    ];
+
+    /**
      * @var list<string>
      */
     protected $fillable = [
@@ -89,5 +112,11 @@ class BestEffort extends Model
     public function effectiveSeconds(): float
     {
         return $this->override_seconds ?? $this->elapsed_seconds;
+    }
+
+    public static function distanceLabel(string $distanceKey): string
+    {
+        return self::DISTANCE_LABELS[$distanceKey]
+            ?? strtoupper(str_replace('_', ' ', $distanceKey));
     }
 }

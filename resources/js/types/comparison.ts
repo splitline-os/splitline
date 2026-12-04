@@ -1,4 +1,15 @@
-export type ComparisonAlignMode = 'distance' | 'time';
+import type {
+    DecouplingMetric,
+    DecouplingRating,
+    PacingStrategy,
+} from '@/types/activity';
+import type { SportFilterOption } from '@/types/sports';
+
+export type ComparisonAlignMode = 'distance' | 'time' | 'effort';
+
+export type ComparisonEfficiencyBasis = DecouplingMetric;
+
+export type ComparisonPowerEfMetric = 'np' | 'avg';
 
 export interface ComparisonWeather {
     condition: string;
@@ -27,6 +38,8 @@ export interface ComparisonDeltas {
     training_load_delta: number | null;
     tss_delta: number | null;
     calories_delta: number | null;
+    efficiency_factor_delta: number | null;
+    decoupling_pct_delta: number | null;
     temp_delta_c: number | null;
     wind_delta_kmh: number | null;
     effective_wind_delta_kmh: number | null;
@@ -54,10 +67,25 @@ export interface ComparisonActivity {
     training_load: number | null;
     tss: number | null;
     calories: number | null;
+    efficiency_factor: number | null;
+    efficiency_basis: ComparisonEfficiencyBasis | null;
+    power_ef_metric: ComparisonPowerEfMetric | null;
+    decoupling_pct: number | null;
+    decoupling_metric: DecouplingMetric | null;
+    decoupling_rating: DecouplingRating | null;
+    pacing_strategy: PacingStrategy | null;
     has_streams: boolean;
     is_baseline: boolean;
     weather: ComparisonWeather | null;
     deltas: ComparisonDeltas | null;
+}
+
+export interface MatchedEffortSummary {
+    distance_key: string;
+    label: string;
+    effective_seconds: number;
+    avg_hr: number | null;
+    rank: number | null;
 }
 
 export interface ComparisonCandidate {
@@ -73,6 +101,96 @@ export interface ComparisonCandidate {
     avg_speed: number | null;
     avg_hr: number | null;
     has_streams: boolean;
+    is_favorite: boolean;
+    is_pr: boolean;
+    elevation_gain: number | null;
+    avg_power: number | null;
+    matched_effort: MatchedEffortSummary | null;
+    same_route: boolean;
+    suggestion_tag: string | null;
+}
+
+export interface CandidateFilterEffortOption {
+    key: string;
+    label: string;
+    distance_meters: number;
+    count: number;
+}
+
+export type CandidateFilterSportOption = Pick<
+    SportFilterOption,
+    'key' | 'label' | 'count'
+>;
+
+export interface CandidateFilterOptions {
+    available_years: number[];
+    available_efforts: CandidateFilterEffortOption[];
+    available_sports: CandidateFilterSportOption[];
+    baseline_route_cluster_id: number | null;
+    baseline_route_cluster_name: string | null;
+    baseline_route_attempt_count: number;
+    baseline_route_remaining_count: number;
+    baseline_effort_keys: string[];
+    total_matching_sport: number;
+}
+
+export interface CandidateSearchFacets {
+    available_years: number[];
+    available_efforts: CandidateFilterEffortOption[];
+    baseline_route_remaining_count: number;
+}
+
+export interface CandidateSuggestionGroup {
+    key: string;
+    title: string;
+    subtitle: string;
+    effort_key: string | null;
+    effort_label: string | null;
+    items: ComparisonCandidate[];
+}
+
+export interface CandidateSearchResponse {
+    data: ComparisonCandidate[];
+    meta: {
+        current_page: number;
+        last_page: number;
+        per_page: number;
+        total: number;
+        has_more: boolean;
+    };
+    facets: CandidateSearchFacets;
+}
+
+export interface SharedEffortOption {
+    key: string;
+    label: string;
+    distance_meters: number;
+    can_slice: boolean;
+}
+
+export interface ActiveEffortEntry {
+    activity_id: number;
+    effective_seconds: number;
+    elapsed_seconds: number;
+    has_override: boolean;
+    stream_elapsed_seconds: number | null;
+    avg_speed_mps: number | null;
+    avg_hr: number | null;
+    efficiency_factor: number | null;
+    elevation_delta: number | null;
+    start_distance_meters: number | null;
+    end_distance_meters: number | null;
+    delta_seconds: number | null;
+    hr_delta: number | null;
+    efficiency_factor_delta: number | null;
+}
+
+export interface ActiveEffortSummary {
+    key: string;
+    label: string;
+    distance_meters: number;
+    can_align_streams: boolean;
+    entries: ActiveEffortEntry[];
 }
 
 export interface AlignedSeriesSummary {
@@ -141,15 +259,23 @@ export interface AlignedSplitRow {
 export type ComparisonFallbackReason =
     | 'missing_distance_stream'
     | 'missing_time_stream'
-    | 'missing_streams';
+    | 'missing_streams'
+    | 'missing_shared_effort'
+    | 'missing_effort_window'
+    | 'partial_effort_window';
 
 export interface ActivityCompareProps {
     align: ComparisonAlignMode;
     requested_align: ComparisonAlignMode;
+    requested_effort: string | null;
     fallback_reason: ComparisonFallbackReason | null;
     selected_ids: number[];
     activities: ComparisonActivity[];
     candidates: ComparisonCandidate[];
+    filter_options: CandidateFilterOptions;
+    suggestions: CandidateSuggestionGroup[];
+    shared_efforts: SharedEffortOption[];
+    active_effort: ActiveEffortSummary | null;
     aligned: AlignedTelemetryPayload;
     split_unit: ComparisonSplitUnit;
     splits: AlignedSplitRow[];

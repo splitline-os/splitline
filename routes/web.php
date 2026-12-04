@@ -35,6 +35,14 @@ Route::get('/exports/activities', [ExportController::class, 'activities'])->name
 
 Route::get('/activities', [ActivityController::class, 'index'])->name('activities.index');
 Route::get('/activities/compare', [ActivityComparisonController::class, 'index'])->name('activities.compare');
+Route::get('/activities/compare/candidates', [ActivityComparisonController::class, 'candidates'])
+    ->withoutMiddleware([
+        StartSession::class,
+        ShareErrorsFromSession::class,
+        PreventRequestForgery::class,
+        HandleInertiaRequests::class,
+    ])
+    ->name('activities.compare.candidates');
 Route::get('/activities/{activity}', [ActivityController::class, 'show'])->name('activities.show');
 Route::get('/activities/{activity}/export/gpx', [ExportController::class, 'activityGpx'])->name('activities.export.gpx');
 Route::get('/activities/{activity}/export/original', [ExportController::class, 'activityOriginal'])->name('activities.export.original');
