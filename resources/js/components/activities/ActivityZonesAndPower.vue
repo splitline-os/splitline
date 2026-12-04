@@ -4,6 +4,7 @@ import { computed } from 'vue';
 import InfoPopover from '@/components/InfoPopover.vue';
 import BaseChart from '@/components/charts/BaseChart.vue';
 import { useChartTheme } from '@/composables/useChartTheme';
+import { hrZoneBarClass, powerZoneBarClass } from '@/lib/badges';
 import { formatDurationClock } from '@/lib/format';
 import type { HrZoneItem, PowerZoneItem } from '@/types/activity';
 
@@ -24,32 +25,6 @@ const hasHrZones = computed<boolean>(() =>
 const hasPowerZones = computed<boolean>(() =>
     props.powerZones.some((z) => z.seconds > 0),
 );
-
-function hrZoneBarClass(zone: number): string {
-    const map: Record<number, string> = {
-        1: 'bg-zinc-400 dark:bg-zinc-500',
-        2: 'bg-sky-500',
-        3: 'bg-emerald-500',
-        4: 'bg-amber-500',
-        5: 'bg-rose-500',
-    };
-
-    return map[zone] ?? 'bg-zinc-400';
-}
-
-function powerZoneBarClass(zone: number): string {
-    const map: Record<number, string> = {
-        1: 'bg-zinc-400 dark:bg-zinc-500',
-        2: 'bg-sky-500',
-        3: 'bg-emerald-500',
-        4: 'bg-amber-500',
-        5: 'bg-orange-500',
-        6: 'bg-rose-500',
-        7: 'bg-indigo-500',
-    };
-
-    return map[zone] ?? 'bg-sky-500';
-}
 
 function formatZoneBpmRange(zone: HrZoneItem): string {
     if (zone.min_hr !== null && zone.max_hr !== null) {

@@ -95,7 +95,10 @@ class SettingsController extends Controller
 
         $settings->set('unit_system', $unitSystem);
 
-        return back()->with('status', 'Unit preferences updated.');
+        $message = 'Unit preferences updated.';
+        $this->flashToast('success', $message);
+
+        return back()->with('status', $message);
     }
 
     public function updateSports(UpdateSportsSettingsRequest $request, SportRegistry $sports): RedirectResponse
@@ -105,7 +108,10 @@ class SettingsController extends Controller
 
         $sports->saveConfig($validated);
 
-        return back()->with('status', 'Sports configuration updated.');
+        $message = 'Sports configuration updated.';
+        $this->flashToast('success', $message);
+
+        return back()->with('status', $message);
     }
 
     public function updateHealthSources(UpdateHealthSourcesRequest $request, HealthSourceRegistry $healthSources): RedirectResponse
@@ -115,7 +121,10 @@ class SettingsController extends Controller
 
         $healthSources->saveConfig($sources);
 
-        return back()->with('status', 'Health data source preferences updated.');
+        $message = 'Health data source preferences updated.';
+        $this->flashToast('success', $message);
+
+        return back()->with('status', $message);
     }
 
     public function updateSegments(
@@ -156,10 +165,10 @@ class SettingsController extends Controller
             }
         }
 
-        return back()->with(
-            'status',
-            "Auto-detected climb threshold updated to {$minEfforts} ".($minEfforts === 1 ? 'effort' : 'efforts').'.',
-        );
+        $message = "Auto-detected climb threshold updated to {$minEfforts} ".($minEfforts === 1 ? 'effort' : 'efforts').'.';
+        $this->flashToast('success', $message);
+
+        return back()->with('status', $message);
     }
 
     public function updateMcp(
@@ -176,10 +185,10 @@ class SettingsController extends Controller
 
         $mcpSettings->setWebEnabled($webEnabled);
 
-        return back()->with(
-            'status',
-            $webEnabled ? 'MCP HTTP endpoint enabled.' : 'MCP HTTP endpoint disabled.',
-        );
+        $message = $webEnabled ? 'MCP HTTP endpoint enabled.' : 'MCP HTTP endpoint disabled.';
+        $this->flashToast('success', $message);
+
+        return back()->with('status', $message);
     }
 
     public function rotateMcpToken(McpSettings $mcpSettings): RedirectResponse
@@ -200,7 +209,10 @@ class SettingsController extends Controller
 
         session()->put(self::MCP_PENDING_TOKEN_REVEAL_SESSION_KEY, Crypt::encryptString($payload));
 
-        return to_route('settings.index')->with('status', $hadToken ? 'MCP bearer token rotated.' : 'MCP bearer token generated.');
+        $message = $hadToken ? 'MCP bearer token rotated.' : 'MCP bearer token generated.';
+        $this->flashToast('success', $message);
+
+        return to_route('settings.index')->with('status', $message);
     }
 
     public function revokeMcpToken(McpSettings $mcpSettings): RedirectResponse
@@ -214,7 +226,10 @@ class SettingsController extends Controller
         $mcpSettings->revokeToken();
         session()->forget(self::MCP_PENDING_TOKEN_REVEAL_SESSION_KEY);
 
-        return back()->with('status', 'MCP bearer token revoked.');
+        $message = 'MCP bearer token revoked.';
+        $this->flashToast('success', $message);
+
+        return back()->with('status', $message);
     }
 
     private function consumePendingMcpTokenReveal(Request $request): ?string

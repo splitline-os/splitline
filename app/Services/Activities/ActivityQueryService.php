@@ -10,9 +10,11 @@ use App\Services\Garmin\ActivityStreamSyncService;
 use App\Services\Gear\GearService;
 use App\Services\Routes\MatchedRouteService;
 use App\Services\Segments\SegmentQueryService;
+use App\Support\AppSettings;
 use App\Support\DateWindowResolver;
 use App\Support\HealthSourceRegistry;
 use App\Support\SportRegistry;
+use App\Support\TrainingZones;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
@@ -30,7 +32,13 @@ class ActivityQueryService
         private readonly ?HealthSourceRegistry $healthSources = null,
         private readonly ActivityDerivedMetricsService $derivedMetricsService = new ActivityDerivedMetricsService,
         private readonly ?ActivityStreamSyncService $streamSync = null,
+        private readonly ?AppSettings $settings = null,
     ) {}
+
+    private function settings(): AppSettings
+    {
+        return $this->settings ?? app(AppSettings::class);
+    }
 
     private function streamSyncService(): ActivityStreamSyncService
     {
@@ -106,41 +114,6 @@ class ActivityQueryService
      * @var list<string>
      */
     private const array VALID_SORTS = ['date', 'distance', 'duration', 'elevation', 'hr', 'load'];
-
-    /**
-     * @var array<int, string>
-     */
-    private const array HR_ZONE_LABELS = [
-        1 => 'Warm Up',
-        2 => 'Easy',
-        3 => 'Aerobic',
-        4 => 'Threshold',
-        5 => 'Maximum',
-    ];
-
-    /**
-     * @var array<int, string>
-     */
-    private const array POWER_ZONE_LABELS = [
-        1 => 'Active Recovery',
-        2 => 'Endurance',
-        3 => 'Tempo',
-        4 => 'Lactate Threshold',
-        5 => 'VO2 Max',
-        6 => 'Anaerobic Capacity',
-        7 => 'Neuromuscular',
-    ];
-
-    /**
-     * @var array<int, string>
-     */
-    private const array RUNNING_POWER_ZONE_LABELS = [
-        1 => 'Easy',
-        2 => 'Moderate',
-        3 => 'Threshold',
-        4 => 'Interval',
-        5 => 'Repetition',
-    ];
 
     /**
      * @var array<string, string>
@@ -254,11 +227,28 @@ class ActivityQueryService
         $sort = $this->normalizeChoice($filters['sort'] ?? null, self::VALID_SORTS, 'date');
         $dir = ($filters['dir'] ?? null) === 'asc' ? 'asc' : 'desc';
 
-        $filteredQuery = $excluded ? Activity::onlyExcluded() : Activity::query();
-        $this->applyFacetFilters($filteredQuery, $search, $sport, $pr, $favorite);
+        $facetQuery = $excluded ? Activity::onlyExcluded() : Activity::query();
+        $this->applyFacetFilters($facetQuery, $search, $sport, $pr, $favorite);
+
+        $filteredQuery = clone $facetQuery;
         $this->applyDateWindowFilter($filteredQuery, $dateWindow);
 
-        $summary = $this->buildSummary($filteredQuery);
+        $resolvedMonth = $this->resolveMonth(
+            $filters['month'] ?? null,
+            $view === 'calendar' ? $facetQuery : $filteredQuery,
+            $today,
+            $timezone,
+        );
+
+        if ($view === 'calendar') {
+            $summaryQuery = (clone $facetQuery)->whereBetween('started_at_local', [
+                $resolvedMonth->startOfMonth()->format('Y-m-d').' 00:00:00',
+                $resolvedMonth->endOfMonth()->format('Y-m-d').' 23:59:59',
+            ]);
+            $summary = $this->buildSummary($summaryQuery);
+        } else {
+            $summary = $this->buildSummary($filteredQuery);
+        }
 
         $listQuery = (clone $filteredQuery)->withExists('stream');
         $this->applySorting($listQuery, $sort, $dir);
@@ -268,7 +258,6 @@ class ActivityQueryService
             ->withQueryString()
             ->through(fn (Activity $activity): array => $this->mapListItem($activity));
 
-        $resolvedMonth = $this->resolveMonth($filters['month'] ?? null, $filteredQuery, $today, $timezone);
         $calendar = $this->buildCalendar($resolvedMonth, $today, $search, $sport, $pr, $favorite, $excluded);
 
         return [
@@ -558,7 +547,7 @@ class ActivityQueryService
 
     private function timezone(): string
     {
-        return (string) config('app.display_timezone', 'UTC');
+        return $this->settings()->displayTimezone();
     }
 
     private function normalizeSearch(mixed $value): ?string
@@ -1151,7 +1140,7 @@ class ActivityQueryService
         foreach ($zoneSeconds as $zoneNumber => $seconds) {
             $result[] = [
                 'zone' => $zoneNumber,
-                'label' => self::HR_ZONE_LABELS[$zoneNumber],
+                'label' => TrainingZones::HR_ZONE_LABELS[$zoneNumber],
                 'min_hr' => $bounds[$zoneNumber]['min'],
                 'max_hr' => $bounds[$zoneNumber]['max'],
                 'seconds' => round($seconds, 1),
@@ -1191,7 +1180,7 @@ class ActivityQueryService
         }
 
         $rawBounds = is_array($activity->power_zone_bounds) ? $activity->power_zone_bounds : [];
-        $labels = $isRunningFiveZone ? self::RUNNING_POWER_ZONE_LABELS : self::POWER_ZONE_LABELS;
+        $labels = $isRunningFiveZone ? TrainingZones::RUNNING_POWER_ZONE_LABELS : TrainingZones::POWER_ZONE_LABELS;
         $zoneCount = count($zoneSeconds);
 
         $result = [];

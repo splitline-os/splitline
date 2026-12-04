@@ -671,3 +671,57 @@ it('resolves sport-scoped top-3 power effort ranks and date-matched athlete weig
             300 => 2,
         ]);
 });
+
+it('scopes calendar view summary to the displayed month and ignores hidden range filters', function () {
+    // October activity (outside a 30d range relative to 2026-11-21)
+    Activity::factory()->create([
+        'name' => 'October Half Marathon',
+        'sport_category' => 'running',
+        'started_at_local' => CarbonImmutable::parse('2026-10-10 07:00:00'),
+        'distance_meters' => 21100.0,
+        'duration_seconds' => 5400.0,
+        'elevation_gain' => 180.0,
+        'training_load' => 160.0,
+    ]);
+
+    Activity::factory()->mountainBiking()->create([
+        'name' => 'October MTB Ride',
+        'started_at_local' => CarbonImmutable::parse('2026-10-15 09:00:00'),
+        'distance_meters' => 30000.0,
+        'duration_seconds' => 6000.0,
+        'elevation_gain' => 900.0,
+        'training_load' => 200.0,
+    ]);
+
+    // November activity (inside 30d range)
+    Activity::factory()->create([
+        'name' => 'November Shakeout',
+        'sport_category' => 'running',
+        'started_at_local' => CarbonImmutable::parse('2026-11-18 07:00:00'),
+        'distance_meters' => 5000.0,
+        'duration_seconds' => 1500.0,
+        'elevation_gain' => 40.0,
+        'training_load' => 40.0,
+    ]);
+
+    $octoberCalendar = app(ActivityQueryService::class)->list([
+        'view' => 'calendar',
+        'month' => '2026-10',
+        'range' => '30d',
+    ]);
+
+    expect($octoberCalendar['calendar']['month'])->toBe('2026-10')
+        ->and($octoberCalendar['summary']['count'])->toBe(2)
+        ->and($octoberCalendar['summary']['total_distance_meters'])->toBe(51100.0);
+
+    // Facet filters still narrow the calendar month summary
+    $octoberRuns = app(ActivityQueryService::class)->list([
+        'view' => 'calendar',
+        'month' => '2026-10',
+        'range' => '30d',
+        'sport' => 'running',
+    ]);
+
+    expect($octoberRuns['summary']['count'])->toBe(1)
+        ->and($octoberRuns['summary']['total_distance_meters'])->toBe(21100.0);
+});

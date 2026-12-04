@@ -18,15 +18,18 @@ import {
     Zap,
 } from '@lucide/vue';
 import type { EChartsOption } from 'echarts';
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import InfoPopover from '@/components/InfoPopover.vue';
 import BaseChart from '@/components/charts/BaseChart.vue';
 import { useChartTheme } from '@/composables/useChartTheme';
+import { useDismissable } from '@/composables/useDismissable';
 import {
+    formatDateWithYear,
     formatDurationClock,
     formatNumber,
-    formatShortDate,
+    formatSignedDuration,
 } from '@/lib/format';
+import { escapeHtml } from '@/lib/html';
 import { useSports } from '@/lib/sports';
 import { useUnits } from '@/lib/units';
 import {
@@ -41,6 +44,7 @@ import type {
     ComparisonAlignMode,
     ComparisonCandidate,
 } from '@/types/comparison';
+import type { MetricMode } from '@/types/sports';
 
 const props = defineProps<ActivityCompareProps>();
 
@@ -61,10 +65,9 @@ const {
     speedFromKmh,
     formatDistance,
     formatElevation,
-    formatPace,
-    formatPace100m,
     formatPaceSeconds,
-    formatSpeed,
+    formatPaceSecondsBare,
+    formatRateForMode,
     formatSpeedKmh,
     formatTemp,
 } = useUnits();
@@ -119,24 +122,26 @@ function slotPalette(index: number): SlotPalette {
 const pickerOpen = ref<boolean>(false);
 const candidateSearch = ref<string>('');
 const pickerContainerRef = ref<HTMLElement | null>(null);
+const pickerTriggerRef = ref<HTMLButtonElement | null>(null);
+const candidateSearchInputRef = ref<HTMLInputElement | null>(null);
 const paceOverlayMode = ref<'raw' | 'gap'>('raw');
 
-function handleDocumentClick(event: MouseEvent): void {
-    if (
-        pickerOpen.value &&
-        pickerContainerRef.value &&
-        !pickerContainerRef.value.contains(event.target as Node)
-    ) {
-        pickerOpen.value = false;
+watch(pickerOpen, async (open) => {
+    if (!open) {
+        return;
     }
-}
 
-onMounted(() => {
-    document.addEventListener('click', handleDocumentClick);
+    await nextTick();
+    candidateSearchInputRef.value?.focus();
 });
 
-onBeforeUnmount(() => {
-    document.removeEventListener('click', handleDocumentClick);
+useDismissable({
+    isOpen: pickerOpen,
+    containers: pickerContainerRef,
+    onDismiss: () => {
+        pickerOpen.value = false;
+    },
+    restoreFocusTo: pickerTriggerRef,
 });
 
 const baselineActivity = computed<ComparisonActivity | null>(
@@ -162,9 +167,7 @@ const hasMixedSports = computed<boolean>(
             .size > 1,
 );
 
-const baselineMetricMode = computed<
-    'pace' | 'speed' | 'pace_100m' | 'duration'
->(() => {
+const baselineMetricMode = computed<MetricMode>(() => {
     const base = baselineActivity.value;
 
     if (!base) {
@@ -184,6 +187,16 @@ const usesPace = computed<boolean>(
     () =>
         baselineMetricMode.value === 'pace' ||
         baselineMetricMode.value === 'pace_100m',
+);
+
+watch(
+    () => [usesPace.value, props.aligned.has_gap] as const,
+    ([canUsePace, hasGap]) => {
+        if ((!canUsePace || !hasGap) && paceOverlayMode.value === 'gap') {
+            paceOverlayMode.value = 'raw';
+        }
+    },
+    { immediate: true },
 );
 
 const filteredCandidates = computed<ComparisonCandidate[]>(() => {
@@ -216,6 +229,7 @@ function navigateWithSelection(
     }
 
     router.get(activitiesCompare.url(), query, {
+        preserveState: true,
         preserveScroll: true,
     });
 }
@@ -266,65 +280,26 @@ function sportMetaFor(activity: {
 }
 
 function formatActivityDate(dateStr: string): string {
-    const short = formatShortDate(dateStr);
-    const parsed = new Date(dateStr);
-
-    if (Number.isNaN(parsed.getTime())) {
-        return short;
-    }
-
-    const year = parsed.getFullYear();
-
-    return year !== new Date().getFullYear() ? `${short} ${year}` : short;
+    return formatDateWithYear(dateStr, { omitCurrentYear: true });
 }
 
 function formatSpeedOrPace(
     speedMps: number | null,
     mode: string = baselineMetricMode.value,
 ): string {
-    if (mode === 'pace_100m') {
-        return formatPace100m(speedMps);
-    }
-
-    if (mode === 'pace') {
-        return formatPace(speedMps);
-    }
-
-    return formatSpeed(speedMps);
+    return formatRateForMode(speedMps, mode);
 }
 
 function formatSignedClock(seconds: number | null): string {
-    if (seconds === null || !Number.isFinite(seconds)) {
-        return '—';
-    }
-
-    if (Math.abs(seconds) < 0.5) {
-        return '0:00';
-    }
-
-    const sign = seconds > 0 ? '+' : '-';
-
-    return `${sign}${formatDurationClock(Math.abs(seconds))}`;
+    return formatSignedDuration(seconds, { zeroThreshold: 0.5 });
 }
 
 function formatSignedSecondsCompact(seconds: number | null): string {
-    if (seconds === null || !Number.isFinite(seconds)) {
-        return '—';
-    }
-
-    const abs = Math.abs(seconds);
-
-    if (abs < 0.5) {
-        return '0s';
-    }
-
-    const sign = seconds > 0 ? '+' : '-';
-
-    if (abs < 60) {
-        return `${sign}${Math.round(abs)}s`;
-    }
-
-    return `${sign}${formatDurationClock(abs)}`;
+    return formatSignedDuration(seconds, {
+        zeroLabel: '0s',
+        zeroThreshold: 0.5,
+        compactUnderMinute: true,
+    });
 }
 
 function formatSignedDistance(meters: number | null): string {
@@ -493,15 +468,6 @@ function deltaToneClass(value: number | null, lowerIsBetter: boolean): string {
     return isBetter
         ? 'text-emerald-600 dark:text-emerald-400'
         : 'text-rose-600 dark:text-rose-400';
-}
-
-function escapeHtml(raw: string): string {
-    return raw
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
 }
 
 const hasAnyGapHeadline = computed<boolean>(() =>
@@ -922,7 +888,8 @@ function buildOverlayOption(params: {
 const speedOverlayOption = computed<EChartsOption>(() => {
     const isPace = usesPace.value;
     const isSwim = baselineMetricMode.value === 'pace_100m';
-    const useGap = paceOverlayMode.value === 'gap' && props.aligned.has_gap;
+    const useGap =
+        paceOverlayMode.value === 'gap' && isPace && props.aligned.has_gap;
 
     const seriesData = props.aligned.series
         .map((series, index) => {
@@ -971,7 +938,7 @@ const speedOverlayOption = computed<EChartsOption>(() => {
             isSwim
                 ? formatDurationClock(val)
                 : isPace
-                  ? formatPaceSeconds(val).replace(/ \/.*$/, '')
+                  ? formatPaceSecondsBare(val)
                   : val.toFixed(1),
         tooltipValueFormatter: (val: number) =>
             isSwim
@@ -1279,9 +1246,12 @@ function formatSplitPaceOrSpeed(entry: AlignedSplitEntry): string {
                     class="relative"
                 >
                     <button
+                        ref="pickerTriggerRef"
                         type="button"
+                        :aria-expanded="pickerOpen"
+                        aria-haspopup="dialog"
                         class="flex h-full min-h-[104px] w-full cursor-pointer flex-col items-center justify-center gap-1.5 rounded-xl border border-dashed border-zinc-300 bg-zinc-50/50 p-4 text-zinc-500 transition-colors hover:border-zinc-400 hover:bg-zinc-50 hover:text-zinc-900 dark:border-zinc-700/90 dark:bg-zinc-900/30 dark:text-zinc-400 dark:hover:border-zinc-600 dark:hover:bg-zinc-900/60 dark:hover:text-zinc-100"
-                        @click.stop="pickerOpen = !pickerOpen"
+                        @click="pickerOpen = !pickerOpen"
                     >
                         <Plus class="size-4" />
                         <span class="font-mono text-xs font-medium">
@@ -1307,6 +1277,8 @@ function formatSplitPaceOrSpeed(entry: AlignedSplitEntry): string {
 
                     <div
                         v-if="pickerOpen"
+                        role="dialog"
+                        aria-label="Add activity to comparison"
                         class="absolute top-full right-0 left-0 z-30 mt-2 overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-xl dark:border-zinc-800 dark:bg-[#18181b]"
                     >
                         <div
@@ -1317,6 +1289,7 @@ function formatSplitPaceOrSpeed(entry: AlignedSplitEntry): string {
                                     class="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-zinc-400"
                                 />
                                 <input
+                                    ref="candidateSearchInputRef"
                                     v-model="candidateSearch"
                                     type="search"
                                     placeholder="Filter recent activities..."

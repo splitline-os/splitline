@@ -50,7 +50,10 @@ class HeatmapController extends Controller
     public function syncStreams(): RedirectResponse
     {
         if (! GarminSyncService::isConfigured()) {
-            return back()->with('status', 'Garmin API key is not configured. Set GARMIN_KEY to download FIT streams.');
+            $message = 'Garmin API key is not configured. Set GARMIN_KEY to download FIT streams.';
+            $this->flashToast('error', $message);
+
+            return back()->with('status', $message);
         }
 
         $ids = Activity::query()
@@ -64,7 +67,10 @@ class HeatmapController extends Controller
         $count = count($ids);
 
         if ($count === 0) {
-            return back()->with('status', 'All outdoor GPS streams are already synced.');
+            $message = 'All outdoor GPS streams are already synced.';
+            $this->flashToast('info', $message);
+
+            return back()->with('status', $message);
         }
 
         DB::transaction(function () use ($ids): void {
@@ -74,7 +80,9 @@ class HeatmapController extends Controller
         });
 
         $noun = $count === 1 ? 'activity' : 'activities';
+        $message = "Requested GPS stream sync for {$count} outdoor {$noun}.";
+        $this->flashToast('success', $message);
 
-        return back()->with('status', "Requested GPS stream sync for {$count} outdoor {$noun}.");
+        return back()->with('status', $message);
     }
 }

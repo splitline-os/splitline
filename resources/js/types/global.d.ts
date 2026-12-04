@@ -1,3 +1,6 @@
+import type { MetricMode } from '@/types/sports';
+import type { FlashToast } from '@/types/ui';
+
 // Extend ImportMeta interface for Vite...
 declare module 'vite/client' {
     interface ImportMetaEnv {
@@ -70,7 +73,7 @@ export type SharedSportsMeta = {
             icon: string;
             color_token: string;
             accent_hex: string;
-            metric_mode: 'pace' | 'speed' | 'pace_100m' | 'duration';
+            metric_mode: MetricMode;
             cadence_unit: 'spm' | 'rpm' | 'strokes/min' | null;
             hub_type: 'overview' | 'endurance' | 'general';
         }
@@ -81,6 +84,7 @@ declare module '@inertiajs/core' {
     export interface InertiaConfig {
         flashDataType: {
             mcp_new_token?: string | null;
+            toast?: FlashToast | null;
             [key: string]: unknown;
         };
         sharedPageProps: {

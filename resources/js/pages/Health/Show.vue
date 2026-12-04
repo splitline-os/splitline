@@ -10,6 +10,7 @@ import DateRangeControl, {
     type DateWindowMeta,
 } from '@/components/DateRangeControl.vue';
 import { useChartTheme } from '@/composables/useChartTheme';
+import { useDateWindowFilter } from '@/composables/useDateWindowFilter';
 import type { MetricGlossaryTopic } from '@/lib/metricGlossary';
 import { useUnits } from '@/lib/units';
 import { dashboard } from '@/routes';
@@ -181,24 +182,6 @@ const activeRangeLabel = computed(() => {
     return match ? match.label : props.range;
 });
 
-const currentRangeQuery = computed<Record<string, string>>(() => {
-    const query: Record<string, string> = { range: props.range };
-
-    if (props.range === 'custom') {
-        if (props.dateWindow.from) {
-            query.from = props.dateWindow.from;
-        }
-
-        if (props.dateWindow.to) {
-            query.to = props.dateWindow.to;
-        }
-    } else if (!props.dateWindow.isLatest && props.dateWindow.end) {
-        query.end = props.dateWindow.end;
-    }
-
-    return query;
-});
-
 function navigateWindow(query: Record<string, string>): void {
     router.get(
         healthShow.url(props.metric, { query }),
@@ -210,36 +193,26 @@ function navigateWindow(query: Record<string, string>): void {
     );
 }
 
-function selectRange(nextRange: string): void {
-    navigateWindow({ range: nextRange });
-}
+const {
+    buildQuery: buildRangeQuery,
+    selectPreset: selectRange,
+    step: stepRange,
+    applyCustom: applyCustomRange,
+} = useDateWindowFilter({
+    window: () => props.dateWindow,
+    alwaysIncludeRange: true,
+    onNavigate: (query) => navigateWindow(query),
+});
 
-function stepRange(end: string | null): void {
-    const query: Record<string, string> = { range: props.range };
-
-    if (end) {
-        query.end = end;
-    }
-
-    navigateWindow(query);
-}
-
-function applyCustomRange(payload: {
-    from: string | null;
-    to: string | null;
-}): void {
-    const query: Record<string, string> = { range: 'custom' };
-
-    if (payload.from) {
-        query.from = payload.from;
-    }
-
-    if (payload.to) {
-        query.to = payload.to;
-    }
-
-    navigateWindow(query);
-}
+const currentRangeQuery = computed<Record<string, string>>(() =>
+    buildRangeQuery({
+        range: props.range,
+        end: props.dateWindow.end,
+        from: props.dateWindow.from,
+        to: props.dateWindow.to,
+        isLatest: props.dateWindow.isLatest,
+    }),
+);
 
 function pickNumber(
     point: Record<string, number | string | null>,
@@ -3066,7 +3039,7 @@ const chartOption = computed<EChartsOption>(() => {
         case 'bar':
         default: {
             const isHydration = props.metric === 'hydration';
-            const hydrationUnitLabel = units.isImperial.value ? 'fl oz' : 'mL';
+            const hydrationUnitLabel = units.volumeUnit.value;
             const rawValues = pts.map((p) =>
                 pickNumber(p, ['value', 'ml', 'hydration_ml', 'hydrationMl']),
             );

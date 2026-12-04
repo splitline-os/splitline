@@ -418,15 +418,6 @@ function queuePendingEnrichments(): void {
             onStart: () => {
                 isQueuingEnrichments.value = true;
             },
-            onSuccess: () => {
-                const message = page.props.flash?.syncStatus;
-
-                toast.success(
-                    typeof message === 'string' && message.length > 0
-                        ? message
-                        : 'Pending enrichments queued in the background.',
-                );
-            },
             onError: () => {
                 toast.error('Unable to queue pending enrichments.');
             },
@@ -590,13 +581,6 @@ function triggerBackfill(range: BackfillRange | 'resume'): void {
             preserveScroll: true,
             onStart: () => {
                 isBackfillPosting.value = true;
-            },
-            onSuccess: () => {
-                toast.success(
-                    range === 'resume'
-                        ? 'Resuming historical backfill in the background.'
-                        : 'Historical backfill started in the background.',
-                );
             },
             onError: () => {
                 toast.error('Unable to start historical backfill.');
@@ -801,11 +785,6 @@ function selectUnitSystem(nextUnit: UnitSystem): void {
                 isUpdatingUnits.value = true;
                 pendingUnit.value = nextUnit;
             },
-            onSuccess: () => {
-                toast.success(
-                    `Switched to ${nextUnit === 'imperial' ? 'Imperial' : 'Metric'} units.`,
-                );
-            },
             onError: () => {
                 toast.error('Unable to update unit preferences.');
             },
@@ -978,15 +957,14 @@ function enableDiscoveryHint(hint: DiscoveryHint): void {
         return;
     }
 
-    submitSports(`Enabled ${hint.label} in custom sports configuration.`);
+    submitSports();
 }
 
-function submitSports(successMessage = 'Sports configuration updated.'): void {
+function submitSports(): void {
     sportsForm.patch(updateSports.url(), {
         preserveScroll: true,
         onSuccess: () => {
             syncSportsFormFromProps(props.sports_settings.config);
-            toast.success(successMessage);
         },
         onError: () => {
             toast.error('Please review your sports configuration.');
@@ -1033,7 +1011,6 @@ function submitHealthSources(): void {
         preserveScroll: true,
         onSuccess: () => {
             syncHealthSourcesFormFromProps(props.health_sources);
-            toast.success('Health data source preferences updated.');
         },
         onError: () => {
             toast.error('Please review your health data source selections.');
@@ -1066,9 +1043,6 @@ function submitSegmentsSettings(): void {
             const count = props.segments_settings.min_efforts;
             segmentsForm.min_efforts = count;
             segmentsForm.defaults({ min_efforts: count });
-            toast.success(
-                `Auto-detected climb threshold set to ${count} ${count === 1 ? 'effort' : 'efforts'}.`,
-            );
         },
         onError: () => {
             toast.error('Minimum efforts must be between 1 and 50.');

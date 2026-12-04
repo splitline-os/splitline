@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Head, Link, router, useForm, usePage } from '@inertiajs/vue3';
+import { Head, Link, router, useForm } from '@inertiajs/vue3';
 import {
     ArrowDown,
     ArrowLeft,
@@ -26,13 +26,19 @@ import BaseChart, {
     type ChartPointClickPayload,
 } from '@/components/charts/BaseChart.vue';
 import ActivityMap from '@/components/maps/ActivityMap.vue';
+import InlineConfirmButton from '@/components/InlineConfirmButton.vue';
+import OsmAttributionFooter from '@/components/OsmAttributionFooter.vue';
 import SportFilterPills from '@/components/SportFilterPills.vue';
 import { useChartTheme } from '@/composables/useChartTheme';
+import { windPillClass } from '@/lib/badges';
 import {
+    formatDateWithYear,
     formatDurationClock,
     formatNumber,
     formatShortDate,
+    formatSignedDuration,
 } from '@/lib/format';
+import { escapeHtml } from '@/lib/html';
 import { useSports } from '@/lib/sports';
 import { useUnits } from '@/lib/units';
 import {
@@ -49,16 +55,13 @@ import type { RouteAttemptItem, MatchedRouteShowProps } from '@/types/routes';
 
 const props = defineProps<MatchedRouteShowProps>();
 
-const page = usePage();
 const theme = useChartTheme();
 const { getSportMeta, sportBadgeClasses } = useSports();
 const {
     formatDistance,
     formatElevation,
-    formatPace,
-    formatPace100m,
-    formatPaceSeconds,
-    formatSpeed,
+    formatPaceSecondsBare,
+    formatRateForMode,
     formatSpeedKmh,
     formatTemp,
     paceSecondsFromMps,
@@ -144,7 +147,6 @@ function submitRename(): void {
         preserveScroll: true,
         onSuccess: () => {
             isEditingName.value = false;
-            toast.success(page.props.flash?.status ?? 'Route name updated.');
         },
     });
 }
@@ -155,10 +157,6 @@ function resetAutoName(): void {
         preserveScroll: true,
         onSuccess: () => {
             isEditingName.value = false;
-            toast.success(
-                page.props.flash?.status ??
-                    'Route name reset to auto-detected name.',
-            );
         },
     });
 }
@@ -180,9 +178,6 @@ function confirmUnlink(activityId: number): void {
             },
             onSuccess: () => {
                 confirmingUnlinkId.value = null;
-                toast.success(
-                    page.props.flash?.status ?? 'Activity unlinked from route.',
-                );
             },
             onError: () => {
                 toast.error('Failed to unlink activity from route.');
@@ -216,6 +211,27 @@ function toggleSort(column: AttemptSortKey): void {
 const hasAnyPower = computed<boolean>(() =>
     props.attempts.some((a) => a.avg_power !== null),
 );
+
+watch(hasAnyPower, (hasPower) => {
+    if (!hasPower && sortKey.value === 'power') {
+        sortKey.value = 'date';
+        sortDir.value = 'desc';
+    }
+});
+
+function ariaSortFor(
+    column: AttemptSortKey,
+): 'ascending' | 'descending' | undefined {
+    if (column === 'power' && !hasAnyPower.value) {
+        return undefined;
+    }
+
+    if (sortKey.value !== column) {
+        return undefined;
+    }
+
+    return sortDir.value === 'asc' ? 'ascending' : 'descending';
+}
 
 const hasAnyWeather = computed<boolean>(() =>
     props.attempts.some((a) => a.weather !== null),
@@ -349,68 +365,7 @@ const sortedAttempts = computed<RouteAttemptItem[]>(() => {
 });
 
 function formatMetricSpeedOrPace(speedMps: number | null): string {
-    if (props.route.metric_mode === 'pace_100m') {
-        return formatPace100m(speedMps);
-    }
-
-    if (props.route.metric_mode === 'pace') {
-        return formatPace(speedMps);
-    }
-
-    return formatSpeed(speedMps);
-}
-
-function formatDateWithYear(dateStr: string | null): string {
-    if (!dateStr) {
-        return '—';
-    }
-
-    const short = formatShortDate(dateStr);
-    const parsed = new Date(`${dateStr}T00:00:00`);
-
-    if (Number.isNaN(parsed.getTime())) {
-        return short;
-    }
-
-    return `${short} ${parsed.getFullYear()}`;
-}
-
-function escapeHtml(raw: string): string {
-    return raw
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
-}
-
-function windPillClass(
-    label: 'Headwind' | 'Tailwind' | 'Crosswind' | 'Calm',
-): string {
-    switch (label) {
-        case 'Headwind':
-            return 'border-rose-500/25 bg-rose-500/10 text-rose-700 dark:text-rose-300';
-        case 'Tailwind':
-            return 'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300';
-        case 'Crosswind':
-            return 'border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300';
-        default:
-            return 'border-zinc-300/70 bg-zinc-100/80 text-zinc-600 dark:border-zinc-700 dark:bg-zinc-800/70 dark:text-zinc-300';
-    }
-}
-
-function formatSignedDuration(seconds: number | null): string {
-    if (seconds === null || !Number.isFinite(seconds)) {
-        return '—';
-    }
-
-    if (Math.abs(seconds) < 1) {
-        return '0:00';
-    }
-
-    const sign = seconds > 0 ? '+' : '-';
-
-    return `${sign}${formatDurationClock(Math.abs(seconds))}`;
+    return formatRateForMode(speedMps, props.route.metric_mode);
 }
 
 const progressionOption = computed<EChartsOption>(() => {
@@ -482,24 +437,14 @@ const progressionOption = computed<EChartsOption>(() => {
             bottom: 12,
             containLabel: true,
         },
-        legend: {
-            top: 0,
-            left: 0,
-            padding: [0, 0, 0, 0],
-            icon: 'roundRect',
-            itemWidth: 10,
-            itemHeight: 6,
-            textStyle: {
-                color: theme.mutedColor.value,
-                fontFamily: theme.fontFamilyMono,
-                fontSize: 11,
-            },
-        },
+        legend: theme.baseLegend(),
         tooltip: {
             trigger: 'axis',
             formatter: (params: unknown) => {
-                const list = Array.isArray(params) ? params : [params];
-                const first = list[0] as { dataIndex?: number } | undefined;
+                const list = theme.normalizeTooltipParams<{
+                    dataIndex?: number;
+                }>(params);
+                const first = list[0];
                 const idx = first?.dataIndex;
 
                 if (idx === undefined || !rows[idx]) {
@@ -540,11 +485,7 @@ const progressionOption = computed<EChartsOption>(() => {
             data: labels,
             axisLine: { lineStyle: { color: theme.gridLineColor.value } },
             axisTick: { show: false },
-            axisLabel: {
-                color: theme.mutedColor.value,
-                fontFamily: theme.fontFamilyMono,
-                fontSize: 10,
-            },
+            axisLabel: theme.axisLabelStyle({ fontSize: 10 }),
         },
         yAxis: [
             {
@@ -553,22 +494,18 @@ const progressionOption = computed<EChartsOption>(() => {
                 scale: true,
                 name: primaryYAxisName,
                 nameGap: 14,
-                nameTextStyle: {
-                    color: theme.mutedColor.value,
-                    fontFamily: theme.fontFamilyMono,
+                nameTextStyle: theme.axisLabelStyle({
                     fontSize: 10,
                     align: 'left',
-                },
-                splitLine: { lineStyle: { color: theme.gridLineColor.value } },
-                axisLabel: {
-                    color: theme.mutedColor.value,
-                    fontFamily: theme.fontFamilyMono,
+                }),
+                splitLine: theme.splitLineStyle(),
+                axisLabel: theme.axisLabelStyle({
                     fontSize: 10,
                     formatter: (val: number) =>
                         isPace
-                            ? formatPaceSeconds(val).replace(/ \/.*$/, '')
+                            ? formatPaceSecondsBare(val)
                             : `${val.toFixed(1)}`,
-                },
+                }),
             },
             ...(hasHr
                 ? [
@@ -577,18 +514,16 @@ const progressionOption = computed<EChartsOption>(() => {
                           scale: true,
                           name: 'HR (bpm)',
                           nameGap: 14,
-                          nameTextStyle: {
+                          nameTextStyle: theme.axisLabelStyle({
                               color: '#f43f5e',
-                              fontFamily: theme.fontFamilyMono,
                               fontSize: 10,
                               align: 'right' as const,
-                          },
-                          splitLine: { show: false },
-                          axisLabel: {
+                          }),
+                          splitLine: theme.splitLineStyle({ show: false }),
+                          axisLabel: theme.axisLabelStyle({
                               color: '#f43f5e',
-                              fontFamily: theme.fontFamilyMono,
                               fontSize: 10,
-                          },
+                          }),
                       },
                   ]
                 : []),
@@ -1343,7 +1278,10 @@ function onProgressionClick(payload: ChartPointClickPayload): void {
                         <tr
                             class="border-b border-zinc-200/80 bg-zinc-50/70 font-mono text-[10px] tracking-wider text-zinc-500 uppercase dark:border-zinc-800/80 dark:bg-zinc-900/40 dark:text-zinc-400"
                         >
-                            <th class="px-4 py-2.5">
+                            <th
+                                :aria-sort="ariaSortFor('date')"
+                                class="px-4 py-2.5"
+                            >
                                 <button
                                     type="button"
                                     class="inline-flex cursor-pointer items-center gap-1 hover:text-zinc-900 dark:hover:text-zinc-100"
@@ -1370,7 +1308,10 @@ function onProgressionClick(payload: ChartPointClickPayload): void {
                                     />
                                 </button>
                             </th>
-                            <th class="px-3 py-2.5 text-right">
+                            <th
+                                :aria-sort="ariaSortFor('duration')"
+                                class="px-3 py-2.5 text-right"
+                            >
                                 <button
                                     type="button"
                                     class="inline-flex cursor-pointer items-center gap-1 hover:text-zinc-900 dark:hover:text-zinc-100"
@@ -1397,7 +1338,10 @@ function onProgressionClick(payload: ChartPointClickPayload): void {
                                     />
                                 </button>
                             </th>
-                            <th class="px-3 py-2.5 text-right">
+                            <th
+                                :aria-sort="ariaSortFor('delta')"
+                                class="px-3 py-2.5 text-right"
+                            >
                                 <button
                                     type="button"
                                     class="inline-flex cursor-pointer items-center gap-1 hover:text-zinc-900 dark:hover:text-zinc-100"
@@ -1424,7 +1368,10 @@ function onProgressionClick(payload: ChartPointClickPayload): void {
                                     />
                                 </button>
                             </th>
-                            <th class="px-3 py-2.5 text-right">
+                            <th
+                                :aria-sort="ariaSortFor('pace')"
+                                class="px-3 py-2.5 text-right"
+                            >
                                 <button
                                     type="button"
                                     class="inline-flex cursor-pointer items-center gap-1 hover:text-zinc-900 dark:hover:text-zinc-100"
@@ -1451,7 +1398,10 @@ function onProgressionClick(payload: ChartPointClickPayload): void {
                                     />
                                 </button>
                             </th>
-                            <th class="px-3 py-2.5 text-right">
+                            <th
+                                :aria-sort="ariaSortFor('hr')"
+                                class="px-3 py-2.5 text-right"
+                            >
                                 <button
                                     type="button"
                                     class="inline-flex cursor-pointer items-center gap-1 hover:text-zinc-900 dark:hover:text-zinc-100"
@@ -1480,6 +1430,7 @@ function onProgressionClick(payload: ChartPointClickPayload): void {
                             </th>
                             <th
                                 v-if="hasAnyPower"
+                                :aria-sort="ariaSortFor('power')"
                                 class="px-3 py-2.5 text-right"
                             >
                                 <button
@@ -1696,37 +1647,18 @@ function onProgressionClick(payload: ChartPointClickPayload): void {
                             </td>
 
                             <td class="px-4 py-3 text-right">
-                                <div
+                                <InlineConfirmButton
                                     v-if="
                                         confirmingUnlinkId ===
                                         attempt.activity_id
                                     "
-                                    class="inline-flex items-center gap-1.5"
-                                >
-                                    <button
-                                        type="button"
-                                        :disabled="
-                                            unlinkingId === attempt.activity_id
-                                        "
-                                        class="cursor-pointer rounded-md bg-rose-600 px-2 py-1 font-mono text-[10px] font-medium text-white hover:bg-rose-700 disabled:opacity-60"
-                                        @click="
-                                            confirmUnlink(attempt.activity_id)
-                                        "
-                                    >
-                                        {{
-                                            unlinkingId === attempt.activity_id
-                                                ? 'Unlinking...'
-                                                : 'Confirm'
-                                        }}
-                                    </button>
-                                    <button
-                                        type="button"
-                                        class="cursor-pointer rounded-md border border-zinc-200 px-2 py-1 font-mono text-[10px] text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
-                                        @click="confirmingUnlinkId = null"
-                                    >
-                                        Cancel
-                                    </button>
-                                </div>
+                                    :busy="unlinkingId === attempt.activity_id"
+                                    busy-label="Unlinking..."
+                                    @confirm="
+                                        confirmUnlink(attempt.activity_id)
+                                    "
+                                    @cancel="confirmingUnlinkId = null"
+                                />
                                 <div
                                     v-else
                                     class="inline-flex items-center justify-end gap-1.5"
@@ -1767,18 +1699,6 @@ function onProgressionClick(payload: ChartPointClickPayload): void {
         </section>
 
         <!-- ODbL Place Naming Attribution -->
-        <p
-            class="text-right font-mono text-[11px] text-zinc-400 dark:text-zinc-500"
-        >
-            Place names &copy;
-            <a
-                href="https://www.openstreetmap.org/copyright"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="underline decoration-zinc-300 underline-offset-2 transition-colors hover:text-zinc-600 dark:decoration-zinc-700 dark:hover:text-zinc-300"
-            >
-                OpenStreetMap contributors (ODbL)
-            </a>
-        </p>
+        <OsmAttributionFooter />
     </div>
 </template>

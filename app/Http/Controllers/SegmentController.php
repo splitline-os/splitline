@@ -59,10 +59,10 @@ class SegmentController extends Controller
             ]);
         }
 
-        return to_route('segments.show', $segment)->with(
-            'status',
-            "Custom segment \"{$segment->displayName()}\" created ({$segment->effort_count} effort(s) matched).",
-        );
+        $message = "Custom segment \"{$segment->displayName()}\" created ({$segment->effort_count} effort(s) matched).";
+        $this->flashToast('success', $message);
+
+        return to_route('segments.show', $segment)->with('status', $message);
     }
 
     public function update(UpdateSegmentRequest $request, Segment $segment): RedirectResponse
@@ -88,7 +88,10 @@ class SegmentController extends Controller
             $segment->update($updates);
         }
 
-        return back()->with('status', implode(' ', $messages) ?: 'Segment updated.');
+        $message = implode(' ', $messages) ?: 'Segment updated.';
+        $this->flashToast('success', $message);
+
+        return back()->with('status', $message);
     }
 
     /**
@@ -102,7 +105,10 @@ class SegmentController extends Controller
         if ($segment->kind !== Segment::KIND_CLIMB) {
             $segment->forceDelete();
 
-            return to_route('segments.index')->with('status', "Segment \"{$label}\" deleted.");
+            $message = "Segment \"{$label}\" deleted.";
+            $this->flashToast('success', $message);
+
+            return to_route('segments.index')->with('status', $message);
         }
 
         DB::transaction(function () use ($segment): void {
@@ -112,10 +118,10 @@ class SegmentController extends Controller
 
         RefreshSubClimbFlagsJob::dispatch($segment->sport_category);
 
-        return to_route('segments.index')->with(
-            'status',
-            "Climb \"{$label}\" removed. It will not be re-detected by future scans.",
-        );
+        $message = "Climb \"{$label}\" removed. It will not be re-detected by future scans.";
+        $this->flashToast('success', $message);
+
+        return to_route('segments.index')->with('status', $message);
     }
 
     public function scan(SegmentMatchingService $matcher): RedirectResponse
@@ -123,27 +129,33 @@ class SegmentController extends Controller
         $pending = $matcher->unscannedCount();
 
         if ($pending === 0) {
-            return back()->with('status', 'All outdoor streamed activities have already been scanned for climbs & segments.');
+            $message = 'All outdoor streamed activities have already been scanned for climbs & segments.';
+            $this->flashToast('info', $message);
+
+            return back()->with('status', $message);
         }
 
         if ($pending > self::SYNC_SCAN_LIMIT) {
             ScanActivitySegmentsJob::dispatch(rebuild: false);
 
-            return back()->with(
-                'status',
-                "Queued background climb & segment scan for {$pending} activities. Refresh shortly to see results.",
-            );
+            $message = "Queued background climb & segment scan for {$pending} activities. Refresh shortly to see results.";
+            $this->flashToast('success', $message);
+
+            return back()->with('status', $message);
         }
 
         $result = $matcher->scanUnscanned();
 
         if ($result['scanned'] === 0) {
-            return back()->with('status', 'All outdoor streamed activities have already been scanned for climbs & segments.');
+            $message = 'All outdoor streamed activities have already been scanned for climbs & segments.';
+            $this->flashToast('info', $message);
+
+            return back()->with('status', $message);
         }
 
-        return back()->with(
-            'status',
-            "Scanned {$result['scanned']} activity(ies); {$result['climbs_created']} climb(s) detected and {$result['efforts_recorded']} effort(s) recorded.",
-        );
+        $message = "Scanned {$result['scanned']} activity(ies); {$result['climbs_created']} climb(s) detected and {$result['efforts_recorded']} effort(s) recorded.";
+        $this->flashToast('success', $message);
+
+        return back()->with('status', $message);
     }
 }

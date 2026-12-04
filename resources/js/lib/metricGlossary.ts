@@ -275,7 +275,7 @@ export const METRIC_GLOSSARY = {
         details: [
             {
                 label: 'Headwind / Tailwind / Crosswind %',
-                text: 'Share of route movement facing within 45° of the wind (Headwind), within 45° with the wind (Tailwind), or 45°–135° across it (Crosswind). Calm air is below 3 km/h.',
+                text: 'Share of route movement facing within 45° of the wind (Headwind), within 45° with the wind (Tailwind), or 45°–135° across it (Crosswind). Calm air is below 3 km/h (2 mph).',
             },
             {
                 label: 'Net Wind',
@@ -490,7 +490,7 @@ export const METRIC_GLOSSARY = {
     insights_weather_impact: {
         title: 'Temperature & Wind Impact',
         summary:
-            'Groups outdoor sessions by ambient temperature bands (< 10°C to ≥ 25°C) and route wind dominance to reveal your personal heat penalty and wind cost.',
+            'Groups outdoor sessions by ambient temperature bands (< 10°C / 50°F to ≥ 25°C / 77°F) and route wind dominance to reveal your personal heat penalty and wind cost.',
         details: [
             {
                 label: 'Heat penalty',
@@ -741,7 +741,7 @@ export const METRIC_GLOSSARY = {
     explorer_tiles: {
         title: 'Explorer Tiles (z14 Grid)',
         summary:
-            'OpenStreetMap Zoom-14 map squares (~2.4 km × 2.4 km at mid-latitudes) crossed by your outdoor GPS routes across all time.',
+            'OpenStreetMap Zoom-14 map squares (~2.4 km / 1.5 mi across at mid-latitudes) crossed by your outdoor GPS routes across all time.',
         details: [
             {
                 label: 'Lifetime Tiles',
@@ -760,7 +760,7 @@ export const METRIC_GLOSSARY = {
     explorer_lifetime_tiles: {
         title: 'Lifetime Explorer Tiles',
         summary:
-            'Total unique OpenStreetMap Zoom-14 (~2.4 km) grid squares visited by your outdoor GPS routes across all activities.',
+            'Total unique OpenStreetMap Zoom-14 (~2.4 km / 1.5 mi) grid squares visited by your outdoor GPS routes across all activities.',
         note: 'Calculated across all lifetime outdoor activities regardless of the current sport or date filters.',
     },
     explorer_max_square: {

@@ -1,23 +1,36 @@
 <script setup lang="ts">
-import {
-    ArrowRight,
-    Cloud,
-    CloudDrizzle,
-    CloudFog,
-    CloudLightning,
-    CloudRain,
-    CloudSun,
-    RefreshCw,
-    Snowflake,
-    Sun,
-    Wind,
-} from '@lucide/vue';
+import { ArrowRight, RefreshCw } from '@lucide/vue';
 import { type Component, computed } from 'vue';
 import InfoPopover from '@/components/InfoPopover.vue';
+import StackedBar, {
+    type StackedBarSegment,
+} from '@/components/activities/StackedBar.vue';
+import {
+    buildWindImpactBarSegments,
+    computeWindImpactSegments,
+    formatNetEffectiveWind,
+    formatWeatherSamplingMeta,
+    hasWeatherWindImpact,
+    resolveWeatherIcon,
+    resolveWindBlowingToDeg,
+    resolveWindCompass,
+} from '@/lib/activityWeather';
+import {
+    buildHrIntensityBarSegments,
+    formatDecouplingPct,
+    getDecouplingBadge,
+    getDerivedMetricMeta,
+    getHrIntensitySegments,
+    getPacingBadge,
+    hasAnyDerivedMetrics,
+    hasDerivedDecoupling,
+    hasDerivedEfficiencyFactor,
+    hasDerivedHrSplit,
+    hasDerivedPacing,
+} from '@/lib/derivedMetrics';
 import { formatNumber } from '@/lib/format';
 import type { MetricGlossaryTopic } from '@/lib/metricGlossary';
 import { useUnits } from '@/lib/units';
-import { formatCompass } from '@/lib/wind';
 import type {
     ActivityDerivedMetricsPayload,
     ActivityWeatherPayload,
@@ -59,73 +72,32 @@ const {
 } = useUnits();
 
 // --- Derived Metrics ---
-const hasDecoupling = computed<boolean>(
-    () =>
-        props.derivedMetrics !== null &&
-        props.derivedMetrics.decoupling_pct !== null &&
-        Number.isFinite(props.derivedMetrics.decoupling_pct),
+const hasDecoupling = computed<boolean>(() =>
+    hasDerivedDecoupling(props.derivedMetrics),
 );
 
-const hasEf = computed<boolean>(
-    () =>
-        props.derivedMetrics !== null &&
-        props.derivedMetrics.efficiency_factor !== null &&
-        Number.isFinite(props.derivedMetrics.efficiency_factor),
+const hasEf = computed<boolean>(() =>
+    hasDerivedEfficiencyFactor(props.derivedMetrics),
 );
 
-const hasPacing = computed<boolean>(
-    () =>
-        props.derivedMetrics !== null &&
-        props.derivedMetrics.pacing_strategy !== null,
+const hasPacing = computed<boolean>(() =>
+    hasDerivedPacing(props.derivedMetrics),
 );
 
-const hasHrSplit = computed<boolean>(
-    () =>
-        props.derivedMetrics !== null &&
-        props.derivedMetrics.hr_low_pct !== null &&
-        props.derivedMetrics.hr_moderate_pct !== null &&
-        props.derivedMetrics.hr_high_pct !== null,
+const hasHrSplit = computed<boolean>(() =>
+    hasDerivedHrSplit(props.derivedMetrics),
 );
 
-const showDerivedCard = computed<boolean>(
-    () =>
-        hasDecoupling.value ||
-        hasEf.value ||
-        hasPacing.value ||
-        hasHrSplit.value,
+const showDerivedCard = computed<boolean>(() =>
+    hasAnyDerivedMetrics(props.derivedMetrics),
 );
 
-const metricMeta = computed<{
-    code: string;
-    efUnit: string;
-    basisDescription: string;
-}>(() => {
-    const metric = props.derivedMetrics?.decoupling_metric;
-
-    if (metric === 'power') {
-        return {
-            code: 'Pw:Hr',
-            efUnit: 'W/bpm',
-            basisDescription: 'Normalized Power ÷ Avg HR (W/bpm)',
-        };
-    }
-
-    const paceEfUnit = efficiencyFactorUnit(metric);
-
-    if (metric === 'gap') {
-        return {
-            code: 'Pa:Hr',
-            efUnit: paceEfUnit,
-            basisDescription: `Grade-Adjusted Pace ÷ Avg HR (${paceEfUnit})`,
-        };
-    }
-
-    return {
-        code: 'Spd:Hr',
-        efUnit: paceEfUnit,
-        basisDescription: `Raw Speed ÷ Avg HR (${paceEfUnit})`,
-    };
-});
+const metricMeta = computed(() =>
+    getDerivedMetricMeta(
+        props.derivedMetrics?.decoupling_metric,
+        efficiencyFactorUnit,
+    ),
+);
 
 function convertEfValue(value: number | null | undefined): number | null {
     return efficiencyFactorFromMetric(
@@ -134,224 +106,57 @@ function convertEfValue(value: number | null | undefined): number | null {
     );
 }
 
-const decouplingBadge = computed<{
-    label: string;
-    badgeClass: string;
-    valueClass: string;
-} | null>(() => {
-    const rating = props.derivedMetrics?.decoupling_rating;
+const decouplingBadge = computed(() =>
+    getDecouplingBadge(props.derivedMetrics),
+);
 
-    if (!hasDecoupling.value || !rating) {
-        return null;
-    }
+const formattedDecoupling = computed<string>(() =>
+    formatDecouplingPct(props.derivedMetrics?.decoupling_pct),
+);
 
-    if (rating === 'well_coupled') {
-        return {
-            label: 'Well Coupled',
-            badgeClass:
-                'border-emerald-500/35 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300',
-            valueClass: 'text-emerald-700 dark:text-emerald-400',
-        };
-    }
+const pacingMeta = computed(() =>
+    getPacingBadge(props.derivedMetrics?.pacing_strategy),
+);
 
-    if (rating === 'moderate_drift') {
-        return {
-            label: 'Moderate Drift',
-            badgeClass:
-                'border-amber-500/35 bg-amber-50 text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-300',
-            valueClass: 'text-amber-700 dark:text-amber-400',
-        };
-    }
-
-    return {
-        label: 'High Drift',
-        badgeClass:
-            'border-rose-500/35 bg-rose-50 text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300',
-        valueClass: 'text-rose-700 dark:text-rose-400',
-    };
-});
-
-const formattedDecoupling = computed<string>(() => {
-    const val = props.derivedMetrics?.decoupling_pct;
-
-    if (val === null || val === undefined || !Number.isFinite(val)) {
-        return '—';
-    }
-
-    const prefix = val > 0 ? '+' : '';
-
-    return `${prefix}${formatNumber(val, 1)}%`;
-});
-
-const pacingMeta = computed<{ label: string; toneClass: string } | null>(() => {
-    const strategy = props.derivedMetrics?.pacing_strategy;
-
-    if (!strategy) {
-        return null;
-    }
-
-    if (strategy === 'negative_split') {
-        return {
-            label: 'Negative Split',
-            toneClass: 'text-emerald-700 dark:text-emerald-400',
-        };
-    }
-
-    if (strategy === 'positive_split') {
-        return {
-            label: 'Positive Split',
-            toneClass: 'text-amber-700 dark:text-amber-400',
-        };
-    }
-
-    return {
-        label: 'Even Split',
-        toneClass: 'text-sky-700 dark:text-sky-400',
-    };
-});
-
-const hrSegments = computed<{ low: number; moderate: number; high: number }>(
-    () => {
-        const d = props.derivedMetrics;
-
-        if (
-            !d ||
-            d.hr_low_pct === null ||
-            d.hr_moderate_pct === null ||
-            d.hr_high_pct === null
-        ) {
-            return { low: 0, moderate: 0, high: 0 };
-        }
-
-        return {
-            low: Math.max(0, Math.min(100, d.hr_low_pct)),
-            moderate: Math.max(0, Math.min(100, d.hr_moderate_pct)),
-            high: Math.max(0, Math.min(100, d.hr_high_pct)),
-        };
-    },
+const hrBarSegments = computed<StackedBarSegment[]>(() =>
+    buildHrIntensityBarSegments(getHrIntensitySegments(props.derivedMetrics)),
 );
 
 // --- Weather ---
 const showWeatherCard = computed<boolean>(() => props.showWeather);
 
-const WEATHER_ICONS: Record<string, Component> = {
-    wind: Wind,
-    sun: Sun,
-    'cloud-sun': CloudSun,
-    cloud: Cloud,
-    'cloud-rain': CloudRain,
-    'cloud-drizzle': CloudDrizzle,
-    'cloud-fog': CloudFog,
-    snowflake: Snowflake,
-    'cloud-lightning': CloudLightning,
-};
-
-const weatherIconComponent = computed<Component>(() => {
-    const key = props.weather?.icon ?? 'cloud';
-
-    return WEATHER_ICONS[key] ?? Cloud;
-});
-
-const samplingMeta = computed<string>(() => {
-    const w = props.weather;
-
-    if (!w) {
-        return '';
-    }
-
-    if (w.sampling_mode === 'route') {
-        const count = w.waypoint_count;
-
-        return `${count} ${count === 1 ? 'waypoint' : 'waypoints'}`;
-    }
-
-    if (w.sampling_mode === 'start_point') {
-        return 'Start point';
-    }
-
-    return `${w.waypoint_count} ${w.sampling_mode.replace(/_/g, ' ')}`;
-});
-
-const windCompass = computed<string>(() => {
-    const w = props.weather;
-
-    if (!w) {
-        return '—';
-    }
-
-    if (w.wind_direction_compass) {
-        return w.wind_direction_compass;
-    }
-
-    if (w.wind_direction_deg !== null) {
-        return formatCompass(w.wind_direction_deg);
-    }
-
-    return '—';
-});
-
-const windBlowingToDeg = computed<number | null>(() => {
-    const deg = props.weather?.wind_direction_deg;
-
-    if (deg === null || deg === undefined || !Number.isFinite(deg)) {
-        return null;
-    }
-
-    return (((deg + 180) % 360) + 360) % 360;
-});
-
-const hasWindImpact = computed<boolean>(
-    () =>
-        props.weather !== null &&
-        props.weather.headwind_pct !== null &&
-        Number.isFinite(props.weather.headwind_pct),
+const weatherIconComponent = computed<Component>(() =>
+    resolveWeatherIcon(props.weather?.icon),
 );
 
-const windImpactSegments = computed<{
-    head: number;
-    cross: number;
-    tail: number;
-}>(() => {
-    const w = props.weather;
-    const head = Math.max(0, w?.headwind_pct ?? 0);
-    const cross = Math.max(0, w?.crosswind_pct ?? 0);
-    const tail = Math.max(0, w?.tailwind_pct ?? 0);
-    const sum = head + cross + tail;
+const samplingMeta = computed<string>(() =>
+    formatWeatherSamplingMeta(props.weather),
+);
 
-    if (sum <= 0) {
-        return { head: 0, cross: 0, tail: 0 };
-    }
+const windCompass = computed<string>(() => resolveWindCompass(props.weather));
 
-    const headRounded = Math.round((head / sum) * 100);
-    const crossRounded = Math.round((cross / sum) * 100);
-    const tailRounded = Math.max(0, 100 - headRounded - crossRounded);
+const windBlowingToDeg = computed<number | null>(() =>
+    resolveWindBlowingToDeg(props.weather?.wind_direction_deg),
+);
 
-    return { head: headRounded, cross: crossRounded, tail: tailRounded };
-});
+const hasWindImpact = computed<boolean>(() =>
+    hasWeatherWindImpact(props.weather),
+);
 
-const netEffectiveWind = computed<{
-    text: string;
-    toneClass: string;
-} | null>(() => {
-    const kmh = props.weather?.avg_effective_wind_kmh;
+const windImpactSegments = computed(() =>
+    computeWindImpactSegments(props.weather),
+);
 
-    if (kmh === null || kmh === undefined || !Number.isFinite(kmh)) {
-        return null;
-    }
+const windImpactBarSegments = computed<StackedBarSegment[]>(() =>
+    buildWindImpactBarSegments(windImpactSegments.value),
+);
 
-    const normalized = Math.abs(kmh) < 0.05 ? 0 : kmh;
-    const formatted = formatSpeedKmh(normalized, 1);
-    const text = normalized > 0 ? `+${formatted}` : formatted;
-
-    const toneClass =
-        normalized <= -1
-            ? 'text-rose-600 dark:text-rose-400'
-            : normalized >= 1
-              ? 'text-emerald-600 dark:text-emerald-400'
-              : 'text-zinc-500 dark:text-zinc-400';
-
-    return { text, toneClass };
-});
+const netEffectiveWind = computed(() =>
+    formatNetEffectiveWind(
+        props.weather?.avg_effective_wind_kmh,
+        formatSpeedKmh,
+    ),
+);
 
 // --- Top Discipline Highlights ---
 const showDisciplineCard = computed<boolean>(
@@ -551,41 +356,13 @@ const highlightedDisciplineCells = computed<SnapshotTelemetryCell[]>(() => {
                         <span class="truncate">HR Intensity</span>
                         <InfoPopover topic="hr_intensity_split" />
                     </div>
-                    <div
-                        class="mt-2.5 flex h-2 w-full overflow-hidden rounded-full bg-zinc-200/80 dark:bg-zinc-800"
-                    >
-                        <div
-                            v-if="hrSegments.low > 0"
-                            class="h-full bg-emerald-500"
-                            :style="{ width: `${hrSegments.low}%` }"
-                            :title="`Easy Z1–Z2: ${formatNumber(hrSegments.low, 1)}%`"
-                        />
-                        <div
-                            v-if="hrSegments.moderate > 0"
-                            class="h-full bg-amber-500"
-                            :style="{ width: `${hrSegments.moderate}%` }"
-                            :title="`Moderate Z3: ${formatNumber(hrSegments.moderate, 1)}%`"
-                        />
-                        <div
-                            v-if="hrSegments.high > 0"
-                            class="h-full bg-rose-500"
-                            :style="{ width: `${hrSegments.high}%` }"
-                            :title="`Hard Z4–Z5: ${formatNumber(hrSegments.high, 1)}%`"
-                        />
-                    </div>
-                    <div
-                        class="mt-1.5 flex items-center justify-between gap-1 font-mono text-[10px] tabular-nums"
-                    >
-                        <span class="text-emerald-700 dark:text-emerald-400">
-                            Z1–2 {{ Math.round(hrSegments.low) }}%
-                        </span>
-                        <span class="text-amber-700 dark:text-amber-400">
-                            Z3 {{ Math.round(hrSegments.moderate) }}%
-                        </span>
-                        <span class="text-rose-700 dark:text-rose-400">
-                            Z4–5 {{ Math.round(hrSegments.high) }}%
-                        </span>
-                    </div>
+                    <StackedBar
+                        :segments="hrBarSegments"
+                        height-class="h-2"
+                        :show-dots="false"
+                        legend-class="mt-1.5 flex items-center justify-between gap-1 font-mono text-[10px] tabular-nums"
+                        class="mt-2.5"
+                    />
                 </div>
             </div>
         </section>
@@ -739,27 +516,13 @@ const highlightedDisciplineCells = computed<SnapshotTelemetryCell[]>(() => {
 
                 <!-- Wind Impact Bar (or Precipitation/Cloud fallback) -->
                 <div v-if="hasWindImpact" class="mt-3">
-                    <div
-                        class="flex h-1.5 w-full overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800"
-                        role="img"
+                    <StackedBar
+                        :segments="windImpactBarSegments"
+                        height-class="h-1.5"
+                        track-class="bg-zinc-100 dark:bg-zinc-800"
+                        :show-legend="false"
                         :aria-label="`${windImpactSegments.head}% headwind, ${windImpactSegments.cross}% crosswind, ${windImpactSegments.tail}% tailwind`"
-                    >
-                        <div
-                            v-if="windImpactSegments.head > 0"
-                            class="h-full bg-rose-500"
-                            :style="{ width: `${windImpactSegments.head}%` }"
-                        />
-                        <div
-                            v-if="windImpactSegments.cross > 0"
-                            class="h-full bg-amber-500"
-                            :style="{ width: `${windImpactSegments.cross}%` }"
-                        />
-                        <div
-                            v-if="windImpactSegments.tail > 0"
-                            class="h-full bg-emerald-500"
-                            :style="{ width: `${windImpactSegments.tail}%` }"
-                        />
-                    </div>
+                    />
                     <div
                         class="mt-1.5 flex items-center justify-between gap-2 font-mono text-[10px] text-zinc-500 tabular-nums dark:text-zinc-400"
                     >

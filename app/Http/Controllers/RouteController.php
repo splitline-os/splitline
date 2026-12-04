@@ -49,10 +49,10 @@ class RouteController extends Controller
             'name_override' => $trimmed !== '' ? $trimmed : null,
         ]);
 
-        return back()->with(
-            'status',
-            $trimmed !== '' ? 'Route name updated.' : 'Route name reset to auto-detected name.',
-        );
+        $message = $trimmed !== '' ? 'Route name updated.' : 'Route name reset to auto-detected name.';
+        $this->flashToast('success', $message);
+
+        return back()->with('status', $message);
     }
 
     public function unlinkActivity(
@@ -64,16 +64,25 @@ class RouteController extends Controller
         $unlinked = $matcher->unlinkActivity($routeCluster, $activity);
 
         if (! $unlinked) {
-            return back()->with('status', 'Activity was not linked to this route.');
+            $message = 'Activity was not linked to this route.';
+            $this->flashToast('info', $message);
+
+            return back()->with('status', $message);
         }
 
         $stillExists = RouteCluster::query()->whereKey($clusterId)->exists();
 
         if (! $stillExists) {
-            return to_route('routes.index')->with('status', 'Activity unlinked and empty route removed.');
+            $message = 'Activity unlinked and empty route removed.';
+            $this->flashToast('success', $message);
+
+            return to_route('routes.index')->with('status', $message);
         }
 
-        return back()->with('status', 'Activity unlinked from route.');
+        $message = 'Activity unlinked from route.';
+        $this->flashToast('success', $message);
+
+        return back()->with('status', $message);
     }
 
     private const int SYNC_SCAN_LIMIT = 250;
@@ -83,27 +92,33 @@ class RouteController extends Controller
         $pending = $matcher->unfingerprintedCount();
 
         if ($pending === 0) {
-            return back()->with('status', 'All outdoor streamed activities are already fingerprinted.');
+            $message = 'All outdoor streamed activities are already fingerprinted.';
+            $this->flashToast('info', $message);
+
+            return back()->with('status', $message);
         }
 
         if ($pending > self::SYNC_SCAN_LIMIT) {
             MatchUnfingerprintedRoutesJob::dispatch(rebuild: false);
 
-            return back()->with(
-                'status',
-                "Queued background route matching for {$pending} activities. Refresh shortly to see matched routes.",
-            );
+            $message = "Queued background route matching for {$pending} activities. Refresh shortly to see matched routes.";
+            $this->flashToast('success', $message);
+
+            return back()->with('status', $message);
         }
 
         $result = $matcher->scanUnfingerprinted();
 
         if ($result['scanned'] === 0) {
-            return back()->with('status', 'All outdoor streamed activities are already fingerprinted.');
+            $message = 'All outdoor streamed activities are already fingerprinted.';
+            $this->flashToast('info', $message);
+
+            return back()->with('status', $message);
         }
 
-        return back()->with(
-            'status',
-            "Scanned {$result['scanned']} activity(ies); {$result['matched_routes']} matched route(s) available.",
-        );
+        $message = "Scanned {$result['scanned']} activity(ies); {$result['matched_routes']} matched route(s) available.";
+        $this->flashToast('success', $message);
+
+        return back()->with('status', $message);
     }
 }

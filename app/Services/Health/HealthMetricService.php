@@ -156,7 +156,7 @@ class HealthMetricService
             'title' => 'Hydration',
             'subtitle' => 'Logged daily fluid intake',
             'accent' => 'sky',
-            'unit' => 'mL',
+            'unit' => 'ml',
             'chartType' => 'bar',
         ],
     ];
@@ -234,7 +234,7 @@ class HealthMetricService
         }
 
         $meta = self::METRICS[$metric];
-        $timezone = (string) config('app.display_timezone', 'UTC');
+        $timezone = ($this->settings ?? app(AppSettings::class))->displayTimezone();
         $today = CarbonImmutable::now($timezone)->startOfDay();
         $dateWindow = $this->dateWindowResolver()->resolveDayWindow(
             $range,
@@ -270,7 +270,7 @@ class HealthMetricService
         $isImperial = $this->isImperial();
         $unit = match ($metric) {
             'weight' => $isImperial ? 'lb' : 'kg',
-            'hydration' => $isImperial ? 'fl oz' : 'mL',
+            'hydration' => $isImperial ? 'fl oz' : 'ml',
             default => $meta['unit'],
         };
 
@@ -1943,7 +1943,7 @@ class HealthMetricService
                 ]
                 : [
                     'date' => $record->calendar_date,
-                    'hydration' => number_format($ml).' mL',
+                    'hydration' => number_format($ml).' ml',
                     'liters' => number_format($ml / 1000, 2).' L',
                 ];
         }
@@ -1961,10 +1961,10 @@ class HealthMetricService
                     'extraValue' => $avgMl !== null ? number_format(($avgMl * self::ML_TO_FLOZ) / 128, 2).' gal' : null,
                 ]
                 : [
-                    'latest' => $values !== [] ? number_format($values[count($values) - 1]).' mL' : null,
-                    'average' => $avgMl !== null ? number_format((int) round($avgMl)).' mL' : null,
-                    'min' => $values !== [] ? number_format(min($values)).' mL' : null,
-                    'max' => $values !== [] ? number_format(max($values)).' mL' : null,
+                    'latest' => $values !== [] ? number_format($values[count($values) - 1]).' ml' : null,
+                    'average' => $avgMl !== null ? number_format((int) round($avgMl)).' ml' : null,
+                    'min' => $values !== [] ? number_format(min($values)).' ml' : null,
+                    'max' => $values !== [] ? number_format(max($values)).' ml' : null,
                     'extraLabel' => 'Avg Liters',
                     'extraValue' => $avgMl !== null ? number_format($avgMl / 1000, 2).' L' : null,
                 ],
@@ -1978,7 +1978,7 @@ class HealthMetricService
                 ]
                 : [
                     ['key' => 'date', 'label' => 'Date'],
-                    ['key' => 'hydration', 'label' => 'Intake (mL)'],
+                    ['key' => 'hydration', 'label' => 'Intake (ml)'],
                     ['key' => 'liters', 'label' => 'Liters'],
                 ],
             'rows' => $rows,

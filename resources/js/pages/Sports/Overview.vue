@@ -23,9 +23,11 @@ import {
     formatNumber,
     formatShortDate,
 } from '@/lib/format';
-import { useSports } from '@/lib/sports';
+import { escapeHtml } from '@/lib/html';
+import { goalAccentFromToken, sportSessionNoun, useSports } from '@/lib/sports';
 import { useUnits } from '@/lib/units';
 import { show as showActivity } from '@/routes/activities';
+import type { MetricMode } from '@/types/sports';
 
 interface FamilyTab {
     key: string;
@@ -47,7 +49,7 @@ interface FamilyDisciplineSummary {
     href: string;
     color_token: string;
     accent_hex: string;
-    metric_mode: 'pace' | 'speed' | 'pace_100m' | 'duration';
+    metric_mode: MetricMode;
     ytd_sessions: number;
     ytd_distance_meters: number;
     ytd_elevation_gain: number;
@@ -155,35 +157,13 @@ const latestActivityMeta = computed(() => {
     return getSportMeta(sportKey);
 });
 
-const goalAccent = computed<'amber' | 'sky' | 'emerald' | 'indigo'>(() => {
-    const token = familyMeta.value.color_token;
+const goalAccent = computed(() =>
+    goalAccentFromToken(familyMeta.value.color_token),
+);
 
-    if (token === 'amber' || token === 'orange' || token === 'rose') {
-        return 'amber';
-    }
-
-    if (token === 'emerald' || token === 'teal' || token === 'lime') {
-        return 'emerald';
-    }
-
-    if (token === 'sky' || token === 'blue' || token === 'cyan') {
-        return 'sky';
-    }
-
-    return 'indigo';
-});
-
-const sessionNoun = computed<{ singular: string; plural: string }>(() => {
-    if (props.family.sport_category === 'running') {
-        return { singular: 'run', plural: 'runs' };
-    }
-
-    if (props.family.sport_category === 'biking') {
-        return { singular: 'ride', plural: 'rides' };
-    }
-
-    return { singular: 'session', plural: 'sessions' };
-});
+const sessionNoun = computed(() =>
+    sportSessionNoun(props.family.sport_category),
+);
 
 const summaryGridClass = computed<string>(() => {
     const count = props.disciplineSummaries.length;
@@ -255,12 +235,6 @@ function submitReclassify(
         return;
     }
 
-    const disciplineLabel =
-        props.family.discipline_options.find(
-            (option) => option.value === discipline,
-        )?.label ?? formatActivityTypeKey(discipline);
-    const count = activityIds.length;
-
     router.post(
         bulkReclassify.url(),
         {
@@ -277,11 +251,6 @@ function submitReclassify(
                 selectedIds.value = selectedIds.value.filter(
                     (id) => !activityIds.includes(id),
                 );
-                toast.success(
-                    count === 1
-                        ? `Activity reclassified as ${disciplineLabel}.`
-                        : `${formatNumber(count, 0)} activities reclassified as ${disciplineLabel}.`,
-                );
             },
             onError: () => {
                 toast.error('Unable to reclassify selected activities.');
@@ -294,32 +263,11 @@ function submitReclassify(
     );
 }
 
-function escapeHtml(value: string): string {
-    return value
-        .replaceAll('&', '&amp;')
-        .replaceAll('<', '&lt;')
-        .replaceAll('>', '&gt;')
-        .replaceAll('"', '&quot;')
-        .replaceAll("'", '&#39;');
-}
-
 function formatPrimaryRate(
     metricMode: FamilyDisciplineSummary['metric_mode'],
     avgSpeed: number | null,
 ): string {
-    if (avgSpeed === null || !Number.isFinite(avgSpeed) || avgSpeed <= 0) {
-        return '—';
-    }
-
-    if (metricMode === 'pace') {
-        return units.formatPace(avgSpeed);
-    }
-
-    if (metricMode === 'pace_100m') {
-        return units.formatPace100m(avgSpeed);
-    }
-
-    return units.formatSpeed(avgSpeed);
+    return units.formatRateForMode(avgSpeed, metricMode);
 }
 
 function formatInboxRate(avgSpeed: number | null): string {

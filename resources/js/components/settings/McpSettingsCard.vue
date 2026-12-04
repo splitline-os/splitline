@@ -311,16 +311,6 @@ function toggleWebEndpoint(): void {
             onStart: () => {
                 isUpdatingWeb.value = true;
             },
-            onSuccess: () => {
-                const status = page.props.flash?.status;
-                toast.success(
-                    typeof status === 'string' && status.length > 0
-                        ? status
-                        : nextEnabled
-                          ? 'MCP HTTP endpoint enabled.'
-                          : 'MCP HTTP endpoint disabled.',
-                );
-            },
             onError: (errors) => {
                 toast.error(
                     errors.web_enabled || 'Unable to update MCP HTTP endpoint.',
@@ -362,14 +352,6 @@ function executeTokenRotation(): void {
             onStart: () => {
                 isRotatingToken.value = true;
             },
-            onSuccess: () => {
-                const status = page.props.flash?.status;
-                toast.success(
-                    typeof status === 'string' && status.length > 0
-                        ? status
-                        : 'MCP bearer token updated.',
-                );
-            },
             onError: (errors) => {
                 toast.error(
                     errors.mcp_token || 'Unable to generate MCP bearer token.',
@@ -400,12 +382,6 @@ function executeTokenRevocation(): void {
         },
         onSuccess: () => {
             revealedToken.value = null;
-            const status = page.props.flash?.status;
-            toast.success(
-                typeof status === 'string' && status.length > 0
-                    ? status
-                    : 'MCP bearer token revoked.',
-            );
         },
         onError: (errors) => {
             toast.error(

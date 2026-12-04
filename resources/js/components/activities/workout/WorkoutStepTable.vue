@@ -111,15 +111,38 @@ const emit = defineEmits<{
                         <tr
                             v-for="row in rows"
                             :key="row.rowKey"
+                            :tabindex="canHighlightMap ? 0 : undefined"
+                            :aria-current="
+                                canHighlightMap && selectedRowKey === row.rowKey
+                                    ? 'true'
+                                    : undefined
+                            "
+                            :data-selected="
+                                canHighlightMap && selectedRowKey === row.rowKey
+                                    ? 'true'
+                                    : undefined
+                            "
                             class="transition-colors"
                             :class="[
-                                canHighlightMap ? 'cursor-pointer' : '',
+                                canHighlightMap
+                                    ? 'cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-zinc-500 focus-visible:[&>td]:ring-1 focus-visible:[&>td]:ring-zinc-500 focus-visible:[&>td]:ring-inset'
+                                    : '',
                                 selectedRowKey === row.rowKey
                                     ? 'bg-indigo-50/75 dark:bg-indigo-500/12'
                                     : 'hover:bg-zinc-50/80 dark:hover:bg-zinc-900/40',
                             ]"
                             @click="
                                 canHighlightMap &&
+                                emit('selectStep', row.stepNumber)
+                            "
+                            @keydown.enter.self.prevent="
+                                canHighlightMap &&
+                                !$event.repeat &&
+                                emit('selectStep', row.stepNumber)
+                            "
+                            @keydown.space.self.prevent="
+                                canHighlightMap &&
+                                !$event.repeat &&
                                 emit('selectStep', row.stepNumber)
                             "
                         >

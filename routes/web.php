@@ -16,7 +16,11 @@ use App\Http\Controllers\RouteController;
 use App\Http\Controllers\SegmentController;
 use App\Http\Controllers\SportsController;
 use App\Http\Controllers\SyncController;
+use App\Http\Middleware\HandleInertiaRequests;
+use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
+use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Route;
+use Illuminate\View\Middleware\ShareErrorsFromSession;
 
 Route::get('/', DashboardController::class)->name('dashboard');
 Route::redirect('/dashboard', '/');
@@ -51,7 +55,14 @@ Route::post('/sports/reclassify', [SportsController::class, 'bulkReclassify'])->
 Route::patch('/best-efforts/{bestEffort}', [BestEffortController::class, 'update'])->name('best-efforts.update');
 
 Route::get('/heatmap', [HeatmapController::class, 'index'])->name('heatmap.index');
-Route::get('/heatmap/explorer', [HeatmapController::class, 'explorer'])->name('heatmap.explorer');
+Route::get('/heatmap/explorer', [HeatmapController::class, 'explorer'])
+    ->withoutMiddleware([
+        StartSession::class,
+        ShareErrorsFromSession::class,
+        PreventRequestForgery::class,
+        HandleInertiaRequests::class,
+    ])
+    ->name('heatmap.explorer');
 Route::post('/heatmap/sync-streams', [HeatmapController::class, 'syncStreams'])->name('heatmap.streams.sync');
 
 Route::get('/routes', [RouteController::class, 'index'])->name('routes.index');
@@ -82,6 +93,13 @@ Route::delete('/gear/{gearItem}', [GearController::class, 'destroy'])->name('gea
 Route::post('/sync', [SyncController::class, 'store'])->name('sync.store');
 Route::post('/sync/backfill', [SyncController::class, 'backfill'])->name('sync.backfill');
 Route::post('/sync/enrichments', [SyncController::class, 'queueEnrichments'])->name('sync.enrichments');
-Route::get('/sync/status', [SyncController::class, 'status'])->name('sync.status');
+Route::get('/sync/status', [SyncController::class, 'status'])
+    ->withoutMiddleware([
+        StartSession::class,
+        ShareErrorsFromSession::class,
+        PreventRequestForgery::class,
+        HandleInertiaRequests::class,
+    ])
+    ->name('sync.status');
 
 require __DIR__.'/settings.php';

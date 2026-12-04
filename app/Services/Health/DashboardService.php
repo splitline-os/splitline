@@ -12,6 +12,8 @@ use App\Models\WeightGoal;
 use App\Models\WeightMeasurement;
 use App\Services\Activities\AnnualActivitySummaryService;
 use App\Services\Goals\GoalProgressService;
+use App\Support\AppSettings;
+use App\Support\DateWindowResolver;
 use App\Support\HealthSourceRegistry;
 use App\Support\SportRegistry;
 use Carbon\CarbonImmutable;
@@ -26,7 +28,19 @@ class DashboardService
         private readonly ?SportRegistry $sports = null,
         private readonly AnnualActivitySummaryService $annualActivitySummaryService = new AnnualActivitySummaryService,
         private readonly ?HealthSourceRegistry $healthSources = null,
+        private readonly ?AppSettings $settings = null,
+        private readonly ?DateWindowResolver $dateWindows = null,
     ) {}
+
+    private function settings(): AppSettings
+    {
+        return $this->settings ?? app(AppSettings::class);
+    }
+
+    private function dateWindowResolver(): DateWindowResolver
+    {
+        return $this->dateWindows ?? app(DateWindowResolver::class);
+    }
 
     private function sportRegistry(): SportRegistry
     {
@@ -305,13 +319,13 @@ class DashboardService
 
     private function timezone(): string
     {
-        return (string) config('app.display_timezone', 'UTC');
+        return $this->settings()->displayTimezone();
     }
 
     private function resolveSelectedDate(?string $date, CarbonImmutable $today, string $timezone): CarbonImmutable
     {
         if ($date !== null) {
-            $parsed = $this->parseDateString($date, $timezone);
+            $parsed = $this->dateWindowResolver()->parseDate($date, $timezone);
 
             if ($parsed !== null) {
                 return $parsed->greaterThan($today) ? $today : $parsed;
@@ -321,7 +335,7 @@ class DashboardService
         $latestDate = $this->healthSources()->applyScope(DailyMetric::query(), 'daily_metrics')->max('calendar_date');
 
         if (is_string($latestDate)) {
-            $parsedLatest = $this->parseDateString($latestDate, $timezone);
+            $parsedLatest = $this->dateWindowResolver()->parseDate($latestDate, $timezone);
 
             if ($parsedLatest !== null) {
                 return $parsedLatest->greaterThan($today) ? $today : $parsedLatest;
@@ -329,21 +343,6 @@ class DashboardService
         }
 
         return $today;
-    }
-
-    private function parseDateString(string $value, string $timezone): ?CarbonImmutable
-    {
-        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $value) !== 1) {
-            return null;
-        }
-
-        $parsed = CarbonImmutable::createFromFormat('!Y-m-d', $value, $timezone);
-
-        if ($parsed === null || $parsed->format('Y-m-d') !== $value) {
-            return null;
-        }
-
-        return $parsed;
     }
 
     /**
@@ -1232,8 +1231,8 @@ class DashboardService
             return $before;
         }
 
-        $beforeDate = $this->parseDateString($before->calendar_date, $timezone);
-        $afterDate = $this->parseDateString($after->calendar_date, $timezone);
+        $beforeDate = $this->dateWindowResolver()->parseDate($before->calendar_date, $timezone);
+        $afterDate = $this->dateWindowResolver()->parseDate($after->calendar_date, $timezone);
 
         if ($beforeDate === null) {
             return $after;

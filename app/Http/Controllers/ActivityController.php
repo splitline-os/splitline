@@ -60,7 +60,10 @@ class ActivityController extends Controller
 
         $streamSync->recalculateBestEfforts($activity);
 
-        return back()->with('status', 'Activity discipline updated.');
+        $message = 'Activity discipline updated.';
+        $this->flashToast('success', $message);
+
+        return back()->with('status', $message);
     }
 
     public function toggleFavorite(Activity $activity): RedirectResponse
@@ -72,58 +75,90 @@ class ActivityController extends Controller
             'is_favorite' => $nextFavorite,
         ]);
 
+        $this->flashToast('success', $nextFavorite ? 'Added to favorites.' : 'Removed from favorites.');
+
         return back();
     }
 
     public function syncStreams(Activity $activity, ActivityStreamSyncService $streamSync): RedirectResponse
     {
         if ($activity->isExcluded()) {
-            return back()->with('status', 'Restore this activity before syncing its streams.');
+            $message = 'Restore this activity before syncing its streams.';
+            $this->flashToast('warning', $message);
+
+            return back()->with('status', $message);
         }
 
         try {
             $streamSync->sync($activity);
         } catch (Throwable $exception) {
-            return back()->with('status', 'Failed to sync activity streams: '.$exception->getMessage());
+            $message = 'Failed to sync activity streams: '.$exception->getMessage();
+            $this->flashToast('error', $message);
+
+            return back()->with('status', $message);
         }
 
-        return back()->with('status', 'Activity streams synced.');
+        $message = 'Activity streams synced.';
+        $this->flashToast('success', $message);
+
+        return back()->with('status', $message);
     }
 
     public function syncWeather(Activity $activity, ActivityWeatherSyncService $weatherSync): RedirectResponse
     {
         if (! (bool) config('services.open_meteo.enabled', true)) {
-            return back()->with('status', 'Weather lookups are disabled (OPEN_METEO_ENABLED=false).');
+            $message = 'Weather lookups are disabled (OPEN_METEO_ENABLED=false).';
+            $this->flashToast('error', $message);
+
+            return back()->with('status', $message);
         }
 
         if (! $weatherSync->isEligible($activity)) {
-            return back()->with('status', 'Weather is only available for outdoor activities with GPS coordinates.');
+            $message = 'Weather is only available for outdoor activities with GPS coordinates.';
+            $this->flashToast('warning', $message);
+
+            return back()->with('status', $message);
         }
 
         try {
             $weather = $weatherSync->sync($activity, force: true);
         } catch (Throwable $exception) {
-            return back()->with('status', 'Failed to sync activity weather: '.$exception->getMessage());
+            $message = 'Failed to sync activity weather: '.$exception->getMessage();
+            $this->flashToast('error', $message);
+
+            return back()->with('status', $message);
         }
 
         if ($weather === null) {
-            return back()->with('status', 'No weather data available for this activity.');
+            $message = 'No weather data available for this activity.';
+            $this->flashToast('info', $message);
+
+            return back()->with('status', $message);
         }
 
-        return back()->with('status', 'Activity weather updated.');
+        $message = 'Activity weather updated.';
+        $this->flashToast('success', $message);
+
+        return back()->with('status', $message);
     }
 
     public function exclude(Activity $activity, ActivityExclusionService $exclusions): RedirectResponse
     {
         $exclusions->exclude($activity);
 
-        return back()->with('status', 'Activity excluded from stats. It will not be re-synced and can be restored anytime.');
+        $message = 'Activity excluded from stats. It will not be re-synced and can be restored anytime.';
+        $this->flashToast('success', $message);
+
+        return back()->with('status', $message);
     }
 
     public function restore(Activity $activity, ActivityExclusionService $exclusions): RedirectResponse
     {
         $exclusions->restore($activity);
 
-        return back()->with('status', 'Activity restored to stats.');
+        $message = 'Activity restored to stats.';
+        $this->flashToast('success', $message);
+
+        return back()->with('status', $message);
     }
 }

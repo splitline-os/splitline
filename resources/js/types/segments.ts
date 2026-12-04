@@ -1,5 +1,9 @@
-import type { RouteAttemptWeather, RouteAvailableSport } from '@/types/routes';
-import type { SportFilterOption } from '@/types/sports';
+import type { RouteAttemptWeather } from '@/types/routes';
+import type {
+    AvailableSportOption,
+    MetricMode,
+    SportFilterOption,
+} from '@/types/sports';
 
 export type ClimbCategory =
     | 'hc'
@@ -21,7 +25,7 @@ export interface SegmentCard {
     sport_category: string;
     sport_key: string;
     accent_hex: string;
-    metric_mode: 'pace' | 'speed' | 'pace_100m' | 'duration' | (string & {});
+    metric_mode: MetricMode | (string & {});
     climb_category: ClimbCategory | null;
     distance_meters: number;
     elevation_gain: number | null;
@@ -65,7 +69,7 @@ export interface SegmentsIndexProps {
             | 'distance'
             | (string & {});
     };
-    available_sports: RouteAvailableSport[];
+    available_sports: AvailableSportOption[];
     summary: SegmentsIndexSummary;
     segments: SegmentCard[];
 }
@@ -80,7 +84,7 @@ export interface SegmentDetail {
     sport_category: string;
     sport_key: string;
     accent_hex: string;
-    metric_mode: 'pace' | 'speed' | 'pace_100m' | 'duration' | (string & {});
+    metric_mode: MetricMode | (string & {});
     climb_category: ClimbCategory | null;
     distance_meters: number;
     elevation_gain: number | null;

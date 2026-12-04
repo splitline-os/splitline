@@ -12,11 +12,19 @@ import {
 import type { EChartsOption } from 'echarts';
 import { computed } from 'vue';
 import InfoPopover from '@/components/InfoPopover.vue';
+import OsmAttributionFooter from '@/components/OsmAttributionFooter.vue';
 import BaseChart, {
     type ChartPointClickPayload,
 } from '@/components/charts/BaseChart.vue';
 import { useChartTheme } from '@/composables/useChartTheme';
-import { formatDurationClock, formatShortDate } from '@/lib/format';
+import { windPillClass } from '@/lib/badges';
+import {
+    formatDateWithYear,
+    formatDurationClock,
+    formatShortDate,
+    formatSignedDuration,
+} from '@/lib/format';
+import { escapeHtml } from '@/lib/html';
 import { useUnits } from '@/lib/units';
 import { show as showActivity } from '@/routes/activities';
 import { show as showRoute } from '@/routes/routes';
@@ -30,10 +38,8 @@ const theme = useChartTheme();
 const {
     formatDistance,
     formatElevation,
-    formatPace,
-    formatPace100m,
-    formatPaceSeconds,
-    formatSpeed,
+    formatPaceSecondsBare,
+    formatRateForMode,
     formatSpeedKmh,
     formatTemp,
     paceSecondsFromMps,
@@ -57,70 +63,15 @@ const hasAnyWeather = computed<boolean>(() =>
 );
 
 function formatMetricSpeedOrPace(speedMps: number | null): string {
-    if (props.matchedRoute.route.metric_mode === 'pace_100m') {
-        return formatPace100m(speedMps);
-    }
-
-    if (props.matchedRoute.route.metric_mode === 'pace') {
-        return formatPace(speedMps);
-    }
-
-    return formatSpeed(speedMps);
-}
-
-function formatDateWithYear(dateStr: string): string {
-    const short = formatShortDate(dateStr);
-    const parsed = new Date(`${dateStr}T00:00:00`);
-
-    if (Number.isNaN(parsed.getTime())) {
-        return short;
-    }
-
-    return `${short} ${parsed.getFullYear()}`;
+    return formatRateForMode(speedMps, props.matchedRoute.route.metric_mode);
 }
 
 function formatSignedDelta(seconds: number): string {
-    if (!Number.isFinite(seconds) || Math.abs(seconds) < 1) {
-        return 'On median';
-    }
-
-    const sign = seconds > 0 ? '+' : '-';
-
-    return `${sign}${formatDurationClock(Math.abs(seconds))}`;
+    return formatSignedDuration(seconds, { zeroLabel: 'On median' });
 }
 
 function formatWeatherDelta(seconds: number): string {
-    if (!Number.isFinite(seconds) || Math.abs(seconds) < 1) {
-        return 'Even';
-    }
-
-    const sign = seconds > 0 ? '+' : '-';
-
-    return `${sign}${formatDurationClock(Math.abs(seconds))}`;
-}
-
-function windPillClass(
-    label: 'Headwind' | 'Tailwind' | 'Crosswind' | 'Calm',
-): string {
-    switch (label) {
-        case 'Headwind':
-            return 'border-rose-500/25 bg-rose-500/10 text-rose-700 dark:text-rose-300';
-        case 'Tailwind':
-            return 'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300';
-        case 'Crosswind':
-            return 'border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300';
-        default:
-            return 'border-zinc-300/70 bg-zinc-100/80 text-zinc-600 dark:border-zinc-700 dark:bg-zinc-800/70 dark:text-zinc-300';
-    }
-}
-
-function escapeHtml(raw: string): string {
-    return raw
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
+    return formatSignedDuration(seconds, { zeroLabel: 'Even' });
 }
 
 const progressionOption = computed<EChartsOption>(() => {
@@ -203,8 +154,10 @@ const progressionOption = computed<EChartsOption>(() => {
         tooltip: {
             trigger: 'axis',
             formatter: (params: unknown) => {
-                const list = Array.isArray(params) ? params : [params];
-                const first = list[0] as { dataIndex?: number } | undefined;
+                const list = theme.normalizeTooltipParams<{
+                    dataIndex?: number;
+                }>(params);
+                const first = list[0];
                 const idx = first?.dataIndex;
 
                 if (idx === undefined || !rows[idx]) {
@@ -243,11 +196,7 @@ const progressionOption = computed<EChartsOption>(() => {
             data: labels,
             axisLine: { lineStyle: { color: theme.gridLineColor.value } },
             axisTick: { show: false },
-            axisLabel: {
-                color: theme.mutedColor.value,
-                fontFamily: theme.fontFamilyMono,
-                fontSize: 10,
-            },
+            axisLabel: theme.axisLabelStyle({ fontSize: 10 }),
         },
         yAxis: {
             type: 'value',
@@ -255,22 +204,16 @@ const progressionOption = computed<EChartsOption>(() => {
             scale: true,
             name: primaryYAxisName,
             nameGap: 12,
-            nameTextStyle: {
-                color: theme.mutedColor.value,
-                fontFamily: theme.fontFamilyMono,
+            nameTextStyle: theme.axisLabelStyle({
                 fontSize: 10,
                 align: 'left',
-            },
-            splitLine: { lineStyle: { color: theme.gridLineColor.value } },
-            axisLabel: {
-                color: theme.mutedColor.value,
-                fontFamily: theme.fontFamilyMono,
+            }),
+            splitLine: theme.splitLineStyle(),
+            axisLabel: theme.axisLabelStyle({
                 fontSize: 10,
                 formatter: (val: number) =>
-                    isPace
-                        ? formatPaceSeconds(val).replace(/ \/.*$/, '')
-                        : `${val.toFixed(1)}`,
-            },
+                    isPace ? formatPaceSecondsBare(val) : `${val.toFixed(1)}`,
+            }),
         },
         series: [
             {
@@ -820,19 +763,9 @@ function onPointClick(payload: ChartPointClickPayload): void {
         </section>
 
         <!-- ODbL Place Naming Attribution -->
-        <p
-            v-if="matchedRoute.route.place_label"
-            class="text-right font-mono text-[11px] text-zinc-500 dark:text-zinc-400"
-        >
-            Place names &copy;
-            <a
-                href="https://www.openstreetmap.org/copyright"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="underline decoration-zinc-300 underline-offset-2 transition-colors hover:text-zinc-700 dark:decoration-zinc-700 dark:hover:text-zinc-200"
-            >
-                OpenStreetMap contributors
-            </a>
-        </p>
+        <OsmAttributionFooter
+            :show="Boolean(matchedRoute.route.place_label)"
+            :include-odbl="false"
+        />
     </div>
 </template>

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\AwaitingGeocoding;
 use App\Models\Scopes\NotExcludedScope;
 use Carbon\CarbonImmutable;
 use Database\Factories\ActivityFactory;
@@ -147,6 +148,8 @@ use Illuminate\Database\Query\Builder as QueryBuilder;
 #[ScopedBy([NotExcludedScope::class])]
 class Activity extends Model
 {
+    use AwaitingGeocoding;
+
     /** @use HasFactory<ActivityFactory> */
     use HasFactory;
 
@@ -633,16 +636,14 @@ class Activity extends Model
     }
 
     /**
-     * Scope outdoor activities with start coordinates that still lack a location name and have not had a
-     * reverse-geocoding attempt within the configured retry window.
+     * Restrict awaiting-geocoding queries to outdoor activities with start coordinates and no location name.
      *
      * @param  Builder<self>  $query
      * @return Builder<self>
      */
-    public function scopeAwaitingGeocoding(Builder $query): Builder
+    protected function applyAwaitingGeocodingConstraints(Builder $query): Builder
     {
         $table = $this->getTable();
-        $retryCutoff = CarbonImmutable::now('UTC')->subDays(max(1, (int) config('services.nominatim.retry_failed_days', 7)));
 
         return $query
             ->where("{$table}.is_indoor", false)
@@ -652,11 +653,6 @@ class Activity extends Model
                 $locationQuery
                     ->whereNull("{$table}.location_name")
                     ->orWhere("{$table}.location_name", '');
-            })
-            ->where(function (Builder $attemptQuery) use ($table, $retryCutoff): void {
-                $attemptQuery
-                    ->whereNull("{$table}.geocode_attempted_at")
-                    ->orWhere("{$table}.geocode_attempted_at", '<', $retryCutoff);
             });
     }
 }

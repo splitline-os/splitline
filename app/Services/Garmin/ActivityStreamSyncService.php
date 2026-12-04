@@ -5,6 +5,7 @@ namespace App\Services\Garmin;
 use App\Models\Activity;
 use App\Models\ActivityStream;
 use App\Services\Ingestion\TelemetryPersistenceService;
+use App\Support\AppSettings;
 use Closure;
 use Illuminate\Support\Facades\Storage;
 use Splitline\Core\Data\ActivityStreamData;
@@ -22,7 +23,13 @@ class ActivityStreamSyncService
         private readonly FitParser $parser,
         private readonly TelemetryPersistenceService $persistence,
         private readonly BestEffortCalculator $bestEffortCalculator,
+        private readonly ?AppSettings $settings = null,
     ) {}
+
+    private function settings(): AppSettings
+    {
+        return $this->settings ?? app(AppSettings::class);
+    }
 
     /**
      * Relative path on the local disk where an activity's raw FIT or ZIP archive is cached.
@@ -207,8 +214,6 @@ class ActivityStreamSyncService
 
     private function timezone(): string
     {
-        $timezone = config('app.display_timezone', 'UTC');
-
-        return is_string($timezone) && $timezone !== '' ? $timezone : 'UTC';
+        return $this->settings()->displayTimezone();
     }
 }

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { projectCoordinatesToSvg } from '@/lib/geo';
 import { decodePolyline } from '@/lib/polyline';
 import { computeSvgPathArrows, type SvgPathArrow } from '@/lib/routeDirection';
 
@@ -30,65 +31,21 @@ const projected = computed<{
     }
 
     const points = decodePolyline(props.encodedPolyline);
+    const route = projectCoordinatesToSvg(points, {
+        width: VIEW_WIDTH,
+        height: VIEW_HEIGHT,
+        padding: PADDING,
+    });
 
-    if (points.length < 2) {
+    if (!route) {
         return null;
     }
 
-    let minLat = Number.POSITIVE_INFINITY;
-    let maxLat = Number.NEGATIVE_INFINITY;
-    let minLng = Number.POSITIVE_INFINITY;
-    let maxLng = Number.NEGATIVE_INFINITY;
-
-    for (const [lat, lng] of points) {
-        if (lat < minLat) {
-            minLat = lat;
-        }
-
-        if (lat > maxLat) {
-            maxLat = lat;
-        }
-
-        if (lng < minLng) {
-            minLng = lng;
-        }
-
-        if (lng > maxLng) {
-            maxLng = lng;
-        }
-    }
-
-    const midLatRad = (((minLat + maxLat) / 2) * Math.PI) / 180;
-    const cosLat = Math.max(0.2, Math.cos(midLatRad));
-
-    const spanX = Math.max(1e-6, (maxLng - minLng) * cosLat);
-    const spanY = Math.max(1e-6, maxLat - minLat);
-
-    const innerW = VIEW_WIDTH - PADDING * 2;
-    const innerH = VIEW_HEIGHT - PADDING * 2;
-    const scale = Math.min(innerW / spanX, innerH / spanY);
-
-    const drawnW = spanX * scale;
-    const drawnH = spanY * scale;
-    const offsetX = (VIEW_WIDTH - drawnW) / 2;
-    const offsetY = (VIEW_HEIGHT - drawnH) / 2;
-
-    const coords = points.map(([lat, lng]) => ({
-        x: Number((offsetX + (lng - minLng) * cosLat * scale).toFixed(1)),
-        y: Number((offsetY + (maxLat - lat) * scale).toFixed(1)),
-    }));
-
-    const pathD = coords
-        .map((pt, idx) => `${idx === 0 ? 'M' : 'L'}${pt.x} ${pt.y}`)
-        .join(' ');
-
-    const arrows = computeSvgPathArrows(coords);
-
     return {
-        pathD,
-        start: coords[0],
-        end: coords[coords.length - 1],
-        arrows,
+        pathD: route.pathD,
+        start: route.start,
+        end: route.end,
+        arrows: computeSvgPathArrows(route.coords),
     };
 });
 </script>

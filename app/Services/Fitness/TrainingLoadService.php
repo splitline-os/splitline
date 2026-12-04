@@ -8,6 +8,7 @@ use App\Models\HeartRateZone;
 use App\Models\HrvRecord;
 use App\Models\SleepRecord;
 use App\Services\Activities\ActivityEffortService;
+use App\Support\AppSettings;
 use App\Support\DateWindowResolver;
 use App\Support\HealthSourceRegistry;
 use App\Support\SportRegistry;
@@ -151,7 +152,7 @@ class TrainingLoadService
      *
      * @var array<int, float>
      */
-    private const array ZONE_TSS_PER_HOUR = [
+    public const array ZONE_TSS_PER_HOUR = [
         1 => 38.0,
         2 => 53.0,
         3 => 71.0,
@@ -163,7 +164,13 @@ class TrainingLoadService
      * Scales Banister TRIMP (avg-HR fallback) to TSS-equivalent points. Anchored so one hour at
      * lactate threshold (≈ 0.85 heart-rate reserve) — Banister ≈ 167 — scores ≈ 100.
      */
-    private const float BANISTER_TRIMP_TO_TSS_SCALE = 0.6;
+    public const float BANISTER_TRIMP_TO_TSS_SCALE = 0.6;
+
+    /**
+     * Canonical SQL expression for primary recorded training load (TSS > 0 preferred over Garmin
+     * training_load > 0), matching TrainingLoadService::primaryLoad().
+     */
+    public const string PRIMARY_LOAD_SQL = 'CASE WHEN tss > 0 THEN tss WHEN training_load > 0 THEN training_load ELSE 0 END';
 
     private const float FRESH_TSB_THRESHOLD = 5.0;
 
@@ -189,7 +196,13 @@ class TrainingLoadService
         private readonly DateWindowResolver $dateWindows,
         private readonly HealthSourceRegistry $healthSources,
         private readonly ActivityEffortService $effortService,
+        private readonly ?AppSettings $settings = null,
     ) {}
+
+    private function settings(): AppSettings
+    {
+        return $this->settings ?? app(AppSettings::class);
+    }
 
     /**
      * Build the unified Cross-Sport Fitness & Fatigue (PMC / ACWR) payload.
@@ -229,8 +242,10 @@ class TrainingLoadService
             );
         }
 
-        $warmupStart = $outputStart->subDays(self::WARMUP_DAYS);
-        $twelveWeeksStart = $outputEnd->startOfWeek(CarbonInterface::MONDAY)->subWeeks(self::WEEKLY_BREAKDOWN_WEEKS - 1)->startOfDay();
+        $outputStartCal = $this->calendarDate($outputStart);
+        $outputEndCal = $this->calendarDate($outputEnd);
+        $warmupStart = $outputStartCal->subDays(self::WARMUP_DAYS);
+        $twelveWeeksStart = $outputEndCal->startOfWeek(CarbonInterface::MONDAY)->subWeeks(self::WEEKLY_BREAKDOWN_WEEKS - 1);
         $queryStart = $warmupStart->lessThan($twelveWeeksStart) ? $warmupStart : $twelveWeeksStart;
 
         $activities = (clone $baseQuery)
@@ -276,7 +291,7 @@ class TrainingLoadService
             );
         }
 
-        [$defaultMaxHr, $defaultRestingHr] = $this->resolveDefaultHeartRateBounds();
+        [$defaultMaxHr, $defaultRestingHr] = HeartRateZone::defaultBounds($this->healthSources);
 
         $outputStartStr = $outputStart->format('Y-m-d');
         $outputEndStr = $outputEnd->format('Y-m-d');
@@ -347,57 +362,39 @@ class TrainingLoadService
         }
 
         // Run EWMA from $warmupStart through $outputEnd so CTL, ATL, TSB, and 7d ramp rate are accurate from day 1.
-        $ctl = 0.0;
-        $atl = 0.0;
-        /** @var array<string, float> $ctlByDate */
-        $ctlByDate = [];
+        $ewma = $this->runEwmaSeries($dailyLoad, $outputStartCal, $outputEndCal);
+        $ctl = $ewma['final_ctl'];
+        $atl = $ewma['final_atl'];
+
         /** @var list<DailyTrainingLoadPoint> $daily */
         $daily = [];
-        $cursor = $warmupStart;
 
-        while ($cursor->lessThanOrEqualTo($outputEnd)) {
-            $dateStr = $cursor->format('Y-m-d');
-            $load = $dailyLoad[$dateStr] ?? 0.0;
+        foreach ($ewma['points'] as $point) {
+            $dateStr = $point['date'];
+            $sportBreakdown = $dailyBySport[$dateStr] ?? ['running' => 0.0, 'cycling' => 0.0, 'other' => 0.0];
 
-            // Form (TSB) entering today = yesterday's CTL minus yesterday's ATL
-            $tsb = $ctl - $atl;
-
-            $ctl = $ctl + (($load - $ctl) / self::CTL_TIME_CONSTANT);
-            $atl = $atl + (($load - $atl) / self::ATL_TIME_CONSTANT);
-            $ctlByDate[$dateStr] = $ctl;
-
-            if ($cursor->greaterThanOrEqualTo($outputStart)) {
-                $priorDateStr = $cursor->subDays(7)->format('Y-m-d');
-                $priorCtl = $ctlByDate[$priorDateStr] ?? 0.0;
-                $rampRate = $ctl - $priorCtl;
-                $acwr = $ctl >= self::ACWR_MIN_CTL ? round($atl / $ctl, 2) : null;
-                $sportBreakdown = $dailyBySport[$dateStr] ?? ['running' => 0.0, 'cycling' => 0.0, 'other' => 0.0];
-
-                $daily[] = [
-                    'date' => $dateStr,
-                    'load' => round($load, 1),
-                    'by_sport' => [
-                        'running' => round($sportBreakdown['running'], 1),
-                        'cycling' => round($sportBreakdown['cycling'], 1),
-                        'other' => round($sportBreakdown['other'], 1),
-                    ],
-                    'activity_count' => $dailyActivityCount[$dateStr] ?? 0,
-                    'ctl' => round($ctl, 1),
-                    'atl' => round($atl, 1),
-                    'tsb' => round($tsb, 1),
-                    'acwr' => $acwr,
-                    'ramp_rate' => round($rampRate, 1),
-                    'hrv' => $hrvByDate[$dateStr] ?? null,
-                    'resting_hr' => $rhrByDate[$dateStr] ?? null,
-                    'sleep_score' => $sleepScoreByDate[$dateStr] ?? null,
-                ];
-            }
-
-            $cursor = $cursor->addDay();
+            $daily[] = [
+                'date' => $dateStr,
+                'load' => $point['load'],
+                'by_sport' => [
+                    'running' => round($sportBreakdown['running'], 1),
+                    'cycling' => round($sportBreakdown['cycling'], 1),
+                    'other' => round($sportBreakdown['other'], 1),
+                ],
+                'activity_count' => $dailyActivityCount[$dateStr] ?? 0,
+                'ctl' => $point['ctl'],
+                'atl' => $point['atl'],
+                'tsb' => $point['tsb'],
+                'acwr' => $point['acwr'],
+                'ramp_rate' => $point['ramp_rate'],
+                'hrv' => $hrvByDate[$dateStr] ?? null,
+                'resting_hr' => $rhrByDate[$dateStr] ?? null,
+                'sleep_score' => $sleepScoreByDate[$dateStr] ?? null,
+            ];
         }
 
-        $load7d = $this->sumDailyLoad($dailyLoad, $outputEnd->subDays(6), $outputEnd);
-        $load28d = $this->sumDailyLoad($dailyLoad, $outputEnd->subDays(27), $outputEnd);
+        $load7d = $this->sumDailyLoad($dailyLoad, $outputEndCal->subDays(6), $outputEndCal);
+        $load28d = $this->sumDailyLoad($dailyLoad, $outputEndCal->subDays(27), $outputEndCal);
         $maintenanceDailyLoad = ($load28d / 28.0) * 0.5;
 
         $latestDay = $daily !== [] ? $daily[count($daily) - 1] : null;
@@ -408,7 +405,7 @@ class TrainingLoadService
         $currentRampRate = $latestDay['ramp_rate'] ?? 0.0;
 
         // Projections only make sense forward from today; a stepped-back window already has real data after its end.
-        $canProject = $hasLoadedActivity && $outputEnd->equalTo($today);
+        $canProject = $hasLoadedActivity && $outputEndCal->equalTo($this->calendarDate($today));
 
         $restProjection = $canProject
             ? $this->buildProjection($outputEnd, $ctl, $atl, 0.0, $clampedProjectionDays)
@@ -481,6 +478,205 @@ class TrainingLoadService
     }
 
     /**
+     * Resolve primary recorded training load from raw nullable TSS / Garmin training_load values.
+     */
+    public static function primaryLoadFromValues(?float $tss, ?float $trainingLoad): float
+    {
+        if ($tss !== null && $tss > 0.0) {
+            return $tss;
+        }
+
+        if ($trainingLoad !== null && $trainingLoad > 0.0) {
+            return $trainingLoad;
+        }
+
+        return 0.0;
+    }
+
+    /**
+     * Resolve primary recorded training load (TSS > 0 preferred over Garmin training_load > 0).
+     */
+    public static function primaryLoad(Activity $activity): float
+    {
+        return self::primaryLoadFromValues($activity->tss, $activity->training_load);
+    }
+
+    /**
+     * Resolve primary recorded training load along with its source ('tss' | 'training_load' | null).
+     *
+     * @return array{load: ?float, source: 'tss'|'training_load'|null}
+     */
+    public static function resolvePrimaryLoad(Activity $activity): array
+    {
+        if ($activity->tss !== null && $activity->tss > 0.0) {
+            return ['load' => $activity->tss, 'source' => 'tss'];
+        }
+
+        if ($activity->training_load !== null && $activity->training_load > 0.0) {
+            return ['load' => $activity->training_load, 'source' => 'training_load'];
+        }
+
+        return ['load' => null, 'source' => null];
+    }
+
+    /**
+     * Compute a daily CTL / ATL / TSB series for any scoped Activity query over [$startDate, $endDate]
+     * using the canonical 252-day EWMA warmup and 4-tier load resolution (TSS > Garmin Load > HR-zone hrTSS > TRIMP).
+     *
+     * @param  Builder<Activity>  $baseQuery
+     * @return list<array{date: string, load: float, ctl: float, atl: float, tsb: float}>
+     */
+    public function computeSeriesForQuery(
+        Builder $baseQuery,
+        CarbonImmutable $startDate,
+        CarbonImmutable $endDate,
+    ): array {
+        $outputStart = $this->calendarDate($startDate);
+        $outputEnd = $this->calendarDate($endDate);
+
+        if ($outputStart->greaterThan($outputEnd)) {
+            return [];
+        }
+
+        $warmupStart = $outputStart->subDays(self::WARMUP_DAYS);
+        $query = clone $baseQuery;
+        $startedAtColumn = $query->qualifyColumn('started_at_local');
+        $idColumn = $query->qualifyColumn('id');
+
+        $activities = $query
+            ->select([
+                $startedAtColumn,
+                $query->qualifyColumn('duration_seconds'),
+                $query->qualifyColumn('avg_hr'),
+                $query->qualifyColumn('tss'),
+                $query->qualifyColumn('training_load'),
+                $query->qualifyColumn('hr_zone_1_seconds'),
+                $query->qualifyColumn('hr_zone_2_seconds'),
+                $query->qualifyColumn('hr_zone_3_seconds'),
+                $query->qualifyColumn('hr_zone_4_seconds'),
+                $query->qualifyColumn('hr_zone_5_seconds'),
+            ])
+            ->whereBetween($startedAtColumn, [
+                $warmupStart->format('Y-m-d').' 00:00:00',
+                $outputEnd->format('Y-m-d').' 23:59:59',
+            ])
+            ->orderBy($startedAtColumn)
+            ->orderBy($idColumn)
+            ->get();
+
+        [$defaultMaxHr, $defaultRestingHr] = HeartRateZone::defaultBounds($this->healthSources);
+
+        /** @var array<string, float> $dailyLoad */
+        $dailyLoad = [];
+
+        foreach ($activities as $activity) {
+            $resolved = $this->resolveActivityLoad($activity, $defaultMaxHr, $defaultRestingHr);
+
+            if ($resolved === null || $resolved['load'] <= 0.0) {
+                continue;
+            }
+
+            $dateKey = $activity->started_at_local->format('Y-m-d');
+            $dailyLoad[$dateKey] = ($dailyLoad[$dateKey] ?? 0.0) + $resolved['load'];
+        }
+
+        $ewma = $this->runEwmaSeries($dailyLoad, $outputStart, $outputEnd);
+
+        return array_map(
+            static fn (array $point): array => [
+                'date' => $point['date'],
+                'load' => $point['load'],
+                'ctl' => $point['ctl'],
+                'atl' => $point['atl'],
+                'tsb' => $point['tsb'],
+            ],
+            $ewma['points'],
+        );
+    }
+
+    /**
+     * Normalize a date onto UTC midnight so calendar-day cursor arithmetic never drifts across
+     * local midnight DST transitions (e.g. America/Santiago spring-forward).
+     */
+    private function calendarDate(CarbonImmutable $date): CarbonImmutable
+    {
+        return CarbonImmutable::createFromFormat('!Y-m-d', $date->format('Y-m-d'), 'UTC')
+            ?? $date->setTimezone('UTC')->startOfDay();
+    }
+
+    /**
+     * Run the canonical 252-day-warmed EWMA loop over calendar days [$outputStart, $outputEnd].
+     *
+     * @param  array<string, float>  $dailyLoad
+     * @return array{
+     *     points: list<array{date: string, load: float, ctl: float, atl: float, tsb: float, acwr: ?float, ramp_rate: float}>,
+     *     final_ctl: float,
+     *     final_atl: float
+     * }
+     */
+    private function runEwmaSeries(
+        array $dailyLoad,
+        CarbonImmutable $outputStart,
+        CarbonImmutable $outputEnd,
+    ): array {
+        $start = $this->calendarDate($outputStart);
+        $end = $this->calendarDate($outputEnd);
+
+        if ($start->greaterThan($end)) {
+            return [
+                'points' => [],
+                'final_ctl' => 0.0,
+                'final_atl' => 0.0,
+            ];
+        }
+
+        $warmupStart = $start->subDays(self::WARMUP_DAYS);
+        $ctl = 0.0;
+        $atl = 0.0;
+        /** @var array<string, float> $ctlByDate */
+        $ctlByDate = [];
+        $points = [];
+        $cursor = $warmupStart;
+
+        while ($cursor->lessThanOrEqualTo($end)) {
+            $dateStr = $cursor->format('Y-m-d');
+            $load = $dailyLoad[$dateStr] ?? 0.0;
+
+            // Form (TSB) entering today = yesterday's CTL minus yesterday's ATL
+            $tsb = $ctl - $atl;
+
+            $ctl = $ctl + (($load - $ctl) / self::CTL_TIME_CONSTANT);
+            $atl = $atl + (($load - $atl) / self::ATL_TIME_CONSTANT);
+            $ctlByDate[$dateStr] = $ctl;
+
+            if ($cursor->greaterThanOrEqualTo($start)) {
+                $priorDateStr = $cursor->subDays(7)->format('Y-m-d');
+                $priorCtl = $ctlByDate[$priorDateStr] ?? 0.0;
+                $rampRate = $ctl - $priorCtl;
+                $acwr = $ctl >= self::ACWR_MIN_CTL ? round($atl / $ctl, 2) : null;
+
+                $points[] = [
+                    'date' => $dateStr,
+                    'load' => round($load, 1),
+                    'ctl' => round($ctl, 1),
+                    'atl' => round($atl, 1),
+                    'tsb' => round($tsb, 1),
+                    'acwr' => $acwr,
+                    'ramp_rate' => round($rampRate, 1),
+                ];
+            }
+
+            $cursor = $cursor->addDay();
+        }
+
+        return [
+            'points' => $points,
+            'final_ctl' => $ctl,
+            'final_atl' => $atl,
+        ];
+    }
+
+    /**
      * Resolve normalized load for a single activity using strict priority:
      * 1. TSS (> 0) -> 'tss'
      * 2. Garmin Exercise Load (> 0) -> 'garmin_load', used 1:1 as TSS-equivalent points (no
@@ -533,31 +729,29 @@ class TrainingLoadService
     private function zoneHeartRateLoad(Activity $activity): ?float
     {
         $zoneSeconds = [
-            1 => $activity->hr_zone_1_seconds ?? 0.0,
-            2 => $activity->hr_zone_2_seconds ?? 0.0,
-            3 => $activity->hr_zone_3_seconds ?? 0.0,
-            4 => $activity->hr_zone_4_seconds ?? 0.0,
-            5 => $activity->hr_zone_5_seconds ?? 0.0,
+            1 => max(0.0, $activity->hr_zone_1_seconds ?? 0.0),
+            2 => max(0.0, $activity->hr_zone_2_seconds ?? 0.0),
+            3 => max(0.0, $activity->hr_zone_3_seconds ?? 0.0),
+            4 => max(0.0, $activity->hr_zone_4_seconds ?? 0.0),
+            5 => max(0.0, $activity->hr_zone_5_seconds ?? 0.0),
         ];
 
         if (array_sum($zoneSeconds) <= 0.0) {
             return null;
         }
 
-        $load = 0.0;
+        $weightedSeconds = 0.0;
 
         foreach ($zoneSeconds as $zone => $seconds) {
-            $load += ($seconds / 3600.0) * self::ZONE_TSS_PER_HOUR[$zone];
+            $weightedSeconds += $seconds * self::ZONE_TSS_PER_HOUR[$zone];
         }
 
-        return $load;
+        return $weightedSeconds / 3600.0;
     }
 
     private function timezone(): string
     {
-        $timezone = config('app.display_timezone', 'UTC');
-
-        return is_string($timezone) && $timezone !== '' ? $timezone : 'UTC';
+        return $this->settings()->displayTimezone();
     }
 
     private function normalizeSport(?string $sport): string
@@ -657,26 +851,6 @@ class TrainingLoadService
     }
 
     /**
-     * @return array{0: int, 1: int}
-     */
-    private function resolveDefaultHeartRateBounds(): array
-    {
-        $defaultZone = $this->healthSources
-            ->applyScope(HeartRateZone::query(), 'heart_rate_zones')
-            ->where('sport', 'DEFAULT')
-            ->first(['max_hr', 'resting_hr']);
-
-        $maxHr = ($defaultZone !== null && $defaultZone->max_hr !== null && $defaultZone->max_hr > 0)
-            ? $defaultZone->max_hr
-            : 190;
-        $restingHr = ($defaultZone !== null && $defaultZone->resting_hr !== null && $defaultZone->resting_hr > 0)
-            ? $defaultZone->resting_hr
-            : 50;
-
-        return [$maxHr, $restingHr];
-    }
-
-    /**
      * Load health overlay signals scoped strictly via HealthSourceRegistry.
      *
      * @return array{0: array<string, int>, 1: array<string, int>, 2: array<string, int>}
@@ -755,9 +929,10 @@ class TrainingLoadService
     private function sumDailyLoad(array $dailyLoad, CarbonImmutable $start, CarbonImmutable $end): float
     {
         $total = 0.0;
-        $cursor = $start;
+        $cursor = $this->calendarDate($start);
+        $endDate = $this->calendarDate($end);
 
-        while ($cursor->lessThanOrEqualTo($end)) {
+        while ($cursor->lessThanOrEqualTo($endDate)) {
             $total += $dailyLoad[$cursor->format('Y-m-d')] ?? 0.0;
             $cursor = $cursor->addDay();
         }
@@ -786,12 +961,13 @@ class TrainingLoadService
             return [];
         }
 
+        $anchor = $this->calendarDate($fromDate);
         $ctl = $startingCtl;
         $atl = $startingAtl;
         $points = [];
 
         for ($offset = 1; $offset <= $clampedDays; $offset++) {
-            $dateStr = $fromDate->addDays($offset)->format('Y-m-d');
+            $dateStr = $anchor->addDays($offset)->format('Y-m-d');
             $tsb = $ctl - $atl;
 
             $ctl = $ctl + (($dailyScenarioLoad - $ctl) / self::CTL_TIME_CONSTANT);
@@ -990,7 +1166,8 @@ class TrainingLoadService
         array $dailyActivityCount,
         CarbonImmutable $outputEnd,
     ): array {
-        $endWeekStart = $outputEnd->startOfWeek(CarbonInterface::MONDAY)->startOfDay();
+        $endCal = $this->calendarDate($outputEnd);
+        $endWeekStart = $endCal->startOfWeek(CarbonInterface::MONDAY);
         $firstWeekStart = $endWeekStart->subWeeks(self::WEEKLY_BREAKDOWN_WEEKS - 1);
 
         /** @var array<string, array{week_start: string, label: string, running: float, cycling: float, other: float, activity_count: int}> $buckets */
@@ -1011,7 +1188,7 @@ class TrainingLoadService
 
         $cursor = $firstWeekStart;
 
-        while ($cursor->lessThanOrEqualTo($outputEnd)) {
+        while ($cursor->lessThanOrEqualTo($endCal)) {
             $dateStr = $cursor->format('Y-m-d');
             $weekKey = $cursor->startOfWeek(CarbonInterface::MONDAY)->format('Y-m-d');
 

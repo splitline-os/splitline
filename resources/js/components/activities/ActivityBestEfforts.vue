@@ -4,6 +4,7 @@ import { Trophy, X } from '@lucide/vue';
 import { computed, ref, watch } from 'vue';
 import BaseChart from '@/components/charts/BaseChart.vue';
 import { useChartTheme } from '@/composables/useChartTheme';
+import { rankBadgeClass } from '@/lib/badges';
 import { formatDurationClock, formatNumber } from '@/lib/format';
 import {
     type AllDurationPeakEfforts,
@@ -14,6 +15,7 @@ import { formatGrade } from '@/lib/segments';
 import {
     distanceFromMeters,
     elevationFromMeters,
+    formatPaceSecondsBare,
     paceSecondsFromMps,
     useUnits,
 } from '@/lib/units';
@@ -49,7 +51,6 @@ const {
     units,
     distanceUnit,
     elevationUnit,
-    paceUnit,
     formatPace,
     formatPaceSeconds,
     formatSpeed,
@@ -325,18 +326,6 @@ function formatElevationDeltaValue(deltaMeters: number | null): string {
     return `${converted > 0 ? '+' : ''}${formatNumber(converted, 0)} ${elevationUnit.value}`;
 }
 
-function rankBadgeClass(rank: number): string {
-    if (rank === 1) {
-        return 'border-amber-500/40 bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300';
-    }
-
-    if (rank === 2) {
-        return 'border-zinc-300 bg-zinc-100 text-zinc-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300';
-    }
-
-    return 'border-orange-500/35 bg-orange-50 text-orange-700 dark:bg-orange-500/15 dark:text-orange-300';
-}
-
 interface PreviewPoint {
     x: number;
     y: number;
@@ -521,7 +510,6 @@ const previewOption = computed<EChartsOption>(() => {
     const byDistance = useDistanceAxis.value;
     const distUnit = distanceUnit.value;
     const elevUnit = elevationUnit.value;
-    const pUnit = paceUnit.value;
 
     const maxX = pts.length > 0 ? pts[pts.length - 1].x : 1;
     const axisLabelStyle = {
@@ -586,11 +574,7 @@ const previewOption = computed<EChartsOption>(() => {
         }
 
         if (mode === 'gap') {
-            const total = Math.round(v);
-            const mins = Math.floor(total / 60);
-            const secs = total % 60;
-
-            return `${mins}:${String(secs).padStart(2, '0')}`;
+            return formatPaceSecondsBare(v);
         }
 
         return `${Math.round(v)} ${elevUnit}`;
@@ -606,7 +590,7 @@ const previewOption = computed<EChartsOption>(() => {
         }
 
         if (mode === 'gap') {
-            return `${formatPaceSeconds(v).replace(` ${pUnit}`, '')} ${pUnit}`;
+            return formatPaceSeconds(v);
         }
 
         return `${Math.round(v)} ${elevUnit}`;

@@ -1,24 +1,28 @@
 <script setup lang="ts">
-import { Head, Link, router, usePage } from '@inertiajs/vue3';
+import { Head, Link, router } from '@inertiajs/vue3';
 import {
     Flag,
     MapPin,
     Mountain,
     RefreshCw,
+    RotateCcw,
     Search,
     Star,
     TrendingUp,
     Trophy,
     X,
 } from '@lucide/vue';
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, ref } from 'vue';
 import { toast } from 'vue-sonner';
 import InfoPopover from '@/components/InfoPopover.vue';
+import OsmAttributionFooter from '@/components/OsmAttributionFooter.vue';
+import SportFilterPills from '@/components/SportFilterPills.vue';
 import RouteMiniMap from '@/components/routes/RouteMiniMap.vue';
+import { useDebouncedSearch } from '@/composables/useDebouncedSearch';
 import {
+    formatDateWithYear,
     formatDurationClock,
     formatNumber,
-    formatShortDate,
 } from '@/lib/format';
 import { climbCategoryMeta, formatGrade } from '@/lib/segments';
 import { useSports } from '@/lib/sports';
@@ -33,36 +37,21 @@ import type { SegmentCard, SegmentsIndexProps } from '@/types/segments';
 
 const props = defineProps<SegmentsIndexProps>();
 
-const page = usePage();
 const { getSportMeta, sportBadgeClasses } = useSports();
-const {
-    formatDistance,
-    formatElevation,
-    formatPace,
-    formatPace100m,
-    formatSpeed,
-    formatVam,
-} = useUnits();
+const { formatDistance, formatElevation, formatRateForMode, formatVam } =
+    useUnits();
 
-const searchInput = ref<string>(props.filters.search ?? '');
 const isScanning = ref<boolean>(false);
 const togglingStarId = ref<number | null>(null);
-let searchTimer: ReturnType<typeof setTimeout> | null = null;
-
-watch(
-    () => props.filters.search,
-    (next) => {
-        if (next !== searchInput.value) {
-            searchInput.value = next ?? '';
-        }
-    },
+const {
+    searchInput,
+    onSearchInput,
+    clearSearch,
+    cancel: cancelSearch,
+} = useDebouncedSearch(
+    () => props.filters.search ?? '',
+    (query) => applyFilters({ search: query }, true),
 );
-
-onBeforeUnmount(() => {
-    if (searchTimer !== null) {
-        clearTimeout(searchTimer);
-    }
-});
 
 const kindTabs = computed<
     Array<{ value: string; label: string; count: number }>
@@ -91,36 +80,20 @@ const sortOptions = [
     { value: 'distance', label: 'Longest Distance' },
 ] as const;
 
-const sportPills = computed<
-    Array<{ value: string; label: string; accentHex: string | null }>
->(() => {
-    const pills: Array<{
-        value: string;
-        label: string;
-        accentHex: string | null;
-    }> = [{ value: 'all', label: 'All Sports', accentHex: null }];
-
-    for (const sport of props.available_sports ?? []) {
-        pills.push({
-            value: sport.key,
-            label: sport.short_label || sport.label,
-            accentHex: sport.accent_hex,
-        });
-    }
-
-    return pills;
-});
-
 const showCategoryFilters = computed<boolean>(
     () => props.filters.kind === 'all' || props.filters.kind === 'climb',
 );
 
-const hasActiveFilters = computed<boolean>(
+const hasNarrowingFilters = computed<boolean>(
     () =>
         props.filters.kind !== 'all' ||
         props.filters.sport !== 'all' ||
         props.filters.category !== 'all' ||
         props.filters.search.trim() !== '',
+);
+
+const hasActiveFilters = computed<boolean>(
+    () => hasNarrowingFilters.value || props.filters.sort !== 'efforts',
 );
 
 const summaryKpis = computed<
@@ -154,18 +127,6 @@ const summaryKpis = computed<
         accentClass: 'bg-indigo-500',
     },
 ]);
-
-function isSportActive(value: string): boolean {
-    if (value === 'all') {
-        return !props.filters.sport || props.filters.sport === 'all';
-    }
-
-    return (
-        props.filters.sport === value ||
-        (props.filters.sport !== 'all' &&
-            getSportMeta(props.filters.sport).key === value)
-    );
-}
 
 function buildQuery(
     overrides: Partial<{
@@ -231,27 +192,6 @@ function applyFilters(
     });
 }
 
-function onSearchInput(): void {
-    if (searchTimer !== null) {
-        clearTimeout(searchTimer);
-    }
-
-    searchTimer = setTimeout(() => {
-        applyFilters({ search: searchInput.value }, true);
-    }, 300);
-}
-
-function clearSearch(): void {
-    searchInput.value = '';
-
-    if (searchTimer !== null) {
-        clearTimeout(searchTimer);
-        searchTimer = null;
-    }
-
-    applyFilters({ search: '' }, true);
-}
-
 function selectKind(kind: string): void {
     applyFilters({
         kind,
@@ -261,23 +201,20 @@ function selectKind(kind: string): void {
 }
 
 function resetAllFilters(): void {
+    cancelSearch();
     searchInput.value = '';
-
-    if (searchTimer !== null) {
-        clearTimeout(searchTimer);
-        searchTimer = null;
-    }
 
     applyFilters({
         kind: 'all',
         sport: 'all',
         category: 'all',
         search: '',
+        sort: 'efforts',
     });
 }
 
-function selectSport(sport: string): void {
-    applyFilters({ sport });
+function selectSport(sport: string | null): void {
+    applyFilters({ sport: sport ?? 'all' });
 }
 
 function selectCategory(category: string): void {
@@ -302,13 +239,6 @@ function triggerScan(): void {
             onStart: () => {
                 isScanning.value = true;
             },
-            onSuccess: () => {
-                const status = page.props.flash?.status;
-
-                if (status) {
-                    toast.success(status);
-                }
-            },
             onError: () => {
                 toast.error('Failed to scan activities for climbs & segments.');
             },
@@ -332,13 +262,6 @@ function toggleStar(segment: SegmentCard): void {
             onStart: () => {
                 togglingStarId.value = segment.id;
             },
-            onSuccess: () => {
-                const status = page.props.flash?.status;
-
-                if (status) {
-                    toast.success(status);
-                }
-            },
             onError: () => {
                 toast.error('Failed to update starred state.');
             },
@@ -353,34 +276,11 @@ function formatSegmentSpeedOrPace(
     segment: SegmentCard,
     speedMps: number | null,
 ): string {
-    if (segment.metric_mode === 'pace_100m') {
-        return formatPace100m(speedMps);
-    }
-
-    if (segment.metric_mode === 'pace') {
-        return formatPace(speedMps);
-    }
-
-    return formatSpeed(speedMps);
+    return formatRateForMode(speedMps, segment.metric_mode);
 }
 
-function formatDateWithYear(dateStr: string | null): string {
-    if (!dateStr) {
-        return '—';
-    }
-
-    const short = formatShortDate(dateStr);
-    const parsed = new Date(`${dateStr}T00:00:00`);
-
-    if (Number.isNaN(parsed.getTime())) {
-        return short;
-    }
-
-    const currentYear = new Date().getFullYear();
-
-    return parsed.getFullYear() !== currentYear
-        ? `${short} ${parsed.getFullYear()}`
-        : short;
+function formatSegmentDate(dateStr: string | null): string {
+    return formatDateWithYear(dateStr, { omitCurrentYear: true });
 }
 </script>
 
@@ -541,32 +441,23 @@ function formatDateWithYear(dateStr: string | null): string {
 
                 <!-- Sport Pills -->
                 <div class="flex flex-wrap items-center gap-1.5">
+                    <SportFilterPills
+                        :options="available_sports ?? []"
+                        :selected="filters.sport"
+                        all-label="All Sports"
+                        size="md"
+                        label-mode="short"
+                        @select="selectSport"
+                    />
+
                     <button
-                        v-for="pill in sportPills"
-                        :key="pill.value"
+                        v-if="hasActiveFilters"
                         type="button"
-                        class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-mono text-[11px] font-medium transition-colors"
-                        :class="
-                            isSportActive(pill.value)
-                                ? 'border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950'
-                                : 'border-zinc-200/90 bg-white text-zinc-600 hover:border-zinc-300 hover:text-zinc-950 dark:border-zinc-800/90 dark:bg-zinc-900/50 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:text-zinc-100'
-                        "
-                        @click="selectSport(pill.value)"
+                        class="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-zinc-200/90 bg-white px-2.5 py-1.5 font-mono text-[11px] font-medium text-zinc-600 transition-colors hover:border-zinc-300 hover:text-zinc-950 dark:border-zinc-800/90 dark:bg-zinc-900/50 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:text-zinc-100"
+                        @click="resetAllFilters"
                     >
-                        <span
-                            class="size-1.5 rounded-full"
-                            :class="
-                                pill.accentHex
-                                    ? undefined
-                                    : 'bg-zinc-400 dark:bg-zinc-500'
-                            "
-                            :style="
-                                pill.accentHex
-                                    ? { backgroundColor: pill.accentHex }
-                                    : undefined
-                            "
-                        />
-                        <span>{{ pill.label }}</span>
+                        <RotateCcw class="size-3" />
+                        <span>Reset</span>
                     </button>
                 </div>
             </div>
@@ -829,7 +720,7 @@ function formatDateWithYear(dateStr: string | null): string {
                         >
                             {{
                                 segment.last_effort_at
-                                    ? `Last ${formatDateWithYear(segment.last_effort_at)}`
+                                    ? `Last ${formatSegmentDate(segment.last_effort_at)}`
                                     : 'No efforts yet'
                             }}
                         </p>
@@ -854,7 +745,7 @@ function formatDateWithYear(dateStr: string | null): string {
                 No segments or climbs found
             </h2>
             <p class="mt-1.5 max-w-md text-sm text-zinc-500 dark:text-zinc-400">
-                <template v-if="hasActiveFilters">
+                <template v-if="hasNarrowingFilters">
                     Try clearing your filters or search query to view all
                     segments and climbs.
                 </template>
@@ -892,7 +783,7 @@ function formatDateWithYear(dateStr: string | null): string {
                     </span>
                 </button>
                 <button
-                    v-if="hasActiveFilters"
+                    v-if="hasNarrowingFilters"
                     type="button"
                     class="cursor-pointer rounded-lg border border-zinc-200 bg-white px-3.5 py-2 font-mono text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800"
                     @click="resetAllFilters"
@@ -903,18 +794,6 @@ function formatDateWithYear(dateStr: string | null): string {
         </section>
 
         <!-- ODbL Attribution Footer -->
-        <footer
-            class="pt-2 text-right font-mono text-[11px] text-zinc-500 dark:text-zinc-400"
-        >
-            Place names &copy;
-            <a
-                href="https://www.openstreetmap.org/copyright"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="underline decoration-zinc-300 underline-offset-2 transition-colors hover:text-zinc-700 dark:decoration-zinc-700 dark:hover:text-zinc-200"
-            >
-                OpenStreetMap contributors (ODbL)
-            </a>
-        </footer>
+        <OsmAttributionFooter class="pt-2" />
     </div>
 </template>

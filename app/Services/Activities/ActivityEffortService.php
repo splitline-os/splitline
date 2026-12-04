@@ -72,6 +72,10 @@ class ActivityEffortService
         return $this->healthSources ?? app(HealthSourceRegistry::class);
     }
 
+    public const float BANISTER_FACTOR = 0.64;
+
+    public const float BANISTER_EXPONENT = 1.92;
+
     /**
      * Exponentially weighted HR-zone multipliers per minute (Z1–Z5).
      *
@@ -120,12 +124,7 @@ class ActivityEffortService
             ->orderBy('id')
             ->get();
 
-        $defaultZone = $this->healthSources()->applyScope(HeartRateZone::query(), 'heart_rate_zones')
-            ->where('sport', 'DEFAULT')
-            ->first(['max_hr', 'resting_hr']);
-
-        $defaultMaxHr = $defaultZone !== null && $defaultZone->max_hr !== null ? $defaultZone->max_hr : 190;
-        $defaultRestingHr = $defaultZone !== null && $defaultZone->resting_hr !== null ? $defaultZone->resting_hr : 50;
+        [$defaultMaxHr, $defaultRestingHr] = HeartRateZone::defaultBounds($this->healthSources());
 
         /** @var array<string, float> $weeklyTrimp */
         $weeklyTrimp = [];
@@ -264,11 +263,11 @@ class ActivityEffortService
     public function calculateTrimp(Activity $activity, int $maxHr = 190, int $restingHr = 50): ?float
     {
         $zoneSeconds = [
-            1 => $activity->hr_zone_1_seconds ?? 0.0,
-            2 => $activity->hr_zone_2_seconds ?? 0.0,
-            3 => $activity->hr_zone_3_seconds ?? 0.0,
-            4 => $activity->hr_zone_4_seconds ?? 0.0,
-            5 => $activity->hr_zone_5_seconds ?? 0.0,
+            1 => max(0.0, $activity->hr_zone_1_seconds ?? 0.0),
+            2 => max(0.0, $activity->hr_zone_2_seconds ?? 0.0),
+            3 => max(0.0, $activity->hr_zone_3_seconds ?? 0.0),
+            4 => max(0.0, $activity->hr_zone_4_seconds ?? 0.0),
+            5 => max(0.0, $activity->hr_zone_5_seconds ?? 0.0),
         ];
 
         $totalZoneSeconds = array_sum($zoneSeconds);
@@ -288,7 +287,7 @@ class ActivityEffortService
             $hrSpan = max(30, $maxHr - $restingHr);
             $hrr = max(0.05, min(1.0, ($activity->avg_hr - $restingHr) / $hrSpan));
             $durationMinutes = $activity->duration_seconds / 60.0;
-            $banister = $durationMinutes * $hrr * 0.64 * exp(1.92 * $hrr);
+            $banister = $durationMinutes * $hrr * self::BANISTER_FACTOR * exp(self::BANISTER_EXPONENT * $hrr);
 
             return round($banister, 1);
         }

@@ -35,7 +35,10 @@ class GoalController extends Controller
             'is_active' => true,
         ]);
 
-        return back()->with('status', 'Goal created.');
+        $message = 'Goal created.';
+        $this->flashToast('success', $message);
+
+        return back()->with('status', $message);
     }
 
     public function update(UpdateGoalRequest $request, Goal $goal): RedirectResponse
@@ -57,7 +60,10 @@ class GoalController extends Controller
             'year' => $year,
         ]);
 
-        return back()->with('status', 'Goal updated.');
+        $message = 'Goal updated.';
+        $this->flashToast('success', $message);
+
+        return back()->with('status', $message);
     }
 
     public function toggleArchive(Goal $goal): RedirectResponse
@@ -65,13 +71,19 @@ class GoalController extends Controller
         $goal->is_active = ! $goal->is_active;
         $goal->save();
 
-        return back()->with('status', $goal->is_active ? 'Goal restored.' : 'Goal archived.');
+        $message = $goal->is_active ? 'Goal restored.' : 'Goal archived.';
+        $this->flashToast('success', $message);
+
+        return back()->with('status', $message);
     }
 
     public function destroy(Goal $goal): RedirectResponse
     {
         $goal->delete();
 
-        return back()->with('status', 'Goal deleted.');
+        $message = 'Goal deleted.';
+        $this->flashToast('success', $message);
+
+        return back()->with('status', $message);
     }
 }

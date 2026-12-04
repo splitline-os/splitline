@@ -4,6 +4,10 @@ namespace App\Services\Mcp;
 
 use App\Models\Activity;
 use App\Models\HeartRateZone;
+use App\Services\Activities\ActivityDerivedMetricsService;
+use App\Services\Activities\ActivityEffortService;
+use App\Services\Fitness\TrainingLoadService;
+use App\Support\EfficiencyFactor;
 use App\Support\HealthSourceRegistry;
 use App\Support\SportRegistry;
 use Illuminate\Database\Eloquent\Builder;
@@ -33,22 +37,6 @@ class ActivityAggregationService
         'hour',
     ];
 
-    /**
-     * SQL expression mirroring TrainingLoadService::resolveActivityLoad():
-     * TSS (> 0) > Garmin training_load (> 0) > HR-zone hrTSS (ZONE_TSS_PER_HOUR)
-     * > Banister TRIMP fallback (avg_hr > 0 and duration_seconds > 0) scaled by 0.6.
-     *
-     * Expects 4 bound parameters: [$restingHr, $hrSpan, $restingHr, $hrSpan].
-     */
-    private const string EFFECTIVE_LOAD_SQL = 'CASE '
-        .'WHEN activities.tss > 0 THEN ROUND(activities.tss, 1) '
-        .'WHEN activities.training_load > 0 THEN ROUND(activities.training_load, 1) '
-        .'WHEN (COALESCE(activities.hr_zone_1_seconds, 0) + COALESCE(activities.hr_zone_2_seconds, 0) + COALESCE(activities.hr_zone_3_seconds, 0) + COALESCE(activities.hr_zone_4_seconds, 0) + COALESCE(activities.hr_zone_5_seconds, 0)) > 0 '
-        .'THEN ROUND((COALESCE(activities.hr_zone_1_seconds, 0) * 38.0 + COALESCE(activities.hr_zone_2_seconds, 0) * 53.0 + COALESCE(activities.hr_zone_3_seconds, 0) * 71.0 + COALESCE(activities.hr_zone_4_seconds, 0) * 91.0 + COALESCE(activities.hr_zone_5_seconds, 0) * 114.0) / 3600.0, 1) '
-        .'WHEN activities.avg_hr > 0 AND activities.duration_seconds > 0 '
-        .'THEN ROUND(ROUND((CAST(activities.duration_seconds AS REAL) / 60.0) * MAX(0.05, MIN(1.0, (CAST(activities.avg_hr AS REAL) - ?) / ?)) * 0.64 * EXP(1.92 * MAX(0.05, MIN(1.0, (CAST(activities.avg_hr AS REAL) - ?) / ?))), 1) * 0.6, 1) '
-        .'ELSE 0 END';
-
     /** @var array<int, array{key: string, label: string, order: int}> */
     private const array SQLITE_WEEKDAY_MAP = [
         1 => ['key' => 'mon', 'label' => 'Monday', 'order' => 1],
@@ -63,7 +51,28 @@ class ActivityAggregationService
     public function __construct(
         private readonly SportRegistry $sports,
         private readonly HealthSourceRegistry $healthSources,
+        private readonly ActivityDerivedMetricsService $derivedMetrics = new ActivityDerivedMetricsService,
     ) {}
+
+    /**
+     * SQL expression mirroring TrainingLoadService::resolveActivityLoad():
+     * TSS (> 0) > Garmin training_load (> 0) > HR-zone hrTSS (TrainingLoadService::ZONE_TSS_PER_HOUR)
+     * > Banister TRIMP fallback scaled by TrainingLoadService::BANISTER_TRIMP_TO_TSS_SCALE.
+     *
+     * Adds 1e-12 before SQLite ROUND(..., 1) on positive expressions to match PHP's decimal-aware
+     * half-away-from-zero round() on IEEE 754 binary64 representations of exact .x5 ties.
+     *
+     * Expects 12 bound parameters:
+     * [z1, z2, z3, z4, z5, restingHr, hrSpan, banisterFactor, banisterExponent, restingHr, hrSpan, trimpScale].
+     */
+    private const string EFFECTIVE_LOAD_SQL = 'CASE '
+        .'WHEN activities.tss > 0 THEN ROUND(activities.tss + 1e-12, 1) '
+        .'WHEN activities.training_load > 0 THEN ROUND(activities.training_load + 1e-12, 1) '
+        .'WHEN (MAX(0, COALESCE(activities.hr_zone_1_seconds, 0)) + MAX(0, COALESCE(activities.hr_zone_2_seconds, 0)) + MAX(0, COALESCE(activities.hr_zone_3_seconds, 0)) + MAX(0, COALESCE(activities.hr_zone_4_seconds, 0)) + MAX(0, COALESCE(activities.hr_zone_5_seconds, 0))) > 0 '
+        .'THEN ROUND((MAX(0, COALESCE(activities.hr_zone_1_seconds, 0)) * ? + MAX(0, COALESCE(activities.hr_zone_2_seconds, 0)) * ? + MAX(0, COALESCE(activities.hr_zone_3_seconds, 0)) * ? + MAX(0, COALESCE(activities.hr_zone_4_seconds, 0)) * ? + MAX(0, COALESCE(activities.hr_zone_5_seconds, 0)) * ?) / 3600.0 + 1e-12, 1) '
+        .'WHEN activities.avg_hr > 0 AND activities.duration_seconds > 0 '
+        .'THEN ROUND(ROUND((CAST(activities.duration_seconds AS REAL) / 60.0) * MAX(0.05, MIN(1.0, (CAST(activities.avg_hr AS REAL) - ?) / ?)) * ? * EXP(? * MAX(0.05, MIN(1.0, (CAST(activities.avg_hr AS REAL) - ?) / ?))) + 1e-12, 1) * ? + 1e-12, 1) '
+        .'ELSE 0 END';
 
     /**
      * @param  array<string, mixed>  $params
@@ -83,9 +92,23 @@ class ActivityAggregationService
             ? filter_var($params['is_indoor'], FILTER_VALIDATE_BOOL, FILTER_NULL_ON_FAILURE)
             : null;
 
-        [$defaultMaxHr, $defaultRestingHr] = $this->resolveDefaultHeartRateBounds();
+        [$defaultMaxHr, $defaultRestingHr] = HeartRateZone::defaultBounds($this->healthSources);
         $hrSpan = max(30, $defaultMaxHr - $defaultRestingHr);
-        $loadBindings = [$defaultRestingHr, $hrSpan, $defaultRestingHr, $hrSpan];
+        $zoneWeights = TrainingLoadService::ZONE_TSS_PER_HOUR;
+        $loadBindings = [
+            $zoneWeights[1],
+            $zoneWeights[2],
+            $zoneWeights[3],
+            $zoneWeights[4],
+            $zoneWeights[5],
+            $defaultRestingHr,
+            $hrSpan,
+            ActivityEffortService::BANISTER_FACTOR,
+            ActivityEffortService::BANISTER_EXPONENT,
+            $defaultRestingHr,
+            $hrSpan,
+            TrainingLoadService::BANISTER_TRIMP_TO_TSS_SCALE,
+        ];
 
         $groupedBaseQuery = $this->buildFilteredQuery($params, $normalizedSport, $isIndoor, $groupBy === 'gear');
         $totalsBaseQuery = $groupBy === 'gear'
@@ -127,10 +150,10 @@ class ActivityAggregationService
                 'ef_excluded_sessions' => $groupEfExcluded,
                 'avg_efficiency_factor' => $groupAvgEf,
                 'avg_decoupling_pct' => is_numeric($row->avg_decoupling_pct ?? null) ? round((float) $row->avg_decoupling_pct, 2) : null,
-                'polarized_hr_split' => $this->polarizedSplit(
-                    (float) ($row->hr_low_seconds ?? 0.0),
-                    (float) ($row->hr_moderate_seconds ?? 0.0),
-                    (float) ($row->hr_high_seconds ?? 0.0),
+                'polarized_hr_split' => $this->derivedMetrics->polarizedHrSplitFromBuckets(
+                    lowSeconds: (float) ($row->hr_low_seconds ?? 0.0),
+                    moderateSeconds: (float) ($row->hr_moderate_seconds ?? 0.0),
+                    highSeconds: (float) ($row->hr_high_seconds ?? 0.0),
                 ),
             ];
         }
@@ -165,10 +188,10 @@ class ActivityAggregationService
             'ef_basis' => $dominantEfBasis,
             'avg_efficiency_factor' => $totalsAvgEf,
             'avg_decoupling_pct' => is_numeric($totalsRow->avg_decoupling_pct ?? null) ? round((float) $totalsRow->avg_decoupling_pct, 2) : null,
-            'polarized_hr_split' => $this->polarizedSplit(
-                (float) ($totalsRow->hr_low_seconds ?? 0.0),
-                (float) ($totalsRow->hr_moderate_seconds ?? 0.0),
-                (float) ($totalsRow->hr_high_seconds ?? 0.0),
+            'polarized_hr_split' => $this->derivedMetrics->polarizedHrSplitFromBuckets(
+                lowSeconds: (float) ($totalsRow->hr_low_seconds ?? 0.0),
+                moderateSeconds: (float) ($totalsRow->hr_moderate_seconds ?? 0.0),
+                highSeconds: (float) ($totalsRow->hr_high_seconds ?? 0.0),
             ),
         ];
 
@@ -192,7 +215,7 @@ class ActivityAggregationService
     }
 
     /**
-     * @param  list<int>  $loadBindings
+     * @param  list<int|float>  $loadBindings
      */
     private function applyAggregationSelects(QueryBuilder $query, array $loadBindings): QueryBuilder
     {
@@ -211,29 +234,9 @@ class ActivityAggregationService
             ->selectRaw("COUNT(CASE WHEN activity_derived_metrics.decoupling_metric IN ('speed', 'gap') AND activity_derived_metrics.efficiency_factor > 0 THEN 1 END) as ef_speed_count")
             ->selectRaw("AVG(CASE WHEN activity_derived_metrics.decoupling_metric IN ('speed', 'gap') AND activity_derived_metrics.efficiency_factor > 0 THEN activity_derived_metrics.efficiency_factor END) as avg_ef_speed")
             ->selectRaw('AVG(activity_derived_metrics.decoupling_pct) as avg_decoupling_pct')
-            ->selectRaw('COALESCE(SUM(COALESCE(activities.hr_zone_1_seconds, 0) + COALESCE(activities.hr_zone_2_seconds, 0)), 0) as hr_low_seconds')
-            ->selectRaw('COALESCE(SUM(COALESCE(activities.hr_zone_3_seconds, 0)), 0) as hr_moderate_seconds')
-            ->selectRaw('COALESCE(SUM(COALESCE(activities.hr_zone_4_seconds, 0) + COALESCE(activities.hr_zone_5_seconds, 0)), 0) as hr_high_seconds');
-    }
-
-    /**
-     * @return array{0: int, 1: int}
-     */
-    private function resolveDefaultHeartRateBounds(): array
-    {
-        $defaultZone = $this->healthSources
-            ->applyScope(HeartRateZone::query(), 'heart_rate_zones')
-            ->where('sport', 'DEFAULT')
-            ->first(['max_hr', 'resting_hr']);
-
-        $maxHr = ($defaultZone !== null && $defaultZone->max_hr !== null && $defaultZone->max_hr > 0)
-            ? $defaultZone->max_hr
-            : 190;
-        $restingHr = ($defaultZone !== null && $defaultZone->resting_hr !== null && $defaultZone->resting_hr > 0)
-            ? $defaultZone->resting_hr
-            : 50;
-
-        return [$maxHr, $restingHr];
+            ->selectRaw('COALESCE(SUM(MAX(0, COALESCE(activities.hr_zone_1_seconds, 0)) + MAX(0, COALESCE(activities.hr_zone_2_seconds, 0))), 0) as hr_low_seconds')
+            ->selectRaw('COALESCE(SUM(MAX(0, COALESCE(activities.hr_zone_3_seconds, 0))), 0) as hr_moderate_seconds')
+            ->selectRaw('COALESCE(SUM(MAX(0, COALESCE(activities.hr_zone_4_seconds, 0)) + MAX(0, COALESCE(activities.hr_zone_5_seconds, 0))), 0) as hr_high_seconds');
     }
 
     /**
@@ -316,20 +319,21 @@ class ActivityAggregationService
     {
         $powerCount = (int) ($row->ef_power_count ?? 0);
         $speedCount = (int) ($row->ef_speed_count ?? 0);
+        $dominant = EfficiencyFactor::dominantFromCounts($powerCount, $speedCount);
 
-        if ($powerCount === 0 && $speedCount === 0) {
+        if ($dominant === null) {
             return [null, null, 0];
         }
 
-        if ($powerCount >= $speedCount) {
+        if ($dominant === EfficiencyFactor::BASIS_POWER) {
             $avg = is_numeric($row->avg_ef_power ?? null) ? round((float) $row->avg_ef_power, 3) : null;
 
-            return ['power', $avg, $speedCount];
+            return [EfficiencyFactor::BASIS_POWER, $avg, $speedCount];
         }
 
         $avg = is_numeric($row->avg_ef_speed ?? null) ? round((float) $row->avg_ef_speed, 3) : null;
 
-        return ['speed', $avg, $powerCount];
+        return [EfficiencyFactor::BASIS_SPEED, $avg, $powerCount];
     }
 
     /**
@@ -405,27 +409,5 @@ class ActivityAggregationService
         $label = (string) ($row->group_label ?? $key);
 
         return [$key, $label, $key];
-    }
-
-    /**
-     * @return array{hr_low_pct: ?float, hr_moderate_pct: ?float, hr_high_pct: ?float}
-     */
-    private function polarizedSplit(float $low, float $moderate, float $high): array
-    {
-        $total = $low + $moderate + $high;
-
-        if ($total <= 0.0) {
-            return [
-                'hr_low_pct' => null,
-                'hr_moderate_pct' => null,
-                'hr_high_pct' => null,
-            ];
-        }
-
-        return [
-            'hr_low_pct' => round(($low / $total) * 100.0, 1),
-            'hr_moderate_pct' => round(($moderate / $total) * 100.0, 1),
-            'hr_high_pct' => round(($high / $total) * 100.0, 1),
-        ];
     }
 }

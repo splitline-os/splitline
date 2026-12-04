@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ChevronDown, Download, FileArchive, MapPin } from '@lucide/vue';
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, ref } from 'vue';
+import { useDismissable } from '@/composables/useDismissable';
 import { gpx, original } from '@/routes/activities/export';
 
 const props = defineProps<{
@@ -34,37 +35,11 @@ function closeMenu(): void {
     isOpen.value = false;
 }
 
-function handlePointerDown(event: PointerEvent): void {
-    if (!isOpen.value) {
-        return;
-    }
-
-    const target = event.target;
-
-    if (
-        containerRef.value &&
-        target instanceof Node &&
-        !containerRef.value.contains(target)
-    ) {
-        closeMenu();
-    }
-}
-
-function handleKeyDown(event: KeyboardEvent): void {
-    if (event.key === 'Escape' && isOpen.value) {
-        closeMenu();
-        triggerButtonRef.value?.focus();
-    }
-}
-
-onMounted(() => {
-    document.addEventListener('pointerdown', handlePointerDown);
-    document.addEventListener('keydown', handleKeyDown);
-});
-
-onUnmounted(() => {
-    document.removeEventListener('pointerdown', handlePointerDown);
-    document.removeEventListener('keydown', handleKeyDown);
+useDismissable({
+    isOpen,
+    containers: containerRef,
+    onDismiss: closeMenu,
+    restoreFocusTo: triggerButtonRef,
 });
 </script>
 

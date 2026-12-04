@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Head, Link, router, useForm, usePage } from '@inertiajs/vue3';
+import { Head, Link, router, useForm } from '@inertiajs/vue3';
 import {
     ArrowLeft,
     Check,
@@ -19,17 +19,22 @@ import type { EChartsOption } from 'echarts';
 import { computed, nextTick, ref, watch } from 'vue';
 import { toast } from 'vue-sonner';
 import InfoPopover from '@/components/InfoPopover.vue';
+import InlineConfirmButton from '@/components/InlineConfirmButton.vue';
+import OsmAttributionFooter from '@/components/OsmAttributionFooter.vue';
 import BaseChart, {
     type ChartPointClickPayload,
 } from '@/components/charts/BaseChart.vue';
 import ActivityMap from '@/components/maps/ActivityMap.vue';
 import SportFilterPills from '@/components/SportFilterPills.vue';
 import { useChartTheme } from '@/composables/useChartTheme';
+import { rankBadgeClass, windPillClass } from '@/lib/badges';
 import {
+    formatDateWithYear,
     formatDurationClock,
     formatNumber,
     formatShortDate,
 } from '@/lib/format';
+import { escapeHtml } from '@/lib/html';
 import { climbCategoryMeta, formatGrade } from '@/lib/segments';
 import { useSports } from '@/lib/sports';
 import { distanceFromMeters, elevationFromMeters, useUnits } from '@/lib/units';
@@ -44,7 +49,6 @@ import type { SegmentShowProps } from '@/types/segments';
 
 const props = defineProps<SegmentShowProps>();
 
-const page = usePage();
 const theme = useChartTheme();
 const { getSportMeta, sportBadgeClasses } = useSports();
 const {
@@ -54,9 +58,7 @@ const {
     vamUnit,
     formatDistance,
     formatElevation,
-    formatPace,
-    formatPace100m,
-    formatSpeed,
+    formatRateForMode,
     formatSpeedKmh,
     formatTemp,
     formatVam,
@@ -146,7 +148,6 @@ function submitRename(): void {
         preserveScroll: true,
         onSuccess: () => {
             isEditingName.value = false;
-            toast.success(page.props.flash?.status ?? 'Segment name updated.');
         },
     });
 }
@@ -157,10 +158,6 @@ function resetAutoName(): void {
         preserveScroll: true,
         onSuccess: () => {
             isEditingName.value = false;
-            toast.success(
-                page.props.flash?.status ??
-                    'Segment name reset to auto-detected name.',
-            );
         },
     });
 }
@@ -178,9 +175,6 @@ function toggleStar(): void {
             onStart: () => {
                 isTogglingStar.value = true;
             },
-            onSuccess: () => {
-                toast.success(page.props.flash?.status ?? 'Segment updated.');
-            },
             onFinish: () => {
                 isTogglingStar.value = false;
             },
@@ -196,9 +190,6 @@ function confirmDeleteSegment(): void {
     router.delete(destroySegment.url(props.segment.id), {
         onStart: () => {
             isDeleting.value = true;
-        },
-        onSuccess: () => {
-            toast.success(page.props.flash?.status ?? 'Segment deleted.');
         },
         onError: () => {
             toast.error('Failed to delete segment.');
@@ -282,30 +273,7 @@ const hasAnyWeather = computed<boolean>(() =>
 );
 
 function formatMetricSpeedOrPace(speedMps: number | null): string {
-    if (props.segment.metric_mode === 'pace_100m') {
-        return formatPace100m(speedMps);
-    }
-
-    if (props.segment.metric_mode === 'pace') {
-        return formatPace(speedMps);
-    }
-
-    return formatSpeed(speedMps);
-}
-
-function formatDateWithYear(dateStr: string | null): string {
-    if (!dateStr) {
-        return '—';
-    }
-
-    const short = formatShortDate(dateStr);
-    const parsed = new Date(`${dateStr}T00:00:00`);
-
-    if (Number.isNaN(parsed.getTime())) {
-        return short;
-    }
-
-    return `${short} ${parsed.getFullYear()}`;
+    return formatRateForMode(speedMps, props.segment.metric_mode);
 }
 
 function formatDeltaPr(seconds: number): string {
@@ -314,46 +282,6 @@ function formatDeltaPr(seconds: number): string {
     }
 
     return `+${formatDurationClock(Math.abs(seconds))}`;
-}
-
-function rankBadgeClass(rank: number): string {
-    if (rank === 1) {
-        return 'border-amber-500/40 bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300';
-    }
-
-    if (rank === 2) {
-        return 'border-zinc-300 bg-zinc-100 text-zinc-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300';
-    }
-
-    if (rank === 3) {
-        return 'border-orange-500/35 bg-orange-50 text-orange-700 dark:bg-orange-500/15 dark:text-orange-300';
-    }
-
-    return 'border-zinc-200/80 bg-zinc-50 text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400';
-}
-
-function windPillClass(
-    label: 'Headwind' | 'Tailwind' | 'Crosswind' | 'Calm',
-): string {
-    switch (label) {
-        case 'Headwind':
-            return 'border-rose-500/25 bg-rose-500/10 text-rose-700 dark:text-rose-300';
-        case 'Tailwind':
-            return 'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300';
-        case 'Crosswind':
-            return 'border-amber-500/25 bg-amber-500/10 text-amber-700 dark:text-amber-300';
-        default:
-            return 'border-zinc-300/70 bg-zinc-100/80 text-zinc-600 dark:border-zinc-700 dark:bg-zinc-800/70 dark:text-zinc-300';
-    }
-}
-
-function escapeHtml(raw: string): string {
-    return raw
-        .replace(/&/g, '&amp;')
-        .replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;')
-        .replace(/"/g, '&quot;')
-        .replace(/'/g, '&#39;');
 }
 
 const elevationProfileOption = computed<EChartsOption>(() => {
@@ -378,8 +306,10 @@ const elevationProfileOption = computed<EChartsOption>(() => {
         tooltip: {
             trigger: 'axis',
             formatter: (params: unknown) => {
-                const list = Array.isArray(params) ? params : [params];
-                const first = list[0] as { dataIndex?: number } | undefined;
+                const list = theme.normalizeTooltipParams<{
+                    dataIndex?: number;
+                }>(params);
+                const first = list[0];
                 const idx = first?.dataIndex;
 
                 if (idx === undefined || !rows[idx]) {
@@ -406,36 +336,22 @@ const elevationProfileOption = computed<EChartsOption>(() => {
             name: distanceUnit.value,
             nameLocation: 'middle',
             nameGap: 18,
-            nameTextStyle: {
-                color: theme.mutedColor.value,
-                fontFamily: theme.fontFamilyMono,
-                fontSize: 10,
-            },
+            nameTextStyle: theme.axisLabelStyle({ fontSize: 10 }),
             axisLine: { lineStyle: { color: theme.gridLineColor.value } },
-            splitLine: { show: false },
-            axisLabel: {
-                color: theme.mutedColor.value,
-                fontFamily: theme.fontFamilyMono,
-                fontSize: 10,
-            },
+            splitLine: theme.splitLineStyle({ show: false }),
+            axisLabel: theme.axisLabelStyle({ fontSize: 10 }),
         },
         yAxis: {
             type: 'value',
             scale: true,
             name: elevationUnit.value,
             nameGap: 12,
-            nameTextStyle: {
-                color: theme.mutedColor.value,
-                fontFamily: theme.fontFamilyMono,
+            nameTextStyle: theme.axisLabelStyle({
                 fontSize: 10,
                 align: 'left',
-            },
-            splitLine: { lineStyle: { color: theme.gridLineColor.value } },
-            axisLabel: {
-                color: theme.mutedColor.value,
-                fontFamily: theme.fontFamilyMono,
-                fontSize: 10,
-            },
+            }),
+            splitLine: theme.splitLineStyle(),
+            axisLabel: theme.axisLabelStyle({ fontSize: 10 }),
         },
         series: [
             {
@@ -505,24 +421,14 @@ const progressionOption = computed<EChartsOption>(() => {
             bottom: 12,
             containLabel: true,
         },
-        legend: {
-            top: 0,
-            left: 0,
-            padding: [0, 0, 0, 0],
-            icon: 'roundRect',
-            itemWidth: 10,
-            itemHeight: 6,
-            textStyle: {
-                color: theme.mutedColor.value,
-                fontFamily: theme.fontFamilyMono,
-                fontSize: 11,
-            },
-        },
+        legend: theme.baseLegend(),
         tooltip: {
             trigger: 'axis',
             formatter: (params: unknown) => {
-                const list = Array.isArray(params) ? params : [params];
-                const first = list[0] as { dataIndex?: number } | undefined;
+                const list = theme.normalizeTooltipParams<{
+                    dataIndex?: number;
+                }>(params);
+                const first = list[0];
                 const idx = first?.dataIndex;
 
                 if (idx === undefined || !rows[idx]) {
@@ -570,11 +476,7 @@ const progressionOption = computed<EChartsOption>(() => {
             data: labels,
             axisLine: { lineStyle: { color: theme.gridLineColor.value } },
             axisTick: { show: false },
-            axisLabel: {
-                color: theme.mutedColor.value,
-                fontFamily: theme.fontFamilyMono,
-                fontSize: 10,
-            },
+            axisLabel: theme.axisLabelStyle({ fontSize: 10 }),
         },
         yAxis: [
             {
@@ -583,19 +485,15 @@ const progressionOption = computed<EChartsOption>(() => {
                 scale: true,
                 name: 'Time (faster ↑)',
                 nameGap: 14,
-                nameTextStyle: {
-                    color: theme.mutedColor.value,
-                    fontFamily: theme.fontFamilyMono,
+                nameTextStyle: theme.axisLabelStyle({
                     fontSize: 10,
                     align: 'left',
-                },
-                splitLine: { lineStyle: { color: theme.gridLineColor.value } },
-                axisLabel: {
-                    color: theme.mutedColor.value,
-                    fontFamily: theme.fontFamilyMono,
+                }),
+                splitLine: theme.splitLineStyle(),
+                axisLabel: theme.axisLabelStyle({
                     fontSize: 10,
                     formatter: (val: number) => formatDurationClock(val),
-                },
+                }),
             },
             ...(hasVam
                 ? [
@@ -604,18 +502,16 @@ const progressionOption = computed<EChartsOption>(() => {
                           scale: true,
                           name: `VAM (${vamUnit.value})`,
                           nameGap: 14,
-                          nameTextStyle: {
+                          nameTextStyle: theme.axisLabelStyle({
                               color: '#f59e0b',
-                              fontFamily: theme.fontFamilyMono,
                               fontSize: 10,
                               align: 'right' as const,
-                          },
-                          splitLine: { show: false },
-                          axisLabel: {
+                          }),
+                          splitLine: theme.splitLineStyle({ show: false }),
+                          axisLabel: theme.axisLabelStyle({
                               color: '#f59e0b',
-                              fontFamily: theme.fontFamilyMono,
                               fontSize: 10,
-                          },
+                          }),
                       },
                   ]
                 : []),
@@ -768,31 +664,15 @@ function onProgressionClick(payload: ChartPointClickPayload): void {
                                 <Trash2 class="size-3.5" />
                             </button>
                         </template>
-                        <div
+                        <InlineConfirmButton
                             v-else
-                            class="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/35 bg-rose-500/10 px-2.5 py-1"
-                        >
-                            <span
-                                class="font-mono text-[11px] font-medium text-rose-700 dark:text-rose-300"
-                            >
-                                Delete?
-                            </span>
-                            <button
-                                type="button"
-                                :disabled="isDeleting"
-                                class="cursor-pointer rounded bg-rose-600 px-2 py-0.5 font-mono text-[10px] font-medium text-white hover:bg-rose-700 disabled:opacity-60"
-                                @click="confirmDeleteSegment"
-                            >
-                                {{ isDeleting ? 'Deleting...' : 'Confirm' }}
-                            </button>
-                            <button
-                                type="button"
-                                class="cursor-pointer rounded px-1.5 py-0.5 font-mono text-[10px] text-zinc-600 hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-zinc-100"
-                                @click="confirmingDelete = false"
-                            >
-                                Cancel
-                            </button>
-                        </div>
+                            prompt="Delete?"
+                            :busy="isDeleting"
+                            busy-label="Deleting..."
+                            framed
+                            @confirm="confirmDeleteSegment"
+                            @cancel="confirmingDelete = false"
+                        />
                     </div>
 
                     <p
@@ -1375,18 +1255,6 @@ function onProgressionClick(payload: ChartPointClickPayload): void {
         </section>
 
         <!-- ODbL Attribution Footer -->
-        <footer
-            class="pt-2 text-right font-mono text-[11px] text-zinc-500 dark:text-zinc-400"
-        >
-            Place names &copy;
-            <a
-                href="https://www.openstreetmap.org/copyright"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="underline decoration-zinc-300 underline-offset-2 transition-colors hover:text-zinc-700 dark:decoration-zinc-700 dark:hover:text-zinc-200"
-            >
-                OpenStreetMap contributors (ODbL)
-            </a>
-        </footer>
+        <OsmAttributionFooter class="pt-2" />
     </div>
 </template>

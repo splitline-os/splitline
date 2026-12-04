@@ -306,7 +306,7 @@ class DateWindowResolver
         ];
     }
 
-    public function parseDate(?string $value, ?DateTimeZone $timezone = null): ?CarbonImmutable
+    public function parseDate(?string $value, DateTimeZone|string|null $timezone = null): ?CarbonImmutable
     {
         if ($value === null) {
             return null;

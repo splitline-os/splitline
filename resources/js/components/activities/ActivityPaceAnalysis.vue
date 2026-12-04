@@ -41,7 +41,6 @@ const {
     isImperial,
     distanceUnit,
     elevationUnit,
-    paceUnit,
     speedUnit,
     formatDistance,
     formatElevation,
@@ -340,7 +339,6 @@ const chartOption = computed<EChartsOption>(() => {
     const activeUnits = units.value;
     const distUnit = distanceUnit.value;
     const elevUnit = elevationUnit.value;
-    const activePaceUnit = paceUnit.value;
     const activeSpeedUnit = speedUnit.value;
     const paceMinFloor = isImperial.value ? 180 : 120;
     const pacePadTop = isImperial.value ? 45 : 35;
@@ -618,11 +616,7 @@ const chartOption = computed<EChartsOption>(() => {
                     ...axisLabelStyle,
                     formatter: (val: number) => {
                         if (props.usesPace) {
-                            const total = Math.round(val);
-                            const mins = Math.floor(total / 60);
-                            const secs = total % 60;
-
-                            return `${mins}:${String(secs).padStart(2, '0')} ${activePaceUnit}`;
+                            return formatPaceSeconds(val, activeUnits);
                         }
 
                         return `${Math.round(val)} ${activeSpeedUnit}`;

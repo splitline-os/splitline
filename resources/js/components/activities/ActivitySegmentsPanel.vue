@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Link, useForm, usePage } from '@inertiajs/vue3';
+import { Link, useForm } from '@inertiajs/vue3';
 import {
     ChevronDown,
     ChevronUp,
@@ -14,7 +14,10 @@ import {
 } from '@lucide/vue';
 import { computed, ref, watch } from 'vue';
 import { toast } from 'vue-sonner';
+import OsmAttributionFooter from '@/components/OsmAttributionFooter.vue';
+import { rankBadgeClass } from '@/lib/badges';
 import { formatDurationClock } from '@/lib/format';
+import { haversineMeters } from '@/lib/geo';
 import { climbCategoryMeta, formatGrade } from '@/lib/segments';
 import { useUnits } from '@/lib/units';
 import { show as showSegment, store as storeSegment } from '@/routes/segments';
@@ -44,7 +47,6 @@ const emit = defineEmits<{
     selectRange: [range: HighlightRange | null];
 }>();
 
-const page = usePage();
 const {
     isImperial,
     formatDistance,
@@ -60,28 +62,6 @@ interface GnssEntry {
     distance: number;
     time: number;
     altitude: number | null;
-}
-
-const EARTH_RADIUS_METERS = 6371000;
-
-function haversineMeters(
-    lat1: number,
-    lng1: number,
-    lat2: number,
-    lng2: number,
-): number {
-    const phi1 = (lat1 * Math.PI) / 180;
-    const phi2 = (lat2 * Math.PI) / 180;
-    const dPhi = ((lat2 - lat1) * Math.PI) / 180;
-    const dLambda = ((lng2 - lng1) * Math.PI) / 180;
-    const a =
-        Math.sin(dPhi / 2) * Math.sin(dPhi / 2) +
-        Math.cos(phi1) *
-            Math.cos(phi2) *
-            Math.sin(dLambda / 2) *
-            Math.sin(dLambda / 2);
-
-    return 2 * EARTH_RADIUS_METERS * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
 const gnssEntries = computed<GnssEntry[]>(() => {
@@ -340,9 +320,6 @@ function submitCustomSegment(): void {
         onSuccess: () => {
             creatorOpen.value = false;
             emit('selectRange', null);
-            toast.success(
-                page.props.flash?.status ?? 'Custom segment created.',
-            );
         },
         onError: () => {
             toast.error('Please adjust the segment bounds and try again.');
@@ -401,22 +378,6 @@ function formatEffortSpeedOrPace(speedMps: number | null): string {
     }
 
     return props.usesPace ? formatPace(speedMps) : formatSpeed(speedMps);
-}
-
-function rankBadgeClass(rank: number | null): string {
-    if (rank === 1) {
-        return 'border-amber-500/40 bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300';
-    }
-
-    if (rank === 2) {
-        return 'border-zinc-300 bg-zinc-100 text-zinc-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-300';
-    }
-
-    if (rank === 3) {
-        return 'border-orange-500/35 bg-orange-50 text-orange-700 dark:bg-orange-500/15 dark:text-orange-300';
-    }
-
-    return 'border-zinc-200/80 bg-zinc-50 text-zinc-500 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400';
 }
 </script>
 
@@ -925,19 +886,6 @@ function rankBadgeClass(rank: number | null): string {
         </section>
 
         <!-- ODbL Place Naming Attribution -->
-        <p
-            v-if="hasOsmAttribution"
-            class="text-right font-mono text-[11px] text-zinc-500 dark:text-zinc-400"
-        >
-            Place names &copy;
-            <a
-                href="https://www.openstreetmap.org/copyright"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="underline decoration-zinc-300 underline-offset-2 transition-colors hover:text-zinc-700 dark:decoration-zinc-700 dark:hover:text-zinc-200"
-            >
-                OpenStreetMap contributors (ODbL)
-            </a>
-        </p>
+        <OsmAttributionFooter :show="hasOsmAttribution" />
     </div>
 </template>

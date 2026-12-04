@@ -55,6 +55,8 @@ class SyncController extends Controller
             ], 202);
         }
 
+        $this->flashToast('success', $message);
+
         return back()->with('syncStatus', $message);
     }
 
@@ -131,6 +133,8 @@ class SyncController extends Controller
             ], 202);
         }
 
+        $this->flashToast('success', $message);
+
         return back()->with('syncStatus', $message);
     }
 
@@ -184,6 +188,8 @@ class SyncController extends Controller
             ], $queued['total'] > 0 ? 202 : 200);
         }
 
+        $this->flashToast($queued['total'] > 0 ? 'success' : 'info', $message);
+
         return back()->with('syncStatus', $message);
     }
 
@@ -212,6 +218,8 @@ class SyncController extends Controller
             ], 422);
         }
 
+        $this->flashToast('error', $message);
+
         return back()->with('syncStatus', $message);
     }
 
@@ -226,6 +234,8 @@ class SyncController extends Controller
                 ...$this->buildStatusPayload($runningRun),
             ]);
         }
+
+        $this->flashToast('info', $notice);
 
         return back()->with('syncStatus', $notice);
     }

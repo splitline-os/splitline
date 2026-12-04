@@ -91,7 +91,7 @@ class AthleteStateService
             end: $selectedDateStr,
         );
 
-        [$defaultMaxHr, $defaultRestingHr] = $this->resolveDefaultHeartRateBounds();
+        [$defaultMaxHr, $defaultRestingHr] = HeartRateZone::defaultBounds($this->healthSources);
 
         $rolling7d = $this->rollingActivitySummary($selectedDate->subDays(6), $selectedDate, $defaultMaxHr, $defaultRestingHr);
         $rolling28d = $this->rollingActivitySummary($selectedDate->subDays(27), $selectedDate, $defaultMaxHr, $defaultRestingHr);
@@ -346,24 +346,6 @@ class AthleteStateService
     }
 
     /**
-     * @return array{0: int, 1: int}
-     */
-    private function resolveDefaultHeartRateBounds(): array
-    {
-        $defaultZone = $this->healthSources->applyScope(HeartRateZone::query(), 'heart_rate_zones')
-            ->where('sport', 'DEFAULT')
-            ->first(['max_hr', 'resting_hr']);
-        $defaultMaxHr = ($defaultZone !== null && $defaultZone->max_hr !== null && $defaultZone->max_hr > 0)
-            ? $defaultZone->max_hr
-            : 190;
-        $defaultRestingHr = ($defaultZone !== null && $defaultZone->resting_hr !== null && $defaultZone->resting_hr > 0)
-            ? $defaultZone->resting_hr
-            : 50;
-
-        return [$defaultMaxHr, $defaultRestingHr];
-    }
-
-    /**
      * @return array<string, mixed>
      */
     private function rollingActivitySummary(
@@ -414,21 +396,13 @@ class AthleteStateService
             $z5 += max(0.0, (float) ($activity->hr_zone_5_seconds ?? 0.0));
         }
 
-        $zoneActivity = (new Activity)->setRawAttributes([
-            'hr_zone_1_seconds' => $z1,
-            'hr_zone_2_seconds' => $z2,
-            'hr_zone_3_seconds' => $z3,
-            'hr_zone_4_seconds' => $z4,
-            'hr_zone_5_seconds' => $z5,
-        ]);
-
         return [
             'activity_count' => $activities->count(),
             'distance_km' => round($distanceMeters / 1000.0, 2),
             'duration_hours' => round($durationSeconds / 3600.0, 2),
             'elevation_m' => round($elevation, 1),
             'load' => round($load, 1),
-            'polarized_hr_split' => $this->derivedMetrics->polarizedHrSplit($zoneActivity),
+            'polarized_hr_split' => $this->derivedMetrics->polarizedHrSplitFromZones($z1, $z2, $z3, $z4, $z5),
         ];
     }
 

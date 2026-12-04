@@ -7,6 +7,7 @@ use App\Jobs\SyncActivityWeatherJob;
 use App\Models\Activity;
 use App\Models\SyncRun;
 use App\Services\Ingestion\TelemetryPersistenceService;
+use App\Support\AppSettings;
 use Carbon\CarbonImmutable;
 use Closure;
 use Illuminate\Support\Facades\DB;
@@ -45,7 +46,13 @@ class GarminSyncService
     public function __construct(
         private readonly GarminPersonalProvider $provider,
         private readonly TelemetryPersistenceService $persistence,
+        private readonly ?AppSettings $settings = null,
     ) {}
+
+    private function settings(): AppSettings
+    {
+        return $this->settings ?? app(AppSettings::class);
+    }
 
     public static function isConfigured(): bool
     {
@@ -1047,9 +1054,7 @@ class GarminSyncService
 
     private function timezone(): string
     {
-        $timezone = config('app.display_timezone', 'UTC');
-
-        return is_string($timezone) && $timezone !== '' ? $timezone : 'UTC';
+        return $this->settings()->displayTimezone();
     }
 
     private function today(): CarbonImmutable

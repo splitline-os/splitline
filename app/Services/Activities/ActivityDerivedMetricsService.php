@@ -184,13 +184,35 @@ class ActivityDerivedMetricsService
      */
     public function polarizedHrSplit(Activity $activity): array
     {
-        $z1 = max(0.0, (float) ($activity->hr_zone_1_seconds ?? 0.0));
-        $z2 = max(0.0, (float) ($activity->hr_zone_2_seconds ?? 0.0));
-        $z3 = max(0.0, (float) ($activity->hr_zone_3_seconds ?? 0.0));
-        $z4 = max(0.0, (float) ($activity->hr_zone_4_seconds ?? 0.0));
-        $z5 = max(0.0, (float) ($activity->hr_zone_5_seconds ?? 0.0));
+        return $this->polarizedHrSplitFromZones(
+            $activity->hr_zone_1_seconds,
+            $activity->hr_zone_2_seconds,
+            $activity->hr_zone_3_seconds,
+            $activity->hr_zone_4_seconds,
+            $activity->hr_zone_5_seconds,
+        );
+    }
 
-        $total = $z1 + $z2 + $z3 + $z4 + $z5;
+    /**
+     * Compute the polarized heart-rate split (Low Z1-Z2 / Moderate Z3 / High Z4-Z5) percentages
+     * directly from individual HR zone durations (in seconds).
+     *
+     * @return array{hr_low_pct: ?float, hr_moderate_pct: ?float, hr_high_pct: ?float}
+     */
+    public function polarizedHrSplitFromZones(
+        ?float $z1,
+        ?float $z2,
+        ?float $z3,
+        ?float $z4,
+        ?float $z5,
+    ): array {
+        $zone1 = max(0.0, $z1 ?? 0.0);
+        $zone2 = max(0.0, $z2 ?? 0.0);
+        $zone3 = max(0.0, $z3 ?? 0.0);
+        $zone4 = max(0.0, $z4 ?? 0.0);
+        $zone5 = max(0.0, $z5 ?? 0.0);
+
+        $total = $zone1 + $zone2 + $zone3 + $zone4 + $zone5;
 
         if ($total <= 0.0) {
             return [
@@ -201,10 +223,30 @@ class ActivityDerivedMetricsService
         }
 
         return [
-            'hr_low_pct' => round((($z1 + $z2) / $total) * 100.0, 1),
-            'hr_moderate_pct' => round(($z3 / $total) * 100.0, 1),
-            'hr_high_pct' => round((($z4 + $z5) / $total) * 100.0, 1),
+            'hr_low_pct' => round((($zone1 + $zone2) / $total) * 100.0, 1),
+            'hr_moderate_pct' => round(($zone3 / $total) * 100.0, 1),
+            'hr_high_pct' => round((($zone4 + $zone5) / $total) * 100.0, 1),
         ];
+    }
+
+    /**
+     * Compute the polarized heart-rate split from pre-summed Low (Z1-Z2), Moderate (Z3),
+     * and High (Z4-Z5) duration buckets (in seconds).
+     *
+     * @return array{hr_low_pct: ?float, hr_moderate_pct: ?float, hr_high_pct: ?float}
+     */
+    public function polarizedHrSplitFromBuckets(
+        float $lowSeconds,
+        float $moderateSeconds,
+        float $highSeconds,
+    ): array {
+        return $this->polarizedHrSplitFromZones(
+            $lowSeconds,
+            0.0,
+            $moderateSeconds,
+            $highSeconds,
+            0.0,
+        );
     }
 
     /**

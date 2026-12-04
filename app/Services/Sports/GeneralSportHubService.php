@@ -3,9 +3,12 @@
 namespace App\Services\Sports;
 
 use App\Models\Activity;
+use App\Services\Fitness\TrainingLoadService;
 use App\Services\Goals\GoalProgressService;
+use App\Support\AppSettings;
 use App\Support\DateWindowResolver;
 use App\Support\SportRegistry;
+use App\Support\TrainingZones;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
@@ -23,24 +26,21 @@ class GeneralSportHubService
     /** @var list<string> */
     private const array VALID_ZONE_RANGES = ['30d', '90d', 'all', 'custom'];
 
-    /** @var array<int, string> */
-    private const array HR_ZONE_LABELS = [
-        1 => 'Warm Up',
-        2 => 'Easy',
-        3 => 'Aerobic',
-        4 => 'Threshold',
-        5 => 'Maximum',
-    ];
-
     public function __construct(
         private readonly SportRegistry $sports,
         private readonly GoalProgressService $goalProgressService,
         private readonly ?DateWindowResolver $dateWindows = null,
+        private readonly ?AppSettings $settings = null,
     ) {}
 
     private function dateWindowResolver(): DateWindowResolver
     {
         return $this->dateWindows ?? app(DateWindowResolver::class);
+    }
+
+    private function settings(): AppSettings
+    {
+        return $this->settings ?? app(AppSettings::class);
     }
 
     /**
@@ -152,9 +152,7 @@ class GeneralSportHubService
 
     private function timezone(): string
     {
-        $timezone = config('app.display_timezone', 'UTC');
-
-        return is_string($timezone) && $timezone !== '' ? $timezone : 'UTC';
+        return $this->settings()->displayTimezone();
     }
 
     /**
@@ -187,7 +185,7 @@ class GeneralSportHubService
             ->selectRaw('COUNT(*) as sessions')
             ->selectRaw('COALESCE(SUM(duration_seconds), 0) as duration_seconds')
             ->selectRaw('COALESCE(SUM(distance_meters), 0) as distance_meters')
-            ->selectRaw('COALESCE(SUM(COALESCE(tss, training_load, 0)), 0) as load')
+            ->selectRaw('COALESCE(SUM('.TrainingLoadService::PRIMARY_LOAD_SQL.'), 0) as load')
             ->selectRaw('AVG(CASE WHEN avg_hr > 0 THEN avg_hr END) as avg_hr')
             ->selectRaw('AVG(CASE WHEN avg_speed > 0 THEN avg_speed END) as avg_speed')
             ->first();
@@ -197,7 +195,7 @@ class GeneralSportHubService
             ->selectRaw('COUNT(*) as sessions')
             ->selectRaw('COALESCE(SUM(duration_seconds), 0) as duration_seconds')
             ->selectRaw('COALESCE(SUM(distance_meters), 0) as distance_meters')
-            ->selectRaw('COALESCE(SUM(COALESCE(tss, training_load, 0)), 0) as load')
+            ->selectRaw('COALESCE(SUM('.TrainingLoadService::PRIMARY_LOAD_SQL.'), 0) as load')
             ->selectRaw('AVG(CASE WHEN avg_hr > 0 THEN avg_hr END) as avg_hr')
             ->selectRaw('AVG(CASE WHEN avg_speed > 0 THEN avg_speed END) as avg_speed')
             ->first();
@@ -306,7 +304,7 @@ class GeneralSportHubService
             $byWeek[$weekKey]['sessions']++;
             $byWeek[$weekKey]['duration_seconds'] += $activity->duration_seconds;
             $byWeek[$weekKey]['distance_meters'] += $activity->distance_meters;
-            $byWeek[$weekKey]['training_load'] += max(0.0, $activity->training_load ?? $activity->tss ?? 0.0);
+            $byWeek[$weekKey]['training_load'] += TrainingLoadService::primaryLoad($activity);
         }
 
         $includeYear = $windowStart->year !== $endWeekStart->year || $endWeekStart->year !== $today->year;
@@ -355,69 +353,7 @@ class GeneralSportHubService
      */
     private function buildHrZones(Builder $baseQuery, array $zoneWindow): array
     {
-        $query = clone $baseQuery;
-        $zoneRange = $zoneWindow['range'];
-
-        if ($zoneRange === 'custom') {
-            if ($zoneWindow['from'] !== null) {
-                $query->where('started_at_local', '>=', $zoneWindow['from'].' 00:00:00');
-            }
-
-            if ($zoneWindow['to'] !== null) {
-                $query->where('started_at_local', '<=', $zoneWindow['to'].' 23:59:59');
-            }
-        } elseif ($zoneRange !== 'all' && $zoneWindow['start'] !== null) {
-            $query->whereBetween('started_at_local', [
-                $zoneWindow['start'].' 00:00:00',
-                $zoneWindow['end'].' 23:59:59',
-            ]);
-        }
-
-        $row = $query
-            ->toBase()
-            ->selectRaw('COALESCE(SUM(COALESCE(hr_zone_1_seconds, 0)), 0) as z1')
-            ->selectRaw('COALESCE(SUM(COALESCE(hr_zone_2_seconds, 0)), 0) as z2')
-            ->selectRaw('COALESCE(SUM(COALESCE(hr_zone_3_seconds, 0)), 0) as z3')
-            ->selectRaw('COALESCE(SUM(COALESCE(hr_zone_4_seconds, 0)), 0) as z4')
-            ->selectRaw('COALESCE(SUM(COALESCE(hr_zone_5_seconds, 0)), 0) as z5')
-            ->first();
-
-        $secondsByZone = [
-            1 => $this->rowFloat($row, 'z1'),
-            2 => $this->rowFloat($row, 'z2'),
-            3 => $this->rowFloat($row, 'z3'),
-            4 => $this->rowFloat($row, 'z4'),
-            5 => $this->rowFloat($row, 'z5'),
-        ];
-
-        $totalSeconds = array_sum($secondsByZone);
-        $zones = [];
-
-        foreach ($secondsByZone as $zone => $seconds) {
-            $zones[] = [
-                'zone' => $zone,
-                'label' => self::HR_ZONE_LABELS[$zone],
-                'seconds' => round($seconds, 1),
-                'pct' => $totalSeconds > 0.0 ? round(($seconds / $totalSeconds) * 100.0, 1) : 0.0,
-            ];
-        }
-
-        return [
-            'range' => $zoneRange,
-            'total_seconds' => round($totalSeconds, 1),
-            'zones' => $zones,
-            'polarization' => [
-                'easy_pct' => $totalSeconds > 0.0
-                    ? round((($secondsByZone[1] + $secondsByZone[2]) / $totalSeconds) * 100.0, 1)
-                    : 0.0,
-                'moderate_pct' => $totalSeconds > 0.0
-                    ? round(($secondsByZone[3] / $totalSeconds) * 100.0, 1)
-                    : 0.0,
-                'hard_pct' => $totalSeconds > 0.0
-                    ? round((($secondsByZone[4] + $secondsByZone[5]) / $totalSeconds) * 100.0, 1)
-                    : 0.0,
-            ],
-        ];
+        return TrainingZones::aggregateHrZones($baseQuery, $zoneWindow);
     }
 
     /**

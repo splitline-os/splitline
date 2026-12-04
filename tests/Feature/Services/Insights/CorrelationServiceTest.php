@@ -7,6 +7,7 @@ use App\Models\DailyMetric;
 use App\Models\HrvRecord;
 use App\Models\SleepRecord;
 use App\Services\Insights\CorrelationService;
+use App\Support\AppSettings;
 use App\Support\HealthSourceRegistry;
 use Carbon\CarbonImmutable;
 
@@ -658,4 +659,93 @@ it('aggregates day-of-week and time-of-day patterns and respects sport filtering
     $allPayload = app(CorrelationService::class)->build(sport: 'all', range: '90d');
 
     expect($allPayload['summary']['total_activities'])->toBe(10);
+});
+
+it('converts speed-based Efficiency Factor values in takeaway prose when unit system is imperial while preserving power EF and explicit metric overrides', function () {
+    // 12 running sessions with clear Sleep, HRV, Weather, and Time-of-Day EF spreads
+    $rows = [
+        ['date' => '2026-11-01', 'time' => '08:00:00', 'ef' => 1.70, 'sleep_h' => 8.8, 'hrv' => 82, 'status' => 'BALANCED', 'temp_c' => 12.0],
+        ['date' => '2026-11-02', 'time' => '08:15:00', 'ef' => 1.72, 'sleep_h' => 8.9, 'hrv' => 84, 'status' => 'BALANCED', 'temp_c' => 13.0],
+        ['date' => '2026-11-03', 'time' => '08:30:00', 'ef' => 1.68, 'sleep_h' => 9.0, 'hrv' => 80, 'status' => 'BALANCED', 'temp_c' => 14.0],
+        ['date' => '2026-11-04', 'time' => '08:45:00', 'ef' => 1.71, 'sleep_h' => 8.7, 'hrv' => 83, 'status' => 'BALANCED', 'temp_c' => 12.5],
+        ['date' => '2026-11-05', 'time' => '19:00:00', 'ef' => 1.30, 'sleep_h' => 5.6, 'hrv' => 42, 'status' => 'LOW', 'temp_c' => 27.0],
+        ['date' => '2026-11-06', 'time' => '19:15:00', 'ef' => 1.32, 'sleep_h' => 5.8, 'hrv' => 44, 'status' => 'LOW', 'temp_c' => 28.0],
+        ['date' => '2026-11-07', 'time' => '19:30:00', 'ef' => 1.28, 'sleep_h' => 5.9, 'hrv' => 40, 'status' => 'LOW', 'temp_c' => 29.0],
+        ['date' => '2026-11-08', 'time' => '19:45:00', 'ef' => 1.31, 'sleep_h' => 6.0, 'hrv' => 43, 'status' => 'LOW', 'temp_c' => 27.5],
+    ];
+
+    foreach ($rows as $row) {
+        $session = insightsCreateSession($row['date'].' '.$row['time'], ['avg_hr' => 150], [
+            'efficiency_factor' => $row['ef'],
+            'decoupling_metric' => 'speed',
+        ]);
+
+        ActivityWeather::factory()->for($session)->create([
+            'temperature_c' => $row['temp_c'],
+        ]);
+
+        SleepRecord::factory()->create([
+            'calendar_date' => $row['date'],
+            'sleep_seconds' => (int) round($row['sleep_h'] * 3600),
+            'sleep_score' => $row['sleep_h'] > 7 ? 88 : 52,
+        ]);
+
+        HrvRecord::factory()->create([
+            'calendar_date' => $row['date'],
+            'last_night_avg' => $row['hrv'],
+            'status' => $row['status'],
+            'baseline_balanced_low' => 55,
+            'baseline_balanced_upper' => 75,
+        ]);
+    }
+
+    app(AppSettings::class)->set('unit_system', AppSettings::UNIT_IMPERIAL);
+
+    $imperialPayload = app(CorrelationService::class)->build(sport: 'running', range: '90d');
+
+    $highMetric = 1.703; // avg of 1.70, 1.72, 1.68, 1.71 = 1.7025 -> rounded 1.703
+    $lowMetric = 1.303;  // avg of 1.30, 1.32, 1.28, 1.31 = 1.3025 -> rounded 1.303
+    $highImperial = sprintf('%.2f EF', $highMetric * 3.280839895);
+    $lowImperial = sprintf('%.2f EF', $lowMetric * 3.280839895);
+
+    expect($imperialPayload['summary']['ef_metric'])->toBe('speed')
+        ->and($imperialPayload['sleep_vs_performance']['takeaway'])->toContain($highImperial)->toContain($lowImperial)
+        ->and($imperialPayload['hrv_vs_performance']['takeaway'])->toContain($highImperial)->toContain($lowImperial)
+        ->and($imperialPayload['weather_impact']['takeaway'])->toContain($highImperial)->toContain($lowImperial)
+        ->and($imperialPayload['schedule_patterns']['takeaway'])->toContain($highImperial)->toContain($lowImperial);
+
+    // Explicit metric override (used by MCP) keeps metric EF even when AppSettings is imperial
+    $metricOverride = app(CorrelationService::class)->build(
+        sport: 'running',
+        range: '90d',
+        unitSystem: AppSettings::UNIT_METRIC,
+    );
+
+    expect($metricOverride['sleep_vs_performance']['takeaway'])->toContain('1.70 EF')->toContain('1.30 EF')
+        ->and($metricOverride['weather_impact']['takeaway'])->toContain('1.70 EF')->toContain('1.30 EF');
+
+    // Power-based EF (W/bpm) is NOT scaled by meters-to-feet in imperial mode
+    foreach ([
+        ['date' => '2026-11-01', 'time' => '08:00:00', 'ef' => 1.90],
+        ['date' => '2026-11-02', 'time' => '08:15:00', 'ef' => 1.92],
+        ['date' => '2026-11-03', 'time' => '08:30:00', 'ef' => 1.88],
+        ['date' => '2026-11-05', 'time' => '19:00:00', 'ef' => 1.50],
+        ['date' => '2026-11-06', 'time' => '19:15:00', 'ef' => 1.52],
+        ['date' => '2026-11-07', 'time' => '19:30:00', 'ef' => 1.48],
+    ] as $ride) {
+        $activity = Activity::factory()->roadBiking()->create([
+            'started_at_local' => CarbonImmutable::parse($ride['date'].' '.$ride['time']),
+            'avg_hr' => 150,
+        ]);
+
+        ActivityDerivedMetric::factory()->for($activity)->create([
+            'efficiency_factor' => $ride['ef'],
+            'decoupling_metric' => 'power',
+        ]);
+    }
+
+    $cyclingImperial = app(CorrelationService::class)->build(sport: 'road_cycling', range: '90d');
+
+    expect($cyclingImperial['summary']['ef_metric'])->toBe('power')
+        ->and($cyclingImperial['schedule_patterns']['takeaway'])->toContain('1.90 EF')->toContain('1.50 EF');
 });

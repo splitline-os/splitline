@@ -17,26 +17,27 @@ import {
 } from '@lucide/vue';
 import { computed, nextTick, ref } from 'vue';
 import { toast } from 'vue-sonner';
+import InlineConfirmButton from '@/components/InlineConfirmButton.vue';
 import { formatNumber } from '@/lib/format';
-import { useSports } from '@/lib/sports';
-import { useUnits } from '@/lib/units';
-import { index as activitiesIndex } from '@/routes/activities';
 import {
-    discipline as cyclingDiscipline,
-    index as cyclingIndex,
-} from '@/routes/cycling';
+    formatGoalPaceLabel as formatSharedGoalPaceLabel,
+    formatGoalValue as formatSharedGoalValue,
+    goalPaceBadgeClass,
+    goalUnit as resolveGoalUnit,
+} from '@/lib/goals';
+import {
+    normalizeLegacySportKey,
+    SPORT_ORDER,
+    sportRoute,
+    useSports,
+} from '@/lib/sports';
+import { useUnits } from '@/lib/units';
 import {
     archive as goalsArchive,
     destroy as goalsDestroy,
     store as goalsStore,
     update as goalsUpdate,
 } from '@/routes/goals';
-import {
-    discipline as runningDiscipline,
-    index as runningIndex,
-} from '@/routes/running';
-import { show as sportsShow } from '@/routes/sports';
-import type { RouteDefinition } from '@/wayfinder';
 
 type GoalSport = string;
 type GoalMetric =
@@ -105,41 +106,15 @@ const {
 } = useSports();
 
 const {
+    units,
     isImperial,
     distanceUnit,
     elevationUnit,
-    distanceFromMeters,
-    elevationFromMeters,
     kmToInputDistance,
     inputDistanceToKm,
     metersToInputElevation,
     inputElevationToMeters,
 } = useUnits();
-
-const LEGACY_SPORT_NORMALIZATION: Record<string, string> = {
-    biking: 'cycling',
-    road_biking: 'road_cycling',
-    mtb_biking: 'mtb_cycling',
-};
-
-const GOAL_SPORT_ORDER: string[] = [
-    'running',
-    'road_running',
-    'trail_running',
-    'track_running',
-    'treadmill_running',
-    'cycling',
-    'road_cycling',
-    'gravel_cycling',
-    'mtb_cycling',
-    'indoor_cycling',
-    'ebike_cycling',
-    'commute_cycling',
-    'hiking',
-    'walking',
-    'swimming',
-    'cardio',
-];
 
 const sportOptions = computed<Array<{ value: GoalSport; label: string }>>(
     () => {
@@ -149,7 +124,7 @@ const sportOptions = computed<Array<{ value: GoalSport; label: string }>>(
         ];
         const added = new Set<string>(['all', 'other']);
 
-        for (const key of GOAL_SPORT_ORDER) {
+        for (const key of SPORT_ORDER) {
             const meta = entries[key];
 
             if (meta && !added.has(key)) {
@@ -266,45 +241,7 @@ const groupedActiveGoals = computed<
 });
 
 function normalizeGoalSportKey(sport: string): string {
-    return LEGACY_SPORT_NORMALIZATION[sport] ?? sport;
-}
-
-function sportHref(sportKey: string): RouteDefinition<'get'> {
-    const normalized = normalizeGoalSportKey(sportKey);
-
-    switch (normalized) {
-        case 'running':
-            return runningIndex();
-        case 'road_running':
-            return runningDiscipline('road');
-        case 'trail_running':
-            return runningDiscipline('trail');
-        case 'track_running':
-            return runningDiscipline('track');
-        case 'treadmill_running':
-            return runningDiscipline('treadmill');
-        case 'cycling':
-            return cyclingIndex();
-        case 'road_cycling':
-            return cyclingDiscipline('road');
-        case 'gravel_cycling':
-            return cyclingDiscipline('gravel');
-        case 'mtb_cycling':
-            return cyclingDiscipline('mtb');
-        case 'indoor_cycling':
-            return cyclingDiscipline('indoor');
-        case 'ebike_cycling':
-            return cyclingDiscipline('ebike');
-        case 'commute_cycling':
-            return cyclingDiscipline('commute');
-        case 'hiking':
-        case 'walking':
-        case 'swimming':
-        case 'cardio':
-            return sportsShow(normalized);
-        default:
-            return activitiesIndex();
-    }
+    return normalizeLegacySportKey(sport);
 }
 
 const sportStreakPills = computed(() => {
@@ -312,7 +249,7 @@ const sportStreakPills = computed(() => {
         return props.streaks.by_sport_list.map((entry) => ({
             key: entry.key,
             label: entry.label,
-            href: sportHref(entry.key),
+            href: sportRoute(entry.key),
             accentHex: entry.accent_hex || resolveSportAccentHex(entry.key),
             streak: {
                 current_weekly_streak: entry.current_weekly_streak,
@@ -342,7 +279,7 @@ const sportStreakPills = computed(() => {
             return {
                 key,
                 label: resolveSportLabel(key),
-                href: sportHref(key),
+                href: sportRoute(key),
                 accentHex: resolveSportAccentHex(key),
                 streak,
             };
@@ -450,13 +387,10 @@ function submitForm(): void {
                 : null,
     }));
 
-    const isEditing = editingGoalId.value !== null;
-
     const options = {
         preserveScroll: true,
         onSuccess: () => {
             closeForm();
-            toast.success(isEditing ? 'Goal updated.' : 'Goal created.');
         },
         onError: () => {
             toast.error('Please review the goal details and try again.');
@@ -487,9 +421,6 @@ function toggleArchive(goal: GoalEvaluation): void {
             preserveScroll: true,
             onStart: () => {
                 busyGoalId.value = goal.id;
-            },
-            onSuccess: () => {
-                toast.success(wasActive ? 'Goal archived.' : 'Goal restored.');
             },
             onError: () => {
                 toast.error(
@@ -529,15 +460,18 @@ function executeDelete(goalId: number): void {
             if (editingGoalId.value === goalId) {
                 closeForm();
             }
-
-            toast.success('Goal deleted.');
         },
         onError: () => {
             toast.error('Unable to delete goal.');
         },
         onFinish: () => {
-            busyGoalId.value = null;
-            confirmDeleteId.value = null;
+            if (busyGoalId.value === goalId) {
+                busyGoalId.value = null;
+            }
+
+            if (confirmDeleteId.value === goalId) {
+                confirmDeleteId.value = null;
+            }
         },
     });
 }
@@ -567,87 +501,19 @@ function sportLabel(sport: GoalSport): string {
 }
 
 function paceBadgeClass(status: PaceStatus): string {
-    if (status === 'completed' || status === 'ahead') {
-        return 'bg-emerald-500/12 text-emerald-700 dark:text-emerald-300';
-    }
-
-    if (status === 'on_track') {
-        return 'bg-sky-500/12 text-sky-700 dark:text-sky-300';
-    }
-
-    return 'bg-amber-500/12 text-amber-700 dark:text-amber-300';
+    return goalPaceBadgeClass(status);
 }
 
 function goalUnit(goal: GoalEvaluation): string {
-    if (goal.metric === 'distance_km') {
-        return distanceUnit.value;
-    }
-
-    if (goal.metric === 'elevation_m') {
-        return elevationUnit.value;
-    }
-
-    if (goal.metric === 'duration_hours') {
-        return 'h';
-    }
-
-    if (goal.metric === 'activity_count') {
-        return 'sessions';
-    }
-
-    return goal.unit;
+    return resolveGoalUnit(goal, units.value);
 }
 
 function formatGoalValue(value: number, metric: GoalMetric): string {
-    if (metric === 'distance_km') {
-        const converted = isImperial.value
-            ? distanceFromMeters(value * 1000)
-            : value;
-
-        return Number.isInteger(converted)
-            ? formatNumber(converted, 0)
-            : formatNumber(converted, 1);
-    }
-
-    if (metric === 'elevation_m') {
-        const converted = isImperial.value ? elevationFromMeters(value) : value;
-
-        return formatNumber(Math.round(converted), 0);
-    }
-
-    if (metric === 'activity_count') {
-        return formatNumber(Math.round(value), 0);
-    }
-
-    return Number.isInteger(value)
-        ? formatNumber(value, 0)
-        : formatNumber(value, 1);
+    return formatSharedGoalValue(value, metric, units.value);
 }
 
 function formatGoalPaceLabel(goal: GoalEvaluation): string {
-    if (
-        !isImperial.value ||
-        (goal.metric !== 'distance_km' && goal.metric !== 'elevation_m')
-    ) {
-        return goal.pace_label;
-    }
-
-    if (goal.pace_status === 'completed' || goal.pace_status === 'on_track') {
-        return goal.pace_label;
-    }
-
-    const absDelta = Math.abs(goal.delta);
-    const formattedDelta =
-        goal.metric === 'distance_km'
-            ? formatNumber(distanceFromMeters(absDelta * 1000), 1)
-            : formatNumber(Math.round(elevationFromMeters(absDelta)), 0);
-    const unit = goalUnit(goal);
-
-    if (goal.pace_status === 'ahead') {
-        return `On track · +${formattedDelta} ${unit} ahead`;
-    }
-
-    return `Behind · ${formattedDelta} ${unit} behind`;
+    return formatSharedGoalPaceLabel(goal, units.value);
 }
 
 function clampedPct(value: number): number {
@@ -1170,27 +1036,16 @@ function formatDaysRemaining(days: number): string {
                                 </div>
 
                                 <div class="flex shrink-0 items-center gap-1">
-                                    <template
+                                    <InlineConfirmButton
                                         v-if="confirmDeleteId === goal.id"
-                                    >
-                                        <button
-                                            type="button"
-                                            class="inline-flex h-7 cursor-pointer items-center justify-center rounded-md border border-zinc-200 bg-white px-2.5 font-mono text-[11px] font-medium text-zinc-600 transition-colors hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
-                                            @click="confirmDeleteId = null"
-                                        >
-                                            Cancel
-                                        </button>
-                                        <button
-                                            type="button"
-                                            :disabled="busyGoalId === goal.id"
-                                            class="inline-flex h-7 cursor-pointer items-center justify-center gap-1 rounded-md bg-rose-500/15 px-2.5 font-mono text-[11px] font-medium text-rose-600 transition-colors hover:bg-rose-500/25 disabled:opacity-50 dark:text-rose-400"
-                                            aria-label="Confirm delete goal"
-                                            title="Click to confirm delete"
-                                            @click="requestDelete(goal.id)"
-                                        >
-                                            Confirm Delete
-                                        </button>
-                                    </template>
+                                        size="sm"
+                                        :busy="busyGoalId === goal.id"
+                                        confirm-label="Confirm Delete"
+                                        busy-label="Deleting..."
+                                        confirm-aria-label="Confirm delete goal"
+                                        @confirm="requestDelete(goal.id)"
+                                        @cancel="confirmDeleteId = null"
+                                    />
                                     <template v-else>
                                         <button
                                             type="button"
@@ -1436,23 +1291,16 @@ function formatDaysRemaining(days: number): string {
                     </div>
 
                     <div class="flex shrink-0 items-center gap-2">
-                        <template v-if="confirmDeleteId === goal.id">
-                            <button
-                                type="button"
-                                class="inline-flex h-7 cursor-pointer items-center justify-center rounded-md border border-zinc-200 bg-white px-2.5 font-mono text-[11px] font-medium text-zinc-600 transition-colors hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800"
-                                @click="confirmDeleteId = null"
-                            >
-                                Cancel
-                            </button>
-                            <button
-                                type="button"
-                                :disabled="busyGoalId === goal.id"
-                                class="inline-flex h-7 cursor-pointer items-center justify-center gap-1 rounded-md bg-rose-500/15 px-2.5 font-mono text-[11px] font-medium text-rose-600 transition-colors hover:bg-rose-500/25 disabled:opacity-50 dark:text-rose-400"
-                                @click="requestDelete(goal.id)"
-                            >
-                                Confirm Delete
-                            </button>
-                        </template>
+                        <InlineConfirmButton
+                            v-if="confirmDeleteId === goal.id"
+                            size="sm"
+                            :busy="busyGoalId === goal.id"
+                            confirm-label="Confirm Delete"
+                            busy-label="Deleting..."
+                            confirm-aria-label="Confirm delete goal"
+                            @confirm="requestDelete(goal.id)"
+                            @cancel="confirmDeleteId = null"
+                        />
                         <template v-else>
                             <button
                                 type="button"

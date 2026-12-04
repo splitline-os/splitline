@@ -4,6 +4,9 @@ import { Activity, ArrowUpRight, Flame, MapPin } from '@lucide/vue';
 import type { EChartsOption } from 'echarts';
 import { computed, ref } from 'vue';
 import InfoPopover from '@/components/InfoPopover.vue';
+import StackedBar, {
+    type StackedBarSegment,
+} from '@/components/activities/StackedBar.vue';
 import BaseChart from '@/components/charts/BaseChart.vue';
 import DateRangeControl, {
     type DateRangePreset,
@@ -12,6 +15,11 @@ import DateRangeControl, {
 import type { CompactGoalProgress } from '@/components/goals/GoalProgressStrip.vue';
 import GoalProgressStrip from '@/components/goals/GoalProgressStrip.vue';
 import { useChartTheme } from '@/composables/useChartTheme';
+import { hrZoneBarClass } from '@/lib/badges';
+import {
+    buildDateWindowQuery,
+    useDateWindowFilter,
+} from '@/composables/useDateWindowFilter';
 import {
     formatDurationClock,
     formatDurationHuman,
@@ -19,12 +27,14 @@ import {
     formatShortDate,
     formatTimeOfDay,
 } from '@/lib/format';
-import { useSports } from '@/lib/sports';
+import { escapeHtml } from '@/lib/html';
+import { goalAccentFromToken, useSports } from '@/lib/sports';
 import { useUnits } from '@/lib/units';
 import {
     index as activitiesIndex,
     show as showActivity,
 } from '@/routes/activities';
+import type { MetricMode } from '@/types/sports';
 
 type VolumeRange = '12w' | '6m' | '1y' | 'all' | 'custom';
 type ZoneRange = '30d' | '90d' | 'all' | 'custom';
@@ -70,7 +80,7 @@ interface SportsGeneralProps {
         href: string;
         color_token: string;
         accent_hex: string;
-        metric_mode: 'pace' | 'speed' | 'pace_100m' | 'duration';
+        metric_mode: MetricMode;
         cadence_unit: 'spm' | 'rpm' | 'strokes/min' | null;
     };
     filters: {
@@ -150,23 +160,9 @@ const showsPace = computed<boolean>(
         props.sport.metric_mode === 'pace_100m',
 );
 
-const goalAccent = computed<'amber' | 'sky' | 'emerald' | 'indigo'>(() => {
-    const token = props.sport.color_token || sportMeta.value.color_token;
-
-    if (token === 'amber' || token === 'orange' || token === 'rose') {
-        return 'amber';
-    }
-
-    if (token === 'emerald' || token === 'teal' || token === 'lime') {
-        return 'emerald';
-    }
-
-    if (token === 'sky' || token === 'blue' || token === 'cyan') {
-        return 'sky';
-    }
-
-    return 'indigo';
-});
+const goalAccent = computed(() =>
+    goalAccentFromToken(props.sport.color_token || sportMeta.value.color_token),
+);
 
 const volumeMetricOptions = computed<
     Array<{ value: GeneralVolumeMetric; label: string }>
@@ -229,33 +225,25 @@ function applyFilters(
             : props.filters.zoneWindow.to;
 
     const params: Record<string, string> = {
-        volumeRange: nextVolumeRange,
-        zoneRange: nextZoneRange,
+        ...buildDateWindowQuery(
+            {
+                range: nextVolumeRange,
+                end: nextVolumeEnd,
+                from: nextVolumeFrom,
+                to: nextVolumeTo,
+            },
+            { prefix: 'volume', alwaysIncludeRange: true },
+        ),
+        ...buildDateWindowQuery(
+            {
+                range: nextZoneRange,
+                end: nextZoneEnd,
+                from: nextZoneFrom,
+                to: nextZoneTo,
+            },
+            { prefix: 'zone', alwaysIncludeRange: true },
+        ),
     };
-
-    if (nextVolumeRange === 'custom') {
-        if (nextVolumeFrom) {
-            params.volumeFrom = nextVolumeFrom;
-        }
-
-        if (nextVolumeTo) {
-            params.volumeTo = nextVolumeTo;
-        }
-    } else if (nextVolumeRange !== 'all' && nextVolumeEnd) {
-        params.volumeEnd = nextVolumeEnd;
-    }
-
-    if (nextZoneRange === 'custom') {
-        if (nextZoneFrom) {
-            params.zoneFrom = nextZoneFrom;
-        }
-
-        if (nextZoneTo) {
-            params.zoneTo = nextZoneTo;
-        }
-    } else if (nextZoneRange !== 'all' && nextZoneEnd) {
-        params.zoneEnd = nextZoneEnd;
-    }
 
     router.get(props.sport.href, params, {
         preserveState: true,
@@ -263,89 +251,66 @@ function applyFilters(
     });
 }
 
-function selectVolumeRange(volumeRange: string): void {
-    applyFilters({
-        volumeRange: volumeRange as VolumeRange,
-        volumeEnd: null,
-        volumeFrom: null,
-        volumeTo: null,
-    });
-}
+const {
+    selectPreset: selectVolumeRange,
+    step: stepVolumeRange,
+    applyCustom: applyCustomVolumeRange,
+} = useDateWindowFilter({
+    window: () => props.filters.volumeWindow,
+    prefix: 'volume',
+    alwaysIncludeRange: true,
+    onNavigate: (_query, next) =>
+        applyFilters({
+            volumeRange: next.range as VolumeRange,
+            volumeEnd: next.end,
+            volumeFrom: next.from,
+            volumeTo: next.to,
+        }),
+});
 
-function stepVolumeRange(end: string | null): void {
-    applyFilters({
-        volumeRange: props.filters.volumeRange,
-        volumeEnd: end,
-        volumeFrom: null,
-        volumeTo: null,
-    });
-}
+const {
+    selectPreset: selectZoneRange,
+    step: stepZoneRange,
+    applyCustom: applyCustomZoneRange,
+} = useDateWindowFilter({
+    window: () => props.filters.zoneWindow,
+    prefix: 'zone',
+    alwaysIncludeRange: true,
+    onNavigate: (_query, next) =>
+        applyFilters({
+            zoneRange: next.range as ZoneRange,
+            zoneEnd: next.end,
+            zoneFrom: next.from,
+            zoneTo: next.to,
+        }),
+});
 
-function applyCustomVolumeRange(payload: {
-    from: string | null;
-    to: string | null;
-}): void {
-    applyFilters({
-        volumeRange: 'custom',
-        volumeEnd: null,
-        volumeFrom: payload.from,
-        volumeTo: payload.to,
-    });
-}
-
-function selectZoneRange(zoneRange: string): void {
-    applyFilters({
-        zoneRange: zoneRange as ZoneRange,
-        zoneEnd: null,
-        zoneFrom: null,
-        zoneTo: null,
-    });
-}
-
-function stepZoneRange(end: string | null): void {
-    applyFilters({
-        zoneRange: props.filters.zoneRange,
-        zoneEnd: end,
-        zoneFrom: null,
-        zoneTo: null,
-    });
-}
-
-function applyCustomZoneRange(payload: {
-    from: string | null;
-    to: string | null;
-}): void {
-    applyFilters({
-        zoneRange: 'custom',
-        zoneEnd: null,
-        zoneFrom: payload.from,
-        zoneTo: payload.to,
-    });
-}
-
-function escapeHtml(value: string): string {
-    return value
-        .replaceAll('&', '&amp;')
-        .replaceAll('<', '&lt;')
-        .replaceAll('>', '&gt;')
-        .replaceAll('"', '&quot;')
-        .replaceAll("'", '&#39;');
-}
+const polarizationBarSegments = computed<StackedBarSegment[]>(() => [
+    {
+        key: 'easy',
+        label: 'Easy (Z1–Z2)',
+        pct: props.hrZones.polarization.easy_pct,
+        barClass: 'bg-emerald-500',
+        title: `Easy (Z1–Z2): ${props.hrZones.polarization.easy_pct.toFixed(1)}%`,
+    },
+    {
+        key: 'moderate',
+        label: 'Moderate (Z3)',
+        pct: props.hrZones.polarization.moderate_pct,
+        barClass: 'bg-amber-500',
+        title: `Moderate (Z3): ${props.hrZones.polarization.moderate_pct.toFixed(1)}%`,
+    },
+    {
+        key: 'hard',
+        label: 'Hard (Z4–Z5)',
+        pct: props.hrZones.polarization.hard_pct,
+        barClass: 'bg-rose-500',
+        title: `Hard (Z4–Z5): ${props.hrZones.polarization.hard_pct.toFixed(1)}%`,
+    },
+]);
 
 function formatSportPace(speedMps: number | null): string {
-    if (speedMps === null || !Number.isFinite(speedMps) || speedMps <= 0) {
-        return '—';
-    }
-
-    if (props.sport.metric_mode === 'pace_100m') {
-        return units.formatPace100m(speedMps);
-    }
-
-    if (props.sport.metric_mode === 'pace') {
-        return units.formatPace(speedMps);
-    }
-
-    return units.formatSpeed(speedMps);
+    return units.formatRateForMode(speedMps, props.sport.metric_mode);
 }
 
 function formatSportDistance(meters: number, decimals = 1): string {
@@ -354,18 +319,6 @@ function formatSportDistance(meters: number, decimals = 1): string {
     }
 
     return units.formatDistanceCompact(meters, decimals);
-}
-
-function hrZoneBarClass(zone: number): string {
-    const map: Record<number, string> = {
-        1: 'bg-zinc-400 dark:bg-zinc-500',
-        2: 'bg-sky-500',
-        3: 'bg-emerald-500',
-        4: 'bg-amber-500',
-        5: 'bg-rose-500',
-    };
-
-    return map[zone] ?? 'bg-zinc-400';
 }
 
 const hasHrZoneData = computed<boolean>(() => props.hrZones.total_seconds > 0);
@@ -844,34 +797,11 @@ const activeAvgHr = computed<number | null>(
                     <div v-if="hasHrZoneData" class="mt-4 space-y-4">
                         <!-- 3-Segment Polarization Bar -->
                         <div>
-                            <div
-                                class="flex h-2.5 w-full overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800"
-                            >
-                                <div
-                                    v-if="hrZones.polarization.easy_pct > 0"
-                                    class="h-full bg-emerald-500 transition-all"
-                                    :style="{
-                                        width: `${hrZones.polarization.easy_pct}%`,
-                                    }"
-                                    :title="`Easy (Z1–Z2): ${hrZones.polarization.easy_pct.toFixed(1)}%`"
-                                />
-                                <div
-                                    v-if="hrZones.polarization.moderate_pct > 0"
-                                    class="h-full bg-amber-500 transition-all"
-                                    :style="{
-                                        width: `${hrZones.polarization.moderate_pct}%`,
-                                    }"
-                                    :title="`Moderate (Z3): ${hrZones.polarization.moderate_pct.toFixed(1)}%`"
-                                />
-                                <div
-                                    v-if="hrZones.polarization.hard_pct > 0"
-                                    class="h-full bg-rose-500 transition-all"
-                                    :style="{
-                                        width: `${hrZones.polarization.hard_pct}%`,
-                                    }"
-                                    :title="`Hard (Z4–Z5): ${hrZones.polarization.hard_pct.toFixed(1)}%`"
-                                />
-                            </div>
+                            <StackedBar
+                                :segments="polarizationBarSegments"
+                                track-class="bg-zinc-100 dark:bg-zinc-800"
+                                :show-legend="false"
+                            />
 
                             <div class="mt-2.5 grid grid-cols-3 gap-2">
                                 <div

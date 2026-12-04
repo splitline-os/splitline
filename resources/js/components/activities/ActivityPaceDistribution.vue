@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue';
 import InfoPopover from '@/components/InfoPopover.vue';
 import { formatDurationClock } from '@/lib/format';
-import { KM_TO_MI, useUnits } from '@/lib/units';
+import { formatPaceSecondsBare, KM_TO_MI, useUnits } from '@/lib/units';
 import type { PaceDistributionPayload, PaceZoneBucket } from '@/types/activity';
 
 const props = defineProps<{
@@ -19,13 +19,9 @@ const activeZones = computed<PaceZoneBucket[]>(() =>
 );
 
 function formatSecPerUnit(secPerKm: number): string {
-    const adjusted = isImperial.value
-        ? Math.round(secPerKm / KM_TO_MI)
-        : Math.round(secPerKm);
-    const mins = Math.floor(adjusted / 60);
-    const rem = adjusted % 60;
+    const adjusted = isImperial.value ? secPerKm / KM_TO_MI : secPerKm;
 
-    return `${mins}:${String(rem).padStart(2, '0')}`;
+    return formatPaceSecondsBare(adjusted);
 }
 
 function formatRange(zone: PaceZoneBucket): string {

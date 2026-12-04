@@ -1,7 +1,12 @@
 <script setup lang="ts">
 import { Link } from '@inertiajs/vue3';
 import { ArrowUpRight, Target } from '@lucide/vue';
-import { formatNumber } from '@/lib/format';
+import {
+    formatGoalPaceLabel,
+    formatGoalValue as formatSharedGoalValue,
+    goalPaceBadgeClass,
+    goalUnit as resolveGoalUnit,
+} from '@/lib/goals';
 import { useUnits } from '@/lib/units';
 import { index as goalsIndex } from '@/routes/goals';
 
@@ -35,13 +40,7 @@ withDefaults(
     },
 );
 
-const {
-    isImperial,
-    distanceUnit,
-    elevationUnit,
-    distanceFromMeters,
-    elevationFromMeters,
-} = useUnits();
+const { units } = useUnits();
 
 const accentBarMap: Record<string, string> = {
     amber: 'bg-amber-500',
@@ -51,107 +50,19 @@ const accentBarMap: Record<string, string> = {
 };
 
 function paceBadgeClass(status: string): string {
-    if (status === 'completed' || status === 'ahead') {
-        return 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400';
-    }
-
-    if (status === 'on_track') {
-        return 'bg-sky-500/15 text-sky-600 dark:text-sky-400';
-    }
-
-    return 'bg-amber-500/15 text-amber-600 dark:text-amber-400';
+    return goalPaceBadgeClass(status);
 }
 
 function goalUnit(goal: CompactGoalProgress): string {
-    if (goal.metric === 'distance_km') {
-        return distanceUnit.value;
-    }
-
-    if (goal.metric === 'elevation_m') {
-        return elevationUnit.value;
-    }
-
-    if (goal.metric === 'duration_hours') {
-        return 'h';
-    }
-
-    if (goal.metric === 'activity_count') {
-        return 'sessions';
-    }
-
-    return goal.unit;
+    return resolveGoalUnit(goal, units.value);
 }
 
 function formatGoalValue(value: number, metric: string): string {
-    if (metric === 'distance_km') {
-        const converted = isImperial.value
-            ? distanceFromMeters(value * 1000)
-            : value;
-
-        return Number.isInteger(converted)
-            ? formatNumber(converted, 0)
-            : formatNumber(converted, 1);
-    }
-
-    if (metric === 'elevation_m') {
-        const converted = isImperial.value ? elevationFromMeters(value) : value;
-
-        return formatNumber(Math.round(converted), 0);
-    }
-
-    if (metric === 'activity_count') {
-        return formatNumber(Math.round(value), 0);
-    }
-
-    return Number.isInteger(value)
-        ? formatNumber(value, 0)
-        : formatNumber(value, 1);
+    return formatSharedGoalValue(value, metric, units.value);
 }
 
 function formatPaceLabel(goal: CompactGoalProgress): string {
-    if (
-        !isImperial.value ||
-        (goal.metric !== 'distance_km' && goal.metric !== 'elevation_m')
-    ) {
-        return goal.pace_label;
-    }
-
-    if (goal.pace_status === 'completed' || goal.pace_status === 'on_track') {
-        return goal.pace_label;
-    }
-
-    let rawDelta: number | null = null;
-
-    if (typeof goal.delta === 'number' && Number.isFinite(goal.delta)) {
-        rawDelta = Math.abs(goal.delta);
-    } else {
-        const match = /([0-9]+(?:\.[0-9]+)?)\s*(?:km|m)\b/i.exec(
-            goal.pace_label,
-        );
-
-        if (match) {
-            rawDelta = Number(match[1]);
-        } else {
-            const expectedValue = (goal.target_value * goal.expected_pct) / 100;
-            rawDelta = Math.abs(goal.current_value - expectedValue);
-        }
-    }
-
-    if (rawDelta === null || !Number.isFinite(rawDelta)) {
-        return goal.pace_label;
-    }
-
-    const formattedDelta =
-        goal.metric === 'distance_km'
-            ? formatNumber(distanceFromMeters(rawDelta * 1000), 1)
-            : formatNumber(Math.round(elevationFromMeters(rawDelta)), 0);
-    const unit = goalUnit(goal);
-
-    if (goal.pace_status === 'ahead') {
-        return `On track · +${formattedDelta} ${unit} ahead`;
-    }
-
-    return `Behind · ${formattedDelta} ${unit} behind`;
+    return formatGoalPaceLabel(goal, units.value);
 }
 </script>
 

@@ -42,11 +42,18 @@ import DateRangeControl, {
     type DateRangePreset,
     type DateWindowMeta,
 } from '@/components/DateRangeControl.vue';
+import SportFilterPills, {
+    type SportFilterPillOption,
+} from '@/components/SportFilterPills.vue';
 import { useChartTheme } from '@/composables/useChartTheme';
 import {
+    buildDateWindowQuery,
+    useDateWindowFilter,
+} from '@/composables/useDateWindowFilter';
+import {
+    formatDateWithYear,
     formatDurationClock,
     formatNumber,
-    formatShortDate,
 } from '@/lib/format';
 import {
     emptyFeatureCollection,
@@ -72,6 +79,7 @@ import {
     index as heatmapIndex,
 } from '@/routes/heatmap';
 import { sync as syncStreams } from '@/routes/heatmap/streams';
+import type { AvailableSportOption } from '@/types/sports';
 
 type HeatmapSport = string;
 type HeatmapTimeframe =
@@ -84,12 +92,7 @@ type HeatmapTimeframe =
     | 'custom';
 type HeatmapOrder = 'newest_on_top' | 'oldest_on_top' | 'activity_type';
 
-interface HeatmapAvailableSport {
-    key: string;
-    label: string;
-    short_label: string;
-    accent_hex: string;
-}
+type HeatmapAvailableSport = AvailableSportOption;
 
 interface HeatmapTrack {
     activity_id: number;
@@ -158,7 +161,7 @@ const {
     sportAccentHex: resolveCatalogAccentHex,
     sportShortLabel,
 } = useSports();
-const { formatDistanceCompact, formatElevation } = useUnits();
+const { isImperial, formatDistanceCompact, formatElevation } = useUnits();
 
 const CLICK_RADIUS_PX = 14;
 
@@ -237,19 +240,7 @@ let map: MapLibreMap | null = null;
 let resizeObserver: ResizeObserver | null = null;
 let styleReady = false;
 
-const sportFilterChips = computed<
-    Array<{
-        value: HeatmapSport;
-        label: string;
-        accentHex: string | null;
-    }>
->(() => {
-    const chips: Array<{
-        value: HeatmapSport;
-        label: string;
-        accentHex: string | null;
-    }> = [{ value: 'all', label: 'All Sports', accentHex: null }];
-
+const sportFilterOptions = computed<SportFilterPillOption[]>(() => {
     const source =
         props.available_sports && props.available_sports.length > 0
             ? props.available_sports
@@ -264,15 +255,12 @@ const sportFilterChips = computed<
                   };
               });
 
-    for (const sport of source) {
-        chips.push({
-            value: sport.key,
-            label: sport.short_label || sport.label,
-            accentHex: sport.accent_hex || resolveCatalogAccentHex(sport.key),
-        });
-    }
-
-    return chips;
+    return source.map((sport) => ({
+        key: sport.key,
+        label: sport.label,
+        short_label: sport.short_label,
+        accent_hex: sport.accent_hex || resolveCatalogAccentHex(sport.key),
+    }));
 });
 
 const decodedTracks = computed<DecodedHeatmapTrack[]>(() =>
@@ -283,8 +271,11 @@ const decodedTracks = computed<DecodedHeatmapTrack[]>(() =>
 );
 
 const hasTracks = computed<boolean>(() => decodedTracks.value.length > 0);
-const hasActiveFilters = computed<boolean>(
+const hasActiveDataFilters = computed<boolean>(
     () => props.filters.sport !== 'all' || props.filters.timeframe !== 'all',
+);
+const hasResettableState = computed<boolean>(
+    () => hasActiveDataFilters.value || activeOrder.value !== 'newest_on_top',
 );
 const isInspectorOpen = computed<boolean>(
     () => inspectedTracks.value.length > 0,
@@ -408,17 +399,7 @@ function sportLabel(track: DecodedHeatmapTrack): string {
 }
 
 function formatTrackDate(dateStr: string): string {
-    const short = formatShortDate(dateStr);
-    const yearMatch = /^(\d{4})-/.exec(dateStr);
-
-    if (!yearMatch) {
-        return short;
-    }
-
-    const year = Number(yearMatch[1]);
-    const currentYear = new Date().getFullYear();
-
-    return year !== currentYear ? `${short} ${year}` : short;
+    return formatDateWithYear(dateStr, { omitCurrentYear: true });
 }
 
 function buildFilterQuery(
@@ -451,21 +432,18 @@ function buildFilterQuery(
         query.sport = nextSport;
     }
 
-    if (nextTimeframe !== 'all') {
-        query.timeframe = nextTimeframe;
-    }
-
-    if (nextTimeframe === 'custom') {
-        if (nextFrom) {
-            query.from = nextFrom;
-        }
-
-        if (nextTo) {
-            query.to = nextTo;
-        }
-    } else if (nextTimeframe !== 'all' && nextEnd) {
-        query.end = nextEnd;
-    }
+    Object.assign(
+        query,
+        buildDateWindowQuery(
+            {
+                range: nextTimeframe,
+                end: nextEnd,
+                from: nextFrom,
+                to: nextTo,
+            },
+            { rangeKey: 'timeframe', defaultRange: 'all' },
+        ),
+    );
 
     if (nextOrder !== 'newest_on_top') {
         query.order = nextOrder;
@@ -493,58 +471,45 @@ function navigateFilters(
 }
 
 function syncOrderUrlParam(): void {
-    if (typeof window === 'undefined') {
+    const query = buildFilterQuery({ order: activeOrder.value });
+
+    router.replace({
+        url: heatmapIndex.url({ query }),
+        preserveState: true,
+        preserveScroll: true,
+        props: (currentProps) => ({
+            ...currentProps,
+            order: activeOrder.value,
+        }),
+    });
+}
+
+function selectSport(sport: string | null): void {
+    const nextSport = (sport ?? 'all') as HeatmapSport;
+
+    if (nextSport === props.filters.sport) {
         return;
     }
 
-    const url = new URL(window.location.href);
-
-    if (activeOrder.value === 'newest_on_top') {
-        url.searchParams.delete('order');
-    } else {
-        url.searchParams.set('order', activeOrder.value);
-    }
-
-    window.history.replaceState(window.history.state, '', url.toString());
+    navigateFilters({ sport: nextSport });
 }
 
-function selectSport(sport: HeatmapSport): void {
-    if (sport === props.filters.sport) {
-        return;
-    }
-
-    navigateFilters({ sport });
-}
-
-function selectTimeframe(timeframe: string): void {
-    navigateFilters({
-        timeframe: timeframe as HeatmapTimeframe,
-        end: null,
-        from: null,
-        to: null,
-    });
-}
-
-function stepTimeframe(end: string | null): void {
-    navigateFilters({
-        timeframe: props.filters.timeframe,
-        end,
-        from: null,
-        to: null,
-    });
-}
-
-function applyCustomTimeframe(payload: {
-    from: string | null;
-    to: string | null;
-}): void {
-    navigateFilters({
-        timeframe: 'custom',
-        end: null,
-        from: payload.from,
-        to: payload.to,
-    });
-}
+const {
+    selectPreset: selectTimeframe,
+    step: stepTimeframe,
+    applyCustom: applyCustomTimeframe,
+} = useDateWindowFilter({
+    window: () => props.dateWindow,
+    rangeKey: 'timeframe',
+    defaultRange: 'all',
+    onNavigate: (_query, next) =>
+        navigateFilters({
+            timeframe: next.range as HeatmapTimeframe,
+            end: next.end,
+            from: next.from,
+            to: next.to,
+        }),
+});
 
 function selectOrder(order: HeatmapOrder): void {
     if (order === activeOrder.value) {
@@ -557,12 +522,21 @@ function selectOrder(order: HeatmapOrder): void {
 }
 
 function resetFilters(): void {
+    activeOrder.value = 'newest_on_top';
+
+    if (!hasActiveDataFilters.value) {
+        syncOrderUrlParam();
+
+        return;
+    }
+
     navigateFilters({
         sport: 'all',
         timeframe: 'all',
         end: null,
         from: null,
         to: null,
+        order: 'newest_on_top',
     });
 }
 
@@ -578,12 +552,6 @@ function queueGnssSync(): void {
             preserveScroll: true,
             onStart: () => {
                 isQueueingSync.value = true;
-            },
-            onSuccess: () => {
-                toast.success(
-                    page.props.flash?.status ??
-                        'Requested GPS route data sync.',
-                );
             },
             onError: () => {
                 toast.error('Failed to queue GPS route data sync.');
@@ -1527,8 +1495,10 @@ onBeforeUnmount(() => {
                 </h1>
                 <p class="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
                     Click any route corridor to inspect overlapping activities,
-                    or toggle Explorer Tiles (z14 ~2.4 km squares) to track your
-                    Max Square and Max Cluster.
+                    or toggle Explorer Tiles (z14 ~{{
+                        isImperial ? '1.5 mi' : '2.4 km'
+                    }}
+                    squares) to track your Max Square and Max Cluster.
                 </p>
             </div>
         </header>
@@ -1539,38 +1509,17 @@ onBeforeUnmount(() => {
         >
             <!-- Row 1: Sport Filter Pills + Reset -->
             <div class="flex flex-wrap items-center justify-between gap-2">
-                <div class="flex flex-wrap items-center gap-1.5">
-                    <button
-                        v-for="pill in sportFilterChips"
-                        :key="pill.value"
-                        type="button"
-                        class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-mono text-[11px] font-medium transition-colors"
-                        :class="
-                            filters.sport === pill.value
-                                ? 'border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950'
-                                : 'border-zinc-200/90 bg-white text-zinc-600 hover:border-zinc-300 hover:text-zinc-950 dark:border-zinc-800/90 dark:bg-zinc-900/50 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:text-zinc-100'
-                        "
-                        @click="selectSport(pill.value)"
-                    >
-                        <span
-                            class="size-1.5 rounded-full"
-                            :class="
-                                pill.accentHex === null
-                                    ? 'bg-zinc-400 dark:bg-zinc-500'
-                                    : ''
-                            "
-                            :style="
-                                pill.accentHex !== null
-                                    ? { backgroundColor: pill.accentHex }
-                                    : undefined
-                            "
-                        />
-                        <span>{{ pill.label }}</span>
-                    </button>
-                </div>
+                <SportFilterPills
+                    :options="sportFilterOptions"
+                    :selected="filters.sport"
+                    all-label="All Sports"
+                    size="md"
+                    label-mode="short"
+                    @select="selectSport"
+                />
 
                 <button
-                    v-if="hasActiveFilters"
+                    v-if="hasResettableState"
                     type="button"
                     class="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-zinc-200/90 bg-white px-2.5 py-1.5 font-mono text-[11px] font-medium text-zinc-600 transition-colors hover:border-zinc-300 hover:text-zinc-950 dark:border-zinc-800/90 dark:bg-zinc-900/50 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:text-zinc-100"
                     @click="resetFilters"
@@ -2067,7 +2016,7 @@ onBeforeUnmount(() => {
             </h2>
 
             <p class="mt-1.5 max-w-md text-sm text-zinc-500 dark:text-zinc-400">
-                <template v-if="hasActiveFilters">
+                <template v-if="hasActiveDataFilters">
                     No routes match these filters.
                 </template>
                 <template v-else-if="summary.unsynced_gnss_count > 0">
@@ -2093,7 +2042,7 @@ onBeforeUnmount(() => {
                 class="mt-5 flex flex-wrap items-center justify-center gap-2.5"
             >
                 <button
-                    v-if="hasActiveFilters"
+                    v-if="hasActiveDataFilters"
                     type="button"
                     class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-zinc-900 bg-zinc-900 px-3.5 py-2 font-mono text-xs font-medium text-white transition-colors hover:bg-zinc-800 dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
                     @click="resetFilters"

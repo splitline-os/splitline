@@ -17,7 +17,9 @@ import {
     watch,
 } from 'vue';
 import { toast } from 'vue-sonner';
+import { useBodyScrollLock } from '@/composables/useBodyScrollLock';
 import { formatDurationClock, formatNumber } from '@/lib/format';
+import { haversineMeters, projectCoordinatesToSvg } from '@/lib/geo';
 import { useSports } from '@/lib/sports';
 import { useUnits } from '@/lib/units';
 
@@ -59,7 +61,6 @@ interface StatTile {
 }
 
 const PRIVACY_TRIM_METERS = 500;
-const EARTH_RADIUS_METERS = 6371000;
 
 const props = withDefaults(
     defineProps<{
@@ -406,19 +407,6 @@ const statTiles = computed<StatTile[]>(() => {
     return tiles.slice(0, 4);
 });
 
-function haversineMeters(a: [number, number], b: [number, number]): number {
-    const lat1 = (a[0] * Math.PI) / 180;
-    const lat2 = (b[0] * Math.PI) / 180;
-    const dLat = lat2 - lat1;
-    const dLng = ((b[1] - a[1]) * Math.PI) / 180;
-    const sinLat = Math.sin(dLat / 2);
-    const sinLng = Math.sin(dLng / 2);
-    const h =
-        sinLat * sinLat + Math.cos(lat1) * Math.cos(lat2) * sinLng * sinLng;
-
-    return 2 * EARTH_RADIUS_METERS * Math.asin(Math.min(1, Math.sqrt(h)));
-}
-
 function trimPolylineByMeters(
     points: [number, number][],
     trimMeters: number,
@@ -431,7 +419,13 @@ function trimPolylineByMeters(
 
     for (let i = 1; i < points.length; i++) {
         cumulative.push(
-            cumulative[i - 1] + haversineMeters(points[i - 1], points[i]),
+            cumulative[i - 1] +
+                haversineMeters(
+                    points[i - 1][0],
+                    points[i - 1][1],
+                    points[i][0],
+                    points[i][1],
+                ),
         );
     }
 
@@ -511,7 +505,12 @@ const polylineTotalMeters = computed<number>(() => {
     let total = 0;
 
     for (let i = 1; i < pts.length; i += 1) {
-        total += haversineMeters(pts[i - 1], pts[i]);
+        total += haversineMeters(
+            pts[i - 1][0],
+            pts[i - 1][1],
+            pts[i][0],
+            pts[i][1],
+        );
     }
 
     return total;
@@ -602,52 +601,23 @@ const projectedRoute = computed<{
     start: { x: number; y: number };
     end: { x: number; y: number };
 } | null>(() => {
-    const pts = activePolyline.value;
+    const box = routeBox.value;
+    const projected = projectCoordinatesToSvg(activePolyline.value, {
+        width: box.w,
+        height: box.h,
+        padding: box.pad,
+        offsetX: box.x,
+        offsetY: box.y,
+    });
 
-    if (pts.length < 2) {
+    if (!projected) {
         return null;
     }
 
-    let minLat = Number.POSITIVE_INFINITY;
-    let maxLat = Number.NEGATIVE_INFINITY;
-    let minLng = Number.POSITIVE_INFINITY;
-    let maxLng = Number.NEGATIVE_INFINITY;
-
-    for (const [lat, lng] of pts) {
-        if (lat < minLat) minLat = lat;
-        if (lat > maxLat) maxLat = lat;
-        if (lng < minLng) minLng = lng;
-        if (lng > maxLng) maxLng = lng;
-    }
-
-    const midLatRad = (((minLat + maxLat) / 2) * Math.PI) / 180;
-    const cosLat = Math.max(0.2, Math.cos(midLatRad));
-    const spanX = Math.max(1e-6, (maxLng - minLng) * cosLat);
-    const spanY = Math.max(1e-6, maxLat - minLat);
-
-    const box = routeBox.value;
-    const innerW = box.w - box.pad * 2;
-    const innerH = box.h - box.pad * 2;
-    const scale = Math.min(innerW / spanX, innerH / spanY);
-
-    const drawnW = spanX * scale;
-    const drawnH = spanY * scale;
-    const offsetX = box.x + (box.w - drawnW) / 2;
-    const offsetY = box.y + (box.h - drawnH) / 2;
-
-    const coords = pts.map(([lat, lng]) => ({
-        x: Number((offsetX + (lng - minLng) * cosLat * scale).toFixed(1)),
-        y: Number((offsetY + (maxLat - lat) * scale).toFixed(1)),
-    }));
-
-    const pathD = coords
-        .map((pt, idx) => `${idx === 0 ? 'M' : 'L'}${pt.x} ${pt.y}`)
-        .join(' ');
-
     return {
-        pathD,
-        start: coords[0],
-        end: coords[coords.length - 1],
+        pathD: projected.pathD,
+        start: projected.start,
+        end: projected.end,
     };
 });
 
@@ -918,14 +888,14 @@ function handleKeydown(event: KeyboardEvent): void {
     }
 }
 
+useBodyScrollLock(() => props.open);
+
 watch(
     () => props.open,
     async (isOpen) => {
         if (typeof document === 'undefined') {
             return;
         }
-
-        document.body.style.overflow = isOpen ? 'hidden' : '';
 
         if (isOpen) {
             await nextTick();
@@ -940,10 +910,6 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
     window.removeEventListener('keydown', handleKeydown);
-
-    if (typeof document !== 'undefined') {
-        document.body.style.overflow = '';
-    }
 });
 </script>
 

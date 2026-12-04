@@ -18,17 +18,21 @@ import {
     Trophy,
     X,
 } from '@lucide/vue';
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { restore as restoreActivityAction } from '@/actions/App/Http/Controllers/ActivityController';
 import DateRangeControl, {
     type DateRangePreset,
     type DateWindowMeta,
 } from '@/components/DateRangeControl.vue';
+import SportFilterPills, {
+    type SportFilterPillOption,
+} from '@/components/SportFilterPills.vue';
+import { useDebouncedSearch } from '@/composables/useDebouncedSearch';
 import {
+    formatDateWithYear,
     formatDurationClock,
     formatDurationHuman,
     formatNumber,
-    formatShortDate,
     formatTimeOfDay,
 } from '@/lib/format';
 import { DEFAULT_SPORT_CATALOG, useSports } from '@/lib/sports';
@@ -39,6 +43,7 @@ import {
     show as showActivity,
 } from '@/routes/activities';
 import { activities as exportActivities } from '@/routes/exports';
+import type { AvailableSportOption } from '@/types/sports';
 
 interface ActivityFilters {
     search: string;
@@ -53,13 +58,6 @@ interface ActivityFilters {
     month: string;
     sort: string;
     dir: 'asc' | 'desc';
-}
-
-interface AvailableSportOption {
-    key: string;
-    label: string;
-    short_label: string;
-    accent_hex: string;
 }
 
 interface ActivitySummary {
@@ -180,16 +178,8 @@ const {
     formatDistance,
     formatDistanceCompact,
     formatElevation,
-    formatPace,
-    formatPace100m,
-    formatSpeed,
+    formatRateForMode,
 } = useUnits();
-
-interface SportFilterPill {
-    value: string;
-    label: string;
-    accentHex: string | null;
-}
 
 const FALLBACK_SPORT_KEYS = [
     'running',
@@ -200,40 +190,24 @@ const FALLBACK_SPORT_KEYS = [
     'cardio',
 ] as const;
 
-const sportPills = computed<SportFilterPill[]>(() => {
-    const items: SportFilterPill[] = [
-        {
-            value: 'all',
-            label: 'All Sports',
-            accentHex: null,
-        },
-    ];
-
+const sportPillOptions = computed<SportFilterPillOption[]>(() => {
     if (props.available_sports && props.available_sports.length > 0) {
-        for (const sport of props.available_sports) {
-            items.push({
-                value: sport.key,
-                label: sport.label,
-                accentHex: sport.accent_hex,
-            });
-        }
-
-        return items;
+        return props.available_sports;
     }
 
-    for (const key of FALLBACK_SPORT_KEYS) {
+    return FALLBACK_SPORT_KEYS.flatMap((key) => {
         const meta = DEFAULT_SPORT_CATALOG[key];
 
-        if (meta) {
-            items.push({
-                value: meta.key,
-                label: meta.label,
-                accentHex: meta.accent_hex,
-            });
-        }
-    }
-
-    return items;
+        return meta
+            ? [
+                  {
+                      key: meta.key,
+                      label: meta.label,
+                      accent_hex: meta.accent_hex,
+                  },
+              ]
+            : [];
+    });
 });
 
 const DATE_RANGES: DateRangePreset[] = [
@@ -246,7 +220,15 @@ const DATE_RANGES: DateRangePreset[] = [
 
 const WEEKDAY_HEADERS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
-const searchInput = ref<string>(props.filters.search ?? '');
+const {
+    searchInput,
+    onSearchInput,
+    clearSearch,
+    reset: resetSearch,
+} = useDebouncedSearch(
+    () => props.filters.search ?? '',
+    (query) => applyFilters({ search: query }, { replace: true }),
+);
 const selectedCompareIds = ref<number[]>([]);
 const selectedCompareNames = ref<Record<number, string>>({});
 const restoringActivityId = ref<number | null>(null);
@@ -333,37 +315,27 @@ function clearCompareSelection(): void {
     selectedCompareNames.value = {};
 }
 
-let searchTimer: number | null = null;
-
-watch(
-    () => props.filters.search,
-    (next) => {
-        if ((next ?? '') !== searchInput.value) {
-            searchInput.value = next ?? '';
-        }
-    },
-);
-
-onBeforeUnmount(() => {
-    if (searchTimer !== null) {
-        window.clearTimeout(searchTimer);
-        searchTimer = null;
-    }
-});
-
 const activeSport = computed<string>(() => props.filters.sport || 'all');
 
-const hasActiveFilters = computed<boolean>(
-    () =>
+const hasActiveFilters = computed<boolean>(() => {
+    const hasFacetFilters =
         Boolean(props.filters.search) ||
         activeSport.value !== 'all' ||
-        props.filters.range !== 'all' ||
         props.filters.pr ||
         props.filters.favorite ||
-        props.filters.excluded ||
+        props.filters.excluded;
+
+    if (props.filters.view === 'calendar') {
+        return hasFacetFilters;
+    }
+
+    return (
+        hasFacetFilters ||
+        props.filters.range !== 'all' ||
         (Boolean(props.filters.sort) && props.filters.sort !== 'date') ||
-        (Boolean(props.filters.dir) && props.filters.dir !== 'desc'),
-);
+        (Boolean(props.filters.dir) && props.filters.dir !== 'desc')
+    );
+});
 
 const csvExportUrl = computed<string>(() => {
     const query: Record<string, string | number> = {
@@ -378,24 +350,42 @@ const csvExportUrl = computed<string>(() => {
         query.sport = props.filters.sport;
     }
 
-    if (props.filters.range) {
-        query.range = props.filters.range;
-    }
+    if (props.filters.view === 'calendar') {
+        const [yearStr, monthStr] = props.calendar.month.split('-');
+        const year = Number(yearStr);
+        const month = Number(monthStr);
 
-    if (props.filters.range === 'custom') {
-        if (props.filters.from) {
-            query.from = props.filters.from;
+        if (
+            Number.isInteger(year) &&
+            Number.isInteger(month) &&
+            month >= 1 &&
+            month <= 12
+        ) {
+            const lastDay = new Date(year, month, 0).getDate();
+            query.range = 'custom';
+            query.from = `${yearStr}-${monthStr}-01`;
+            query.to = `${yearStr}-${monthStr}-${String(lastDay).padStart(2, '0')}`;
+        }
+    } else {
+        if (props.filters.range) {
+            query.range = props.filters.range;
         }
 
-        if (props.filters.to) {
-            query.to = props.filters.to;
+        if (props.filters.range === 'custom') {
+            if (props.filters.from) {
+                query.from = props.filters.from;
+            }
+
+            if (props.filters.to) {
+                query.to = props.filters.to;
+            }
+        } else if (
+            props.filters.range !== 'all' &&
+            !props.dateWindow.isLatest &&
+            props.dateWindow.end
+        ) {
+            query.end = props.dateWindow.end;
         }
-    } else if (
-        props.filters.range !== 'all' &&
-        !props.dateWindow.isLatest &&
-        props.dateWindow.end
-    ) {
-        query.end = props.dateWindow.end;
     }
 
     if (props.filters.pr) {
@@ -461,20 +451,22 @@ function buildQuery(
         query.sport = merged.sport;
     }
 
-    if (merged.range && merged.range !== 'all') {
-        query.range = merged.range;
-    }
-
-    if (merged.range === 'custom') {
-        if (merged.from) {
-            query.from = merged.from;
+    if (merged.view !== 'calendar') {
+        if (merged.range && merged.range !== 'all') {
+            query.range = merged.range;
         }
 
-        if (merged.to) {
-            query.to = merged.to;
+        if (merged.range === 'custom') {
+            if (merged.from) {
+                query.from = merged.from;
+            }
+
+            if (merged.to) {
+                query.to = merged.to;
+            }
+        } else if (merged.range !== 'all' && nextEnd) {
+            query.end = nextEnd;
         }
-    } else if (merged.range !== 'all' && nextEnd) {
-        query.end = nextEnd;
     }
 
     if (merged.pr) {
@@ -495,14 +487,14 @@ function buildQuery(
         if (merged.month) {
             query.month = merged.month;
         }
-    }
+    } else {
+        if (merged.sort && merged.sort !== 'date') {
+            query.sort = merged.sort;
+        }
 
-    if (merged.sort && merged.sort !== 'date') {
-        query.sort = merged.sort;
-    }
-
-    if (merged.dir && (merged.sort !== 'date' || merged.dir !== 'desc')) {
-        query.dir = merged.dir;
+        if (merged.dir && (merged.sort !== 'date' || merged.dir !== 'desc')) {
+            query.dir = merged.dir;
+        }
     }
 
     return query;
@@ -519,29 +511,8 @@ function applyFilters(
     });
 }
 
-function onSearchInput(): void {
-    if (searchTimer !== null) {
-        window.clearTimeout(searchTimer);
-    }
-
-    searchTimer = window.setTimeout(() => {
-        applyFilters({ search: searchInput.value }, { replace: true });
-    }, 300);
-}
-
-function clearSearch(): void {
-    searchInput.value = '';
-
-    if (searchTimer !== null) {
-        window.clearTimeout(searchTimer);
-        searchTimer = null;
-    }
-
-    applyFilters({ search: '' }, { replace: true });
-}
-
-function selectSport(sport: string): void {
-    applyFilters({ sport });
+function selectSport(sport: string | null): void {
+    applyFilters({ sport: sport ?? 'all' });
 }
 
 function selectRange(range: string): void {
@@ -610,6 +581,9 @@ function setView(view: 'table' | 'calendar'): void {
     applyFilters({
         view,
         month: view === 'calendar' ? props.calendar.month : props.filters.month,
+        ...(view === 'calendar'
+            ? { range: 'all', end: null, from: null, to: null }
+            : {}),
     });
 }
 
@@ -629,7 +603,7 @@ function toggleSort(column: string): void {
 }
 
 function resetFilters(): void {
-    searchInput.value = '';
+    resetSearch();
 
     applyFilters({
         search: '',
@@ -646,19 +620,12 @@ function resetFilters(): void {
     });
 }
 
-function isSportPillActive(pillValue: string): boolean {
-    if (pillValue === 'all') {
-        return activeSport.value === 'all';
+function ariaSortFor(column: string): 'ascending' | 'descending' | undefined {
+    if (props.filters.sort !== column) {
+        return undefined;
     }
 
-    if (activeSport.value === pillValue) {
-        return true;
-    }
-
-    return (
-        activeSport.value !== 'all' &&
-        getSportMeta(activeSport.value).key === pillValue
-    );
+    return props.filters.dir === 'asc' ? 'ascending' : 'descending';
 }
 
 function resolveSportMeta(
@@ -709,29 +676,11 @@ function formatActivityPaceOrSpeed(activity: ActivityListItem): string {
         activity.is_indoor,
     );
 
-    if (meta.metric_mode === 'pace_100m') {
-        return formatPace100m(activity.avg_speed);
-    }
-
-    if (meta.metric_mode === 'pace') {
-        return formatPace(activity.avg_speed);
-    }
-
-    return formatSpeed(activity.avg_speed);
+    return formatRateForMode(activity.avg_speed, meta.metric_mode);
 }
 
 function formatActivityDate(isoOrLocal: string): string {
-    const short = formatShortDate(isoOrLocal);
-    const parsed = new Date(isoOrLocal);
-
-    if (Number.isNaN(parsed.getTime())) {
-        return short;
-    }
-
-    const year = parsed.getFullYear();
-    const currentYear = new Date().getFullYear();
-
-    return year !== currentYear ? `${short} ${year}` : short;
+    return formatDateWithYear(isoOrLocal, { omitCurrentYear: true });
 }
 
 function calendarCellIntensityClass(day: CalendarDay): string {
@@ -903,41 +852,20 @@ const summaryKpis = computed<
             class="space-y-3 rounded-xl border border-zinc-200/90 bg-white p-4 dark:border-zinc-800/90 dark:bg-[#141417]"
         >
             <!-- Sport & Discipline Pills -->
-            <div class="flex flex-wrap items-center gap-1.5">
-                <button
-                    v-for="pill in sportPills"
-                    :key="pill.value"
-                    type="button"
-                    class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-mono text-[11px] font-medium transition-colors"
-                    :class="
-                        isSportPillActive(pill.value)
-                            ? 'border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950'
-                            : 'border-zinc-200/90 bg-white text-zinc-600 hover:border-zinc-300 hover:text-zinc-950 dark:border-zinc-800/90 dark:bg-zinc-900/50 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:text-zinc-100'
-                    "
-                    @click="selectSport(pill.value)"
-                >
-                    <span
-                        class="size-1.5 rounded-full"
-                        :class="
-                            pill.accentHex
-                                ? undefined
-                                : 'bg-zinc-400 dark:bg-zinc-500'
-                        "
-                        :style="
-                            pill.accentHex
-                                ? { backgroundColor: pill.accentHex }
-                                : undefined
-                        "
-                    />
-                    <span>{{ pill.label }}</span>
-                </button>
-            </div>
+            <SportFilterPills
+                :options="sportPillOptions"
+                :selected="activeSport"
+                all-label="All Sports"
+                size="md"
+                @select="selectSport"
+            />
 
             <!-- Date Range & Facet Toggles -->
             <div
                 class="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-100 pt-3 dark:border-zinc-800/80"
             >
                 <DateRangeControl
+                    v-if="filters.view !== 'calendar'"
                     :presets="DATE_RANGES"
                     :window="dateWindow"
                     popover-align="left"
@@ -1080,6 +1008,7 @@ const summaryKpis = computed<
                                 />
                             </th>
                             <th
+                                :aria-sort="ariaSortFor('date')"
                                 class="px-4 py-2.5 font-medium whitespace-nowrap"
                             >
                                 <button
@@ -1111,6 +1040,7 @@ const summaryKpis = computed<
                                 Activity
                             </th>
                             <th
+                                :aria-sort="ariaSortFor('distance')"
                                 class="px-4 py-2.5 text-right font-medium whitespace-nowrap"
                             >
                                 <button
@@ -1137,6 +1067,7 @@ const summaryKpis = computed<
                                 </button>
                             </th>
                             <th
+                                :aria-sort="ariaSortFor('duration')"
                                 class="px-4 py-2.5 text-right font-medium whitespace-nowrap"
                             >
                                 <button
@@ -1168,6 +1099,7 @@ const summaryKpis = computed<
                                 Pace / Speed
                             </th>
                             <th
+                                :aria-sort="ariaSortFor('elevation')"
                                 class="px-4 py-2.5 text-right font-medium whitespace-nowrap"
                             >
                                 <button
@@ -1194,6 +1126,7 @@ const summaryKpis = computed<
                                 </button>
                             </th>
                             <th
+                                :aria-sort="ariaSortFor('hr')"
                                 class="px-4 py-2.5 text-right font-medium whitespace-nowrap"
                             >
                                 <button
@@ -1220,6 +1153,7 @@ const summaryKpis = computed<
                                 </button>
                             </th>
                             <th
+                                :aria-sort="ariaSortFor('load')"
                                 class="px-4 py-2.5 text-right font-medium whitespace-nowrap"
                             >
                                 <button

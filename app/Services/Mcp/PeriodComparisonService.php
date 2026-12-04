@@ -11,6 +11,7 @@ use App\Models\WeightMeasurement;
 use App\Services\Activities\ActivityDerivedMetricsService;
 use App\Services\Fitness\TrainingLoadService;
 use App\Support\AppSettings;
+use App\Support\EfficiencyFactor;
 use App\Support\HealthSourceRegistry;
 use App\Support\SportRegistry;
 use Carbon\CarbonImmutable;
@@ -91,8 +92,8 @@ class PeriodComparisonService
         $normalizedSport = McpTelemetryHelper::resolveSportFilter($sport, $this->sports);
 
         [$defaultMaxHr, $defaultRestingHr] = ($aElapsedDays > 0 && $aEffectiveTo !== null) || ($bElapsedDays > 0 && $bEffectiveTo !== null)
-            ? $this->resolveDefaultHeartRateBounds()
-            : [190, 50];
+            ? HeartRateZone::defaultBounds($this->healthSources)
+            : [HeartRateZone::DEFAULT_MAX_HR, HeartRateZone::DEFAULT_RESTING_HR];
 
         $aActivities = $aElapsedDays > 0 && $aEffectiveTo !== null
             ? $this->loadActivities($aFrom, $aEffectiveTo, $normalizedSport, $timezone, $defaultMaxHr, $defaultRestingHr)
@@ -277,26 +278,6 @@ class PeriodComparisonService
     }
 
     /**
-     * @return array{0: int, 1: int}
-     */
-    private function resolveDefaultHeartRateBounds(): array
-    {
-        $defaultZone = $this->healthSources
-            ->applyScope(HeartRateZone::query(), 'heart_rate_zones')
-            ->where('sport', 'DEFAULT')
-            ->first(['max_hr', 'resting_hr']);
-
-        $maxHr = ($defaultZone !== null && $defaultZone->max_hr !== null && $defaultZone->max_hr > 0)
-            ? $defaultZone->max_hr
-            : 190;
-        $restingHr = ($defaultZone !== null && $defaultZone->resting_hr !== null && $defaultZone->resting_hr > 0)
-            ? $defaultZone->resting_hr
-            : 50;
-
-        return [$maxHr, $restingHr];
-    }
-
-    /**
      * @return list<ActivityRow>
      */
     private function loadActivities(
@@ -382,7 +363,7 @@ class PeriodComparisonService
                 'efficiency_factor' => is_numeric($row->adm_efficiency_factor ?? null) && (float) $row->adm_efficiency_factor > 0.0
                     ? (float) $row->adm_efficiency_factor
                     : null,
-                'ef_basis' => McpTelemetryHelper::efBasis($row->adm_decoupling_metric ?? null),
+                'ef_basis' => EfficiencyFactor::basis($row->adm_decoupling_metric ?? null),
                 'decoupling_pct' => is_numeric($row->adm_decoupling_pct ?? null) ? (float) $row->adm_decoupling_pct : null,
                 'temperature_c' => is_numeric($row->aw_temperature_c ?? null) ? (float) $row->aw_temperature_c : null,
                 'hr_zone_1_seconds' => $z1,
@@ -403,36 +384,37 @@ class PeriodComparisonService
      */
     private function restrictCombinedEfBasis(array $periodA, array $periodB): array
     {
-        $counts = ['power' => 0, 'speed' => 0];
+        $bases = [];
 
         foreach ([...$periodA, ...$periodB] as $row) {
             if ($row['efficiency_factor'] !== null && $row['ef_basis'] !== null) {
-                $counts[$row['ef_basis']]++;
+                $bases[] = $row['ef_basis'];
             }
         }
 
-        $dominant = ($counts['power'] === 0 && $counts['speed'] === 0)
-            ? null
-            : ($counts['power'] >= $counts['speed'] ? 'power' : 'speed');
-
-        $excludedA = 0;
-        $excludedB = 0;
-
-        foreach ($periodA as $index => $row) {
-            if ($row['efficiency_factor'] !== null && ($dominant === null || $row['ef_basis'] !== $dominant)) {
-                $periodA[$index]['efficiency_factor'] = null;
-                $excludedA++;
-            }
-        }
-
-        foreach ($periodB as $index => $row) {
-            if ($row['efficiency_factor'] !== null && ($dominant === null || $row['ef_basis'] !== $dominant)) {
-                $periodB[$index]['efficiency_factor'] = null;
-                $excludedB++;
-            }
-        }
+        $dominant = EfficiencyFactor::dominantBasis($bases);
+        [$periodA, $excludedA] = $this->filterActivityRowsToEfBasis($periodA, $dominant);
+        [$periodB, $excludedB] = $this->filterActivityRowsToEfBasis($periodB, $dominant);
 
         return [$dominant, $excludedA, $excludedB, $periodA, $periodB];
+    }
+
+    /**
+     * @param  list<ActivityRow>  $rows
+     * @return array{0: list<ActivityRow>, 1: int}
+     */
+    private function filterActivityRowsToEfBasis(array $rows, ?string $dominantBasis): array
+    {
+        $excluded = 0;
+
+        foreach ($rows as $index => $row) {
+            if (EfficiencyFactor::shouldExcludeEf($row['efficiency_factor'], $row['ef_basis'], $dominantBasis)) {
+                $rows[$index]['efficiency_factor'] = null;
+                $excluded++;
+            }
+        }
+
+        return [$rows, $excluded];
     }
 
     /**
@@ -913,14 +895,6 @@ class PeriodComparisonService
             $z5 += $activity['hr_zone_5_seconds'];
         }
 
-        $zoneActivity = (new Activity)->setRawAttributes([
-            'hr_zone_1_seconds' => $z1,
-            'hr_zone_2_seconds' => $z2,
-            'hr_zone_3_seconds' => $z3,
-            'hr_zone_4_seconds' => $z4,
-            'hr_zone_5_seconds' => $z5,
-        ]);
-
         $pmc = $this->trainingLoad->build(
             sport: $sport,
             range: 'custom',
@@ -964,7 +938,7 @@ class PeriodComparisonService
             'avg_hr' => $this->average($hrVals, 1),
             'avg_temp_c' => $this->average($tempVals, 1),
             'indoor_ratio_pct' => $sessionCount > 0 ? round(($indoorCount / $sessionCount) * 100.0, 1) : null,
-            'polarized_hr_split' => $this->derivedMetrics->polarizedHrSplit($zoneActivity),
+            'polarized_hr_split' => $this->derivedMetrics->polarizedHrSplitFromZones($z1, $z2, $z3, $z4, $z5),
         ];
     }
 

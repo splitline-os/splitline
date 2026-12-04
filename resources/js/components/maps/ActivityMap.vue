@@ -21,6 +21,7 @@ import {
     type ElevationCurtainMarker,
     type ElevationCurtainPoint,
 } from '@/lib/elevationCurtainLayer';
+import { haversineMeters } from '@/lib/geo';
 import {
     emptyFeatureCollection,
     ensureMapLibreWorker,
@@ -137,7 +138,6 @@ const TELEMETRY_STOPS: Array<[number, number, number]> = [
     [244, 63, 94], // #f43f5e rose-500
 ];
 
-const EARTH_RADIUS_METERS = 6371000;
 const WIND_ARROW_CANVAS_SIZE = 64;
 const WIND_ARROW_SDF_RADIUS = 10;
 const ROUTE_ARROW_CANVAS_SIZE = 48;
@@ -445,27 +445,6 @@ function applyViewModeCamera(mode: ActivityMapViewMode): void {
         pitch: Math.max(map.getPitch(), 58),
         duration: 500,
     });
-}
-
-function haversineMeters(
-    lat1: number,
-    lng1: number,
-    lat2: number,
-    lng2: number,
-): number {
-    const phi1 = (lat1 * Math.PI) / 180;
-    const phi2 = (lat2 * Math.PI) / 180;
-    const dPhi = ((lat2 - lat1) * Math.PI) / 180;
-    const dLambda = ((lng2 - lng1) * Math.PI) / 180;
-
-    const a =
-        Math.sin(dPhi / 2) * Math.sin(dPhi / 2) +
-        Math.cos(phi1) *
-            Math.cos(phi2) *
-            Math.sin(dLambda / 2) *
-            Math.sin(dLambda / 2);
-
-    return 2 * EARTH_RADIUS_METERS * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
 function getWindArrowImageData(): ImageData | null {

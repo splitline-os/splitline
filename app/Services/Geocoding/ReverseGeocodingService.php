@@ -9,6 +9,7 @@ use App\Models\RouteCluster;
 use App\Models\Segment;
 use App\Services\Geocoding\Exceptions\GeocodingUnavailableException;
 use App\Services\Routes\RouteMatchingService;
+use App\Support\Geo;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Schema;
 
@@ -296,7 +297,7 @@ class ReverseGeocodingService
         $maxDistance = -1.0;
 
         foreach ($waypoints as $point) {
-            $dist = RouteMatchingService::haversineMeters($startLat, $startLng, $point[0], $point[1]);
+            $dist = Geo::haversineMeters($startLat, $startLng, $point[0], $point[1]);
 
             if ($dist > $maxDistance) {
                 $maxDistance = $dist;

@@ -14,6 +14,7 @@ import {
     ref as localRef,
     watch,
 } from 'vue';
+import { useDismissable } from '@/composables/useDismissable';
 import {
     METRIC_GLOSSARY,
     type MetricGlossaryDetail,
@@ -186,29 +187,14 @@ function schedulePositionUpdate(): void {
     });
 }
 
-function onDocumentPointerDown(event: PointerEvent): void {
-    const target = event.target as Node | null;
-
-    if (!target) {
-        return;
-    }
-
-    if (
-        triggerRef.value?.contains(target) ||
-        panelRef.value?.contains(target)
-    ) {
-        return;
-    }
-
-    close();
-}
-
-function onDocumentKeyDown(event: KeyboardEvent): void {
-    if (event.key === 'Escape') {
-        event.stopPropagation();
-        close(true);
-    }
-}
+useDismissable({
+    isOpen,
+    containers: [triggerRef, panelRef],
+    onDismiss: () => close(),
+    restoreFocusTo: triggerRef,
+    capture: true,
+    stopEscapePropagation: true,
+});
 
 function onWindowScroll(event: Event): void {
     const target = event.target as Node | null;
@@ -225,8 +211,6 @@ function onWindowScroll(event: Event): void {
 }
 
 function attachListeners(): void {
-    document.addEventListener('pointerdown', onDocumentPointerDown, true);
-    document.addEventListener('keydown', onDocumentKeyDown, true);
     window.addEventListener('resize', schedulePositionUpdate, {
         passive: true,
     });
@@ -237,8 +221,6 @@ function attachListeners(): void {
 }
 
 function detachListeners(): void {
-    document.removeEventListener('pointerdown', onDocumentPointerDown, true);
-    document.removeEventListener('keydown', onDocumentKeyDown, true);
     window.removeEventListener('resize', schedulePositionUpdate);
     window.removeEventListener('scroll', onWindowScroll, true);
 

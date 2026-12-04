@@ -3,9 +3,11 @@
 use App\Models\Activity;
 use App\Models\ActivityDerivedMetric;
 use App\Models\ActivityStream;
+use App\Models\ActivityWeather;
 use App\Models\BestEffort;
 use App\Models\HeartRateZone;
 use App\Services\Garmin\ActivityStreamSyncService;
+use App\Services\Weather\ActivityWeatherSyncService;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Testing\AssertableInertia as Assert;
@@ -158,13 +160,21 @@ it('toggles activity favorite state and redirects back', function () {
 
     $this->from("/activities/{$activity->id}")
         ->post("/activities/{$activity->id}/favorite")
-        ->assertRedirect("/activities/{$activity->id}");
+        ->assertRedirect("/activities/{$activity->id}")
+        ->assertInertiaFlash('toast', [
+            'type' => 'success',
+            'message' => 'Added to favorites.',
+        ]);
 
     expect($activity->fresh()?->is_favorite)->toBeTrue();
 
     $this->from("/activities/{$activity->id}")
         ->post("/activities/{$activity->id}/favorite")
-        ->assertRedirect("/activities/{$activity->id}");
+        ->assertRedirect("/activities/{$activity->id}")
+        ->assertInertiaFlash('toast', [
+            'type' => 'success',
+            'message' => 'Removed from favorites.',
+        ]);
 
     expect($activity->fresh()?->is_favorite)->toBeFalse();
 });
@@ -183,7 +193,11 @@ it('syncs activity streams and flashes status on success and failure', function 
     $this->from("/activities/{$activity->id}")
         ->post("/activities/{$activity->id}/sync-streams")
         ->assertRedirect("/activities/{$activity->id}")
-        ->assertSessionHas('status', 'Activity streams synced.');
+        ->assertSessionHas('status', 'Activity streams synced.')
+        ->assertInertiaFlash('toast', [
+            'type' => 'success',
+            'message' => 'Activity streams synced.',
+        ]);
 
     $this->mock(ActivityStreamSyncService::class, function (MockInterface $mock): void {
         $mock->shouldReceive('sync')
@@ -194,7 +208,21 @@ it('syncs activity streams and flashes status on success and failure', function 
     $this->from("/activities/{$activity->id}")
         ->post("/activities/{$activity->id}/sync-streams")
         ->assertRedirect("/activities/{$activity->id}")
-        ->assertSessionHas('status', 'Failed to sync activity streams: FIT archive unavailable');
+        ->assertSessionHas('status', 'Failed to sync activity streams: FIT archive unavailable')
+        ->assertInertiaFlash('toast', [
+            'type' => 'error',
+            'message' => 'Failed to sync activity streams: FIT archive unavailable',
+        ]);
+
+    $excluded = Activity::factory()->create(['excluded_at' => CarbonImmutable::now()]);
+
+    $this->from("/activities/{$excluded->id}")
+        ->post("/activities/{$excluded->id}/sync-streams")
+        ->assertRedirect("/activities/{$excluded->id}")
+        ->assertInertiaFlash('toast', [
+            'type' => 'warning',
+            'message' => 'Restore this activity before syncing its streams.',
+        ]);
 });
 
 it('supports stepped 12w, 6m, and 1y date windows on the activities index', function () {
@@ -285,4 +313,76 @@ it('returns extended stream telemetry, sensor analytics, and hydration and recov
             ->where('derivedMetrics.sensor_analytics.cycling.coasting_pct', 11.5)
             ->where('derivedMetrics.sensor_analytics.sensor_quality.recovery_hr_events.0.drop_from_stop', 28),
         );
+});
+
+it('flashes accurate toast severities across ActivityController::syncWeather() branches', function () {
+    $activity = Activity::factory()->create([
+        'is_indoor' => false,
+        'start_lat' => -36.8485,
+        'start_lng' => 174.7633,
+    ]);
+
+    // Disabled config -> error
+    config(['services.open_meteo.enabled' => false]);
+    $this->from("/activities/{$activity->id}")
+        ->post(route('activities.weather.sync', $activity))
+        ->assertRedirect("/activities/{$activity->id}")
+        ->assertInertiaFlash('toast', [
+            'type' => 'error',
+            'message' => 'Weather lookups are disabled (OPEN_METEO_ENABLED=false).',
+        ]);
+
+    config(['services.open_meteo.enabled' => true]);
+
+    // Ineligible activity -> warning
+    $this->mock(ActivityWeatherSyncService::class, function (MockInterface $mock): void {
+        $mock->shouldReceive('isEligible')->once()->andReturn(false);
+    });
+    $this->from("/activities/{$activity->id}")
+        ->post(route('activities.weather.sync', $activity))
+        ->assertRedirect("/activities/{$activity->id}")
+        ->assertInertiaFlash('toast', [
+            'type' => 'warning',
+            'message' => 'Weather is only available for outdoor activities with GPS coordinates.',
+        ]);
+
+    // Sync throws exception -> error
+    $this->mock(ActivityWeatherSyncService::class, function (MockInterface $mock): void {
+        $mock->shouldReceive('isEligible')->once()->andReturn(true);
+        $mock->shouldReceive('sync')->once()->andThrow(new RuntimeException('Open-Meteo timeout'));
+    });
+    $this->from("/activities/{$activity->id}")
+        ->post(route('activities.weather.sync', $activity))
+        ->assertRedirect("/activities/{$activity->id}")
+        ->assertInertiaFlash('toast', [
+            'type' => 'error',
+            'message' => 'Failed to sync activity weather: Open-Meteo timeout',
+        ]);
+
+    // Sync returns null -> info
+    $this->mock(ActivityWeatherSyncService::class, function (MockInterface $mock): void {
+        $mock->shouldReceive('isEligible')->once()->andReturn(true);
+        $mock->shouldReceive('sync')->once()->andReturn(null);
+    });
+    $this->from("/activities/{$activity->id}")
+        ->post(route('activities.weather.sync', $activity))
+        ->assertRedirect("/activities/{$activity->id}")
+        ->assertInertiaFlash('toast', [
+            'type' => 'info',
+            'message' => 'No weather data available for this activity.',
+        ]);
+
+    // Sync returns weather -> success
+    $weather = ActivityWeather::factory()->for($activity)->create();
+    $this->mock(ActivityWeatherSyncService::class, function (MockInterface $mock) use ($weather): void {
+        $mock->shouldReceive('isEligible')->once()->andReturn(true);
+        $mock->shouldReceive('sync')->once()->andReturn($weather);
+    });
+    $this->from("/activities/{$activity->id}")
+        ->post(route('activities.weather.sync', $activity))
+        ->assertRedirect("/activities/{$activity->id}")
+        ->assertInertiaFlash('toast', [
+            'type' => 'success',
+            'message' => 'Activity weather updated.',
+        ]);
 });

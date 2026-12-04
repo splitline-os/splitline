@@ -36,11 +36,13 @@ import {
     formatDurationHuman,
     formatNumber,
     formatShortDate,
+    formatSignedNumber,
 } from '@/lib/format';
 import { useUnits } from '@/lib/units';
 import { show as showActivity } from '@/routes/activities';
 import { index as recapIndex } from '@/routes/recap';
 import { show as routesShow } from '@/routes/routes';
+import { show as showSegment } from '@/routes/segments';
 import type { AnnualRecapPageProps, MonthlyMetricKey } from '@/types/recap';
 
 const props = defineProps<AnnualRecapPageProps>();
@@ -82,13 +84,7 @@ const yoyCaption = computed<string>(() =>
 );
 
 function formatDeltaPct(pct: number | null): string {
-    if (pct === null || !Number.isFinite(pct)) {
-        return '—';
-    }
-
-    const sign = pct > 0 ? '+' : '';
-
-    return `${sign}${pct.toFixed(1)}%`;
+    return formatSignedNumber(pct, 1, { suffix: '%' });
 }
 
 function deltaPillClass(pct: number | null): string {
@@ -1723,7 +1719,11 @@ async function downloadYearCardPng(): Promise<void> {
                         <Link
                             v-for="seg in milestones.segment_prs.slice(0, 3)"
                             :key="seg.id"
-                            :href="showActivity.url(seg.activity_id)"
+                            :href="
+                                showSegment.url(seg.segment_id, {
+                                    query: { year: selected_year },
+                                })
+                            "
                             prefetch
                             class="flex items-center justify-between gap-2 rounded-lg border border-zinc-200/70 px-3 py-2 text-xs transition-colors hover:border-emerald-500/40 dark:border-zinc-800/70"
                         >

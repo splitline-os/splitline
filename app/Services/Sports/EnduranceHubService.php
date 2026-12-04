@@ -7,11 +7,14 @@ use App\Models\BestEffort;
 use App\Models\Vo2MaxRecord;
 use App\Models\WeightMeasurement;
 use App\Services\Activities\AnnualActivitySummaryService;
+use App\Services\Fitness\TrainingLoadService;
 use App\Services\Garmin\BestEffortCalculator;
 use App\Services\Goals\GoalProgressService;
+use App\Support\AppSettings;
 use App\Support\DateWindowResolver;
 use App\Support\HealthSourceRegistry;
 use App\Support\SportRegistry;
+use App\Support\TrainingZones;
 use Carbon\CarbonImmutable;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
@@ -87,8 +90,6 @@ class EnduranceHubService
 
     private const int FITNESS_SERIES_DAYS = 180;
 
-    private const int FITNESS_WARMUP_DAYS = 42;
-
     private const int AEROBIC_DRIFT_MAX_POINTS = 120;
 
     private const float RIEGEL_EXPONENT = 1.06;
@@ -107,26 +108,6 @@ class EnduranceHubService
 
     /** @var list<string> */
     private const array VALID_ZONE_RANGES = ['30d', '90d', 'all', 'custom'];
-
-    /** @var array<int, string> */
-    private const array HR_ZONE_LABELS = [
-        1 => 'Warm Up',
-        2 => 'Easy',
-        3 => 'Aerobic',
-        4 => 'Threshold',
-        5 => 'Maximum',
-    ];
-
-    /** @var array<int, string> */
-    private const array POWER_ZONE_LABELS = [
-        1 => 'Active Recovery',
-        2 => 'Endurance',
-        3 => 'Tempo',
-        4 => 'Lactate Threshold',
-        5 => 'VO2 Max',
-        6 => 'Anaerobic Capacity',
-        7 => 'Neuromuscular',
-    ];
 
     /** @var array<int, string> */
     private const array POWER_CURVE_DURATIONS = [
@@ -199,6 +180,8 @@ class EnduranceHubService
         private readonly AnnualActivitySummaryService $annualActivitySummaryService = new AnnualActivitySummaryService,
         private readonly ?HealthSourceRegistry $healthSources = null,
         private readonly ?EddingtonService $eddingtonService = null,
+        private readonly ?TrainingLoadService $trainingLoadService = null,
+        private readonly ?AppSettings $settings = null,
     ) {}
 
     private function dateWindowResolver(): DateWindowResolver
@@ -214,6 +197,16 @@ class EnduranceHubService
     private function eddingtonService(): EddingtonService
     {
         return $this->eddingtonService ?? app(EddingtonService::class);
+    }
+
+    private function trainingLoadService(): TrainingLoadService
+    {
+        return $this->trainingLoadService ?? app(TrainingLoadService::class);
+    }
+
+    private function settings(): AppSettings
+    {
+        return $this->settings ?? app(AppSettings::class);
     }
 
     /**
@@ -608,9 +601,7 @@ class EnduranceHubService
 
     private function timezone(): string
     {
-        $timezone = config('app.display_timezone', 'UTC');
-
-        return is_string($timezone) && $timezone !== '' ? $timezone : 'UTC';
+        return $this->settings()->displayTimezone();
     }
 
     /**
@@ -674,7 +665,7 @@ class EnduranceHubService
             ->selectRaw('COALESCE(SUM(distance_meters), 0) as distance_meters')
             ->selectRaw('COALESCE(SUM(duration_seconds), 0) as duration_seconds')
             ->selectRaw('COALESCE(SUM(COALESCE(elevation_gain, 0)), 0) as elevation_gain')
-            ->selectRaw('COALESCE(SUM(COALESCE(tss, training_load, 0)), 0) as load')
+            ->selectRaw('COALESCE(SUM('.TrainingLoadService::PRIMARY_LOAD_SQL.'), 0) as load')
             ->selectRaw('AVG(CASE WHEN avg_grade_adjusted_speed > 0 THEN avg_grade_adjusted_speed END) as avg_gap_speed')
             ->selectRaw('AVG(CASE WHEN avg_hr > 0 THEN avg_hr END) as avg_hr')
             ->first();
@@ -861,7 +852,7 @@ class EnduranceHubService
             $byWeek[$weekKey]['distance_meters'] += $activity->distance_meters;
             $byWeek[$weekKey]['elevation_gain'] += $activity->elevation_gain ?? 0.0;
             $byWeek[$weekKey]['duration_seconds'] += $activity->duration_seconds;
-            $byWeek[$weekKey]['training_load'] += max(0.0, $activity->training_load ?? $activity->tss ?? 0.0);
+            $byWeek[$weekKey]['training_load'] += TrainingLoadService::primaryLoad($activity);
             $byWeek[$weekKey]['tss'] += max(0.0, $activity->tss ?? 0.0);
             $byWeek[$weekKey]['sessions']++;
         }
@@ -916,69 +907,7 @@ class EnduranceHubService
      */
     private function buildHrZones(Builder $baseQuery, array $zoneWindow): array
     {
-        $query = clone $baseQuery;
-        $zoneRange = $zoneWindow['range'];
-
-        if ($zoneRange === 'custom') {
-            if ($zoneWindow['from'] !== null) {
-                $query->where('started_at_local', '>=', $zoneWindow['from'].' 00:00:00');
-            }
-
-            if ($zoneWindow['to'] !== null) {
-                $query->where('started_at_local', '<=', $zoneWindow['to'].' 23:59:59');
-            }
-        } elseif ($zoneRange !== 'all' && $zoneWindow['start'] !== null) {
-            $query->whereBetween('started_at_local', [
-                $zoneWindow['start'].' 00:00:00',
-                $zoneWindow['end'].' 23:59:59',
-            ]);
-        }
-
-        $row = $query
-            ->toBase()
-            ->selectRaw('COALESCE(SUM(COALESCE(hr_zone_1_seconds, 0)), 0) as z1')
-            ->selectRaw('COALESCE(SUM(COALESCE(hr_zone_2_seconds, 0)), 0) as z2')
-            ->selectRaw('COALESCE(SUM(COALESCE(hr_zone_3_seconds, 0)), 0) as z3')
-            ->selectRaw('COALESCE(SUM(COALESCE(hr_zone_4_seconds, 0)), 0) as z4')
-            ->selectRaw('COALESCE(SUM(COALESCE(hr_zone_5_seconds, 0)), 0) as z5')
-            ->first();
-
-        $secondsByZone = [
-            1 => $this->rowFloat($row, 'z1'),
-            2 => $this->rowFloat($row, 'z2'),
-            3 => $this->rowFloat($row, 'z3'),
-            4 => $this->rowFloat($row, 'z4'),
-            5 => $this->rowFloat($row, 'z5'),
-        ];
-
-        $totalSeconds = array_sum($secondsByZone);
-        $zones = [];
-
-        foreach ($secondsByZone as $zone => $seconds) {
-            $zones[] = [
-                'zone' => $zone,
-                'label' => self::HR_ZONE_LABELS[$zone],
-                'seconds' => round($seconds, 1),
-                'pct' => $totalSeconds > 0.0 ? round(($seconds / $totalSeconds) * 100.0, 1) : 0.0,
-            ];
-        }
-
-        return [
-            'range' => $zoneRange,
-            'total_seconds' => round($totalSeconds, 1),
-            'zones' => $zones,
-            'polarization' => [
-                'easy_pct' => $totalSeconds > 0.0
-                    ? round((($secondsByZone[1] + $secondsByZone[2]) / $totalSeconds) * 100.0, 1)
-                    : 0.0,
-                'moderate_pct' => $totalSeconds > 0.0
-                    ? round(($secondsByZone[3] / $totalSeconds) * 100.0, 1)
-                    : 0.0,
-                'hard_pct' => $totalSeconds > 0.0
-                    ? round((($secondsByZone[4] + $secondsByZone[5]) / $totalSeconds) * 100.0, 1)
-                    : 0.0,
-            ],
-        ];
+        return TrainingZones::aggregateHrZones($baseQuery, $zoneWindow);
     }
 
     /**
@@ -1021,7 +950,7 @@ class EnduranceHubService
      *     longest: ?array{activity_id: int, name: string, date: string, distance_meters: float, duration_seconds: float},
      *     fastest: ?array{activity_id: int, name: string, date: string, avg_speed: float, distance_meters: float},
      *     biggest_climb: ?array{activity_id: int, name: string, date: string, elevation_gain: float, distance_meters: float},
-     *     highest_load: ?array{activity_id: int, name: string, date: string, training_load: ?float, tss: ?float, duration_seconds: float},
+     *     highest_load: ?array{activity_id: int, name: string, date: string, load: float, load_source: 'tss'|'training_load', training_load: ?float, tss: ?float, duration_seconds: float},
      *     hardest_grit: ?array{activity_id: int, name: string, date: string, grit: float, avg_flow: ?float, distance_meters: float, location_name: ?string}
      * }
      */
@@ -1066,10 +995,14 @@ class EnduranceHubService
             ->first();
 
         $highestLoad = (clone $baseQuery)
-            ->whereRaw('COALESCE(tss, training_load, 0) > 0')
-            ->orderByRaw('COALESCE(tss, training_load, 0) DESC')
+            ->whereRaw(TrainingLoadService::PRIMARY_LOAD_SQL.' > 0')
+            ->orderByRaw(TrainingLoadService::PRIMARY_LOAD_SQL.' DESC')
             ->orderByDesc('started_at_local')
             ->first();
+
+        $highestLoadPrimary = $highestLoad !== null
+            ? TrainingLoadService::resolvePrimaryLoad($highestLoad)
+            : ['load' => null, 'source' => null];
 
         $hardestGrit = (clone $baseQuery)
             ->where('grit', '>', 0)
@@ -1099,12 +1032,18 @@ class EnduranceHubService
                 'elevation_gain' => round($biggestClimb->elevation_gain, 1),
                 'distance_meters' => round($biggestClimb->distance_meters, 1),
             ] : null,
-            'highest_load' => $highestLoad !== null ? [
+            'highest_load' => ($highestLoad !== null && $highestLoadPrimary['load'] !== null && $highestLoadPrimary['source'] !== null) ? [
                 'activity_id' => $highestLoad->id,
                 'name' => $highestLoad->name,
                 'date' => $highestLoad->started_at_local->format('Y-m-d'),
-                'training_load' => $highestLoad->training_load !== null ? round($highestLoad->training_load, 1) : null,
-                'tss' => $highestLoad->tss !== null ? round($highestLoad->tss, 1) : null,
+                'load' => round($highestLoadPrimary['load'], 1),
+                'load_source' => $highestLoadPrimary['source'],
+                'training_load' => ($highestLoad->training_load !== null && $highestLoad->training_load > 0.0)
+                    ? round($highestLoad->training_load, 1)
+                    : null,
+                'tss' => ($highestLoad->tss !== null && $highestLoad->tss > 0.0)
+                    ? round($highestLoad->tss, 1)
+                    : null,
                 'duration_seconds' => round($highestLoad->duration_seconds, 1),
             ] : null,
             'hardest_grit' => ($hardestGrit !== null && $hardestGrit->grit !== null) ? [
@@ -1160,6 +1099,8 @@ class EnduranceHubService
         $result = [];
 
         foreach ($activities as $activity) {
+            $primaryLoad = TrainingLoadService::resolvePrimaryLoad($activity);
+
             $result[] = [
                 'id' => $activity->id,
                 'name' => $activity->name,
@@ -1177,9 +1118,11 @@ class EnduranceHubService
                 'avg_cadence' => $activity->avg_cadence,
                 'avg_power' => $activity->avg_power,
                 'normalized_power' => $activity->normalized_power,
-                'tss' => $activity->tss,
+                'load' => $primaryLoad['load'],
+                'load_source' => $primaryLoad['source'],
+                'tss' => ($activity->tss !== null && $activity->tss > 0.0) ? $activity->tss : null,
                 'intensity_factor' => $activity->intensity_factor,
-                'training_load' => $activity->training_load,
+                'training_load' => ($activity->training_load !== null && $activity->training_load > 0.0) ? $activity->training_load : null,
                 'grit' => $activity->grit,
                 'avg_flow' => $activity->avg_flow,
                 'jump_count' => $activity->jump_count,
@@ -1962,57 +1905,18 @@ class EnduranceHubService
     private function buildFitnessSeries(Builder $baseQuery, CarbonImmutable $today): array
     {
         $outputStart = $today->subDays(self::FITNESS_SERIES_DAYS - 1);
-        $warmupStart = $outputStart->subDays(self::FITNESS_WARMUP_DAYS);
+        $series = $this->trainingLoadService()->computeSeriesForQuery($baseQuery, $outputStart, $today);
 
-        $activities = (clone $baseQuery)
-            ->select(['started_at_local', 'tss', 'training_load'])
-            ->whereBetween('started_at_local', [
-                $warmupStart->format('Y-m-d').' 00:00:00',
-                $today->format('Y-m-d').' 23:59:59',
-            ])
-            ->get();
-
-        /** @var array<string, float> $dailyLoad */
-        $dailyLoad = [];
-
-        foreach ($activities as $activity) {
-            $load = $activity->tss ?? $activity->training_load ?? 0.0;
-
-            if ($load <= 0.0) {
-                continue;
-            }
-
-            $dateKey = $activity->started_at_local->format('Y-m-d');
-            $dailyLoad[$dateKey] = ($dailyLoad[$dateKey] ?? 0.0) + $load;
-        }
-
-        $ctl = 0.0;
-        $atl = 0.0;
-        $series = [];
-        $cursor = $warmupStart;
-
-        while ($cursor->lessThanOrEqualTo($today)) {
-            $dateStr = $cursor->format('Y-m-d');
-            $tss = $dailyLoad[$dateStr] ?? 0.0;
-            $tsb = $ctl - $atl;
-
-            $ctl = $ctl + (($tss - $ctl) / 42.0);
-            $atl = $atl + (($tss - $atl) / 7.0);
-
-            if ($cursor->greaterThanOrEqualTo($outputStart)) {
-                $series[] = [
-                    'date' => $dateStr,
-                    'tss' => round($tss, 1),
-                    'ctl' => round($ctl, 1),
-                    'atl' => round($atl, 1),
-                    'tsb' => round($tsb, 1),
-                ];
-            }
-
-            $cursor = $cursor->addDay();
-        }
-
-        return $series;
+        return array_map(
+            static fn (array $point): array => [
+                'date' => $point['date'],
+                'tss' => $point['load'],
+                'ctl' => $point['ctl'],
+                'atl' => $point['atl'],
+                'tsb' => $point['tsb'],
+            ],
+            $series,
+        );
     }
 
     /**
@@ -2055,8 +1959,7 @@ class EnduranceHubService
                 continue;
             }
 
-            $load = $ride->tss ?? $ride->training_load ?? 0.0;
-            $buckets[$weekKey]['tss'] += max(0.0, $load);
+            $buckets[$weekKey]['tss'] += TrainingLoadService::primaryLoad($ride);
             $buckets[$weekKey]['distance_meters'] += $ride->distance_meters;
             $buckets[$weekKey]['sessions']++;
         }
@@ -2118,60 +2021,13 @@ class EnduranceHubService
             $today->format('Y-m-d').' 23:59:59',
         ]);
 
-        $zones = $this->aggregatePowerZones($last90dQuery);
+        $zones = TrainingZones::aggregatePowerZones($last90dQuery);
 
         if ($zones !== []) {
             return $zones;
         }
 
-        return $this->aggregatePowerZones(clone $baseQuery);
-    }
-
-    /**
-     * @param  Builder<Activity>  $query
-     * @return list<ZoneAggregate>
-     */
-    private function aggregatePowerZones(Builder $query): array
-    {
-        $row = $query
-            ->toBase()
-            ->selectRaw('COALESCE(SUM(COALESCE(power_zone_1_seconds, 0)), 0) as z1')
-            ->selectRaw('COALESCE(SUM(COALESCE(power_zone_2_seconds, 0)), 0) as z2')
-            ->selectRaw('COALESCE(SUM(COALESCE(power_zone_3_seconds, 0)), 0) as z3')
-            ->selectRaw('COALESCE(SUM(COALESCE(power_zone_4_seconds, 0)), 0) as z4')
-            ->selectRaw('COALESCE(SUM(COALESCE(power_zone_5_seconds, 0)), 0) as z5')
-            ->selectRaw('COALESCE(SUM(COALESCE(power_zone_6_seconds, 0)), 0) as z6')
-            ->selectRaw('COALESCE(SUM(COALESCE(power_zone_7_seconds, 0)), 0) as z7')
-            ->first();
-
-        $secondsByZone = [
-            1 => $this->rowFloat($row, 'z1'),
-            2 => $this->rowFloat($row, 'z2'),
-            3 => $this->rowFloat($row, 'z3'),
-            4 => $this->rowFloat($row, 'z4'),
-            5 => $this->rowFloat($row, 'z5'),
-            6 => $this->rowFloat($row, 'z6'),
-            7 => $this->rowFloat($row, 'z7'),
-        ];
-
-        $total = array_sum($secondsByZone);
-
-        if ($total <= 0.0) {
-            return [];
-        }
-
-        $result = [];
-
-        foreach ($secondsByZone as $zone => $seconds) {
-            $result[] = [
-                'zone' => $zone,
-                'label' => self::POWER_ZONE_LABELS[$zone],
-                'seconds' => round($seconds, 1),
-                'pct' => round(($seconds / $total) * 100.0, 1),
-            ];
-        }
-
-        return $result;
+        return TrainingZones::aggregatePowerZones(clone $baseQuery);
     }
 
     /**

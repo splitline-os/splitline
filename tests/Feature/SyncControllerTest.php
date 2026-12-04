@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\HandleInertiaRequests;
 use App\Jobs\SyncActivityStreamJob;
 use App\Jobs\SyncActivityWeatherJob;
 use App\Jobs\SyncGarminBackfillJob;
@@ -997,4 +998,166 @@ it('passes include_intraday_hr through POST /sync/backfill and clamps legacy win
     Queue::assertPushed(SyncGarminBackfillJob::class, function (SyncGarminBackfillJob $next): bool {
         return $next->windowsPerChunk === SyncGarminBackfillJob::MAX_WINDOWS_PER_CHUNK;
     });
+});
+
+it('preserves interrupted status when SyncGarminJob::failed() runs on an already-interrupted run', function () {
+    $interruptedRun = SyncRun::factory()->create([
+        'type' => 'incremental',
+        'status' => 'interrupted',
+        'finished_at' => CarbonImmutable::now()->subMinute(),
+        'error_message' => 'Superseded by a newer sync run.',
+    ]);
+
+    $runningRun = SyncRun::factory()->create([
+        'type' => 'incremental',
+        'status' => 'running',
+        'finished_at' => null,
+        'error_message' => null,
+    ]);
+
+    (new SyncGarminJob($interruptedRun->id))->failed(new RuntimeException('Late worker error'));
+    (new SyncGarminJob($runningRun->id))->failed(new RuntimeException('Garmin API timed out'));
+
+    $interruptedRun->refresh();
+    $runningRun->refresh();
+
+    expect($interruptedRun->status)->toBe('interrupted')
+        ->and($interruptedRun->error_message)->toBe('Superseded by a newer sync run.')
+        ->and($runningRun->status)->toBe('failed')
+        ->and($runningRun->error_message)->toBe('Garmin API timed out')
+        ->and($runningRun->finished_at)->not->toBeNull();
+});
+
+it('flashes Inertia toasts with accurate severity for sync mutations', function () {
+    Queue::fake([SyncGarminJob::class]);
+
+    config(['services.garmin.key' => '']);
+    $this->from('/')
+        ->post(route('sync.store'))
+        ->assertRedirect('/')
+        ->assertInertiaFlash('toast', [
+            'type' => 'error',
+            'message' => 'Garmin API key is not configured. Set GARMIN_KEY in your environment.',
+        ]);
+
+    config(['services.garmin.key' => 'test-garmin-key']);
+    $this->from('/')
+        ->post(route('sync.store'))
+        ->assertRedirect('/')
+        ->assertInertiaFlash('toast', [
+            'type' => 'success',
+            'message' => 'Garmin sync started in the background.',
+        ]);
+
+    $this->from('/')
+        ->post(route('sync.store'))
+        ->assertRedirect('/')
+        ->assertInertiaFlash('toast', [
+            'type' => 'info',
+            'message' => 'A Garmin sync is already in progress.',
+        ]);
+
+    $this->from('/settings')
+        ->post(route('sync.enrichments'))
+        ->assertRedirect('/settings')
+        ->assertInertiaFlash('toast', [
+            'type' => 'info',
+            'message' => 'All activities are already enriched.',
+        ]);
+});
+
+it('delivers Inertia flash toasts on the redirected Inertia visit, clears them afterward, and protects them from /sync/status and /heatmap/explorer polling', function () {
+    Queue::fake([SyncGarminJob::class]);
+    config(['services.garmin.key' => 'test-garmin-key']);
+
+    $this->from('/settings')
+        ->post(route('sync.store'))
+        ->assertRedirect('/settings');
+
+    // Background polling endpoints must not consume or overwrite pending Inertia flash toasts
+    $this->getJson(route('sync.status'))
+        ->assertOk()
+        ->assertJson(['status' => 'running']);
+
+    $this->getJson(route('heatmap.explorer'))
+        ->assertOk()
+        ->assertJsonStructure(['zoom', 'total_tiles']);
+
+    // Follow-up Inertia visit receives the pending flash toast
+    $inertiaHeaders = [
+        'X-Inertia' => 'true',
+        'X-Inertia-Version' => (string) app(HandleInertiaRequests::class)->version(request()),
+    ];
+
+    $this->withHeaders($inertiaHeaders)
+        ->get(route('settings.index'))
+        ->assertOk()
+        ->assertJsonPath('flash.toast', [
+            'type' => 'success',
+            'message' => 'Garmin sync started in the background.',
+        ]);
+
+    // Subsequent Inertia visit has no stale flash toast
+    $this->withHeaders($inertiaHeaders)
+        ->get(route('settings.index'))
+        ->assertOk()
+        ->assertJsonMissingPath('flash.toast');
+});
+
+it('does not leak an Inertia flash toast to the next visit when POST /sync is called as JSON', function () {
+    Queue::fake([SyncGarminJob::class]);
+    config(['services.garmin.key' => 'test-garmin-key']);
+
+    $this->postJson(route('sync.store'))
+        ->assertStatus(202)
+        ->assertJson(['status' => 'running']);
+
+    $this->withHeaders([
+        'X-Inertia' => 'true',
+        'X-Inertia-Version' => (string) app(HandleInertiaRequests::class)->version(request()),
+    ])
+        ->get(route('settings.index'))
+        ->assertOk()
+        ->assertJsonMissingPath('flash.toast');
+});
+
+it('handles completed, queued, empty/null exception messages, and missing IDs safely in SyncGarminJob::failed()', function () {
+    $completedRun = SyncRun::factory()->create([
+        'type' => 'incremental',
+        'status' => 'completed',
+        'finished_at' => CarbonImmutable::now()->subMinute(),
+        'error_message' => null,
+    ]);
+
+    $queuedEmptyMsgRun = SyncRun::factory()->create([
+        'type' => 'incremental',
+        'status' => 'queued',
+        'finished_at' => null,
+        'error_message' => null,
+    ]);
+
+    $queuedNullExRun = SyncRun::factory()->create([
+        'type' => 'incremental',
+        'status' => 'queued',
+        'finished_at' => null,
+        'error_message' => null,
+    ]);
+
+    (new SyncGarminJob($completedRun->id))->failed(new RuntimeException('Should not overwrite'));
+    (new SyncGarminJob($queuedEmptyMsgRun->id))->failed(new RuntimeException(''));
+    (new SyncGarminJob($queuedNullExRun->id))->failed(null);
+    (new SyncGarminJob(999999))->failed(new RuntimeException('Missing run'));
+
+    $completedRun->refresh();
+    $queuedEmptyMsgRun->refresh();
+    $queuedNullExRun->refresh();
+
+    expect($completedRun->status)->toBe('completed')
+        ->and($completedRun->error_message)->toBeNull()
+        ->and($queuedEmptyMsgRun->status)->toBe('failed')
+        ->and($queuedEmptyMsgRun->error_message)->toBe('Garmin sync job failed.')
+        ->and($queuedEmptyMsgRun->finished_at)->not->toBeNull()
+        ->and($queuedNullExRun->status)->toBe('failed')
+        ->and($queuedNullExRun->error_message)->toBe('Garmin sync job failed.')
+        ->and($queuedNullExRun->finished_at)->not->toBeNull();
 });

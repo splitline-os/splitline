@@ -28,6 +28,9 @@ class BestEffortController extends Controller
             $bestEffort->update($updates);
         }
 
-        return back()->with('status', 'Best effort updated.');
+        $message = 'Best effort updated.';
+        $this->flashToast('success', $message);
+
+        return back()->with('status', $message);
     }
 }

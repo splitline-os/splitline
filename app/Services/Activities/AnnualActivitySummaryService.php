@@ -3,6 +3,7 @@
 namespace App\Services\Activities;
 
 use App\Models\Activity;
+use App\Services\Fitness\TrainingLoadService;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 
@@ -108,7 +109,7 @@ class AnnualActivitySummaryService
             $calories = is_numeric($row->calories) ? max(0, (int) round((float) $row->calories)) : 0;
             $tss = is_numeric($row->tss) ? (float) $row->tss : null;
             $trainingLoad = is_numeric($row->training_load) ? (float) $row->training_load : null;
-            $load = max(0.0, $tss ?? $trainingLoad ?? 0.0);
+            $load = TrainingLoadService::primaryLoadFromValues($tss, $trainingLoad);
 
             $disciplineOverride = is_string($row->discipline_override) ? $row->discipline_override : null;
             $sportDiscipline = is_string($row->sport_discipline) ? $row->sport_discipline : null;

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Link, router, usePage } from '@inertiajs/vue3';
+import { Link, router } from '@inertiajs/vue3';
 import {
     AlertTriangle,
     ArrowUpRight,
@@ -46,7 +46,6 @@ const props = defineProps<{
     autoImport: AutoImportStatus;
 }>();
 
-const page = usePage();
 const isScanning = ref(false);
 
 const canScan = computed<boolean>(
@@ -138,10 +137,6 @@ function triggerScan(): void {
             preserveScroll: true,
             onStart: () => {
                 isScanning.value = true;
-            },
-            onSuccess: () => {
-                const status = page.props.flash?.status;
-                toast.success(status || 'Import folder scan completed.');
             },
             onError: () => {
                 toast.error('Unable to scan import folder.');

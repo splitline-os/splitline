@@ -5,11 +5,23 @@ const shortDateFormatter = new Intl.DateTimeFormat('en-GB', {
     month: 'short',
 });
 
+export function isFiniteNumber(
+    value: number | null | undefined,
+): value is number {
+    return value !== null && value !== undefined && Number.isFinite(value);
+}
+
+export function roundTo(value: number, decimals: number): number {
+    const factor = 10 ** decimals;
+
+    return Math.round(value * factor) / factor;
+}
+
 export function formatNumber(
     value: number | null | undefined,
     decimals?: number,
 ): string {
-    if (value === null || value === undefined || !Number.isFinite(value)) {
+    if (!isFiniteNumber(value)) {
         return EMPTY_VALUE;
     }
 
@@ -24,15 +36,34 @@ export function formatNumber(
     return new Intl.NumberFormat('en-US', options).format(value);
 }
 
-export function formatDistanceKm(
-    meters: number | null | undefined,
-    decimals = 2,
+export function formatSignedNumber(
+    value: number | null | undefined,
+    decimals = 1,
+    options?: {
+        suffix?: string;
+        zeroThreshold?: number;
+        zeroLabel?: string;
+    },
 ): string {
-    if (meters === null || meters === undefined || !Number.isFinite(meters)) {
+    if (!isFiniteNumber(value)) {
         return EMPTY_VALUE;
     }
 
-    return `${formatNumber(meters / 1000, decimals)} km`;
+    const threshold = options?.zeroThreshold ?? 0;
+    const roundedAbs = roundTo(Math.abs(value), decimals);
+    const isZero =
+        roundedAbs === 0 || (threshold > 0 && Math.abs(value) < threshold);
+
+    if (isZero) {
+        return (
+            options?.zeroLabel ??
+            `${formatNumber(0, decimals)}${options?.suffix ?? ''}`
+        );
+    }
+
+    const prefix = value > 0 ? '+' : '-';
+
+    return `${prefix}${formatNumber(roundedAbs, decimals)}${options?.suffix ?? ''}`;
 }
 
 export function formatDurationClock(
@@ -93,6 +124,35 @@ export function formatDurationHuman(
 
 export function formatDuration(seconds: number | null | undefined): string {
     return formatDurationClock(seconds);
+}
+
+export function formatSignedDuration(
+    seconds: number | null | undefined,
+    options?: {
+        zeroLabel?: string;
+        zeroThreshold?: number;
+        compactUnderMinute?: boolean;
+    },
+): string {
+    if (!isFiniteNumber(seconds)) {
+        return EMPTY_VALUE;
+    }
+
+    const abs = Math.abs(seconds);
+    const threshold = options?.zeroThreshold ?? 1;
+    const roundedAbs = Math.round(abs);
+
+    if (abs < threshold || roundedAbs === 0) {
+        return options?.zeroLabel ?? '0:00';
+    }
+
+    const sign = seconds > 0 ? '+' : '-';
+
+    if (options?.compactUnderMinute && roundedAbs < 60) {
+        return `${sign}${roundedAbs}s`;
+    }
+
+    return `${sign}${formatDurationClock(roundedAbs)}`;
 }
 
 export function formatRecoveryTime(hours: number | null | undefined): string {
@@ -201,46 +261,48 @@ export function formatHrRecovery(
     };
 }
 
-export function formatPace(
-    speedMetersPerSec: number | null | undefined,
-): string {
-    if (
-        speedMetersPerSec === null ||
-        speedMetersPerSec === undefined ||
-        !Number.isFinite(speedMetersPerSec) ||
-        speedMetersPerSec <= 0
-    ) {
-        return EMPTY_VALUE;
+function parseCalendarDate(dateStr: string): Date | null {
+    const trimmed = dateStr.trim();
+    const dateOnlyMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+
+    if (dateOnlyMatch) {
+        const parsed = new Date(
+            Number(dateOnlyMatch[1]),
+            Number(dateOnlyMatch[2]) - 1,
+            Number(dateOnlyMatch[3]),
+        );
+
+        return Number.isNaN(parsed.getTime()) ? null : parsed;
     }
 
-    const secondsPerKm = Math.round(1000 / speedMetersPerSec);
-    const minutes = Math.floor(secondsPerKm / 60);
-    const seconds = secondsPerKm % 60;
+    const localDateTimeMatch =
+        /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d+))?)?$/.exec(
+            trimmed,
+        );
 
-    return `${minutes}:${String(seconds).padStart(2, '0')} /km`;
-}
+    if (localDateTimeMatch) {
+        const ms = localDateTimeMatch[7]
+            ? Number(localDateTimeMatch[7].slice(0, 3).padEnd(3, '0'))
+            : 0;
+        const parsed = new Date(
+            Number(localDateTimeMatch[1]),
+            Number(localDateTimeMatch[2]) - 1,
+            Number(localDateTimeMatch[3]),
+            Number(localDateTimeMatch[4]),
+            Number(localDateTimeMatch[5]),
+            localDateTimeMatch[6] ? Number(localDateTimeMatch[6]) : 0,
+            ms,
+        );
 
-export function formatSpeed(
-    speedMetersPerSec: number | null | undefined,
-): string {
-    if (
-        speedMetersPerSec === null ||
-        speedMetersPerSec === undefined ||
-        !Number.isFinite(speedMetersPerSec) ||
-        speedMetersPerSec < 0
-    ) {
-        return EMPTY_VALUE;
+        return Number.isNaN(parsed.getTime()) ? null : parsed;
     }
 
-    return `${(speedMetersPerSec * 3.6).toFixed(1)} km/h`;
-}
+    const normalized = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}/.test(trimmed)
+        ? trimmed.replace(' ', 'T')
+        : trimmed;
+    const parsed = new Date(normalized);
 
-export function formatElevation(meters: number | null | undefined): string {
-    if (meters === null || meters === undefined || !Number.isFinite(meters)) {
-        return EMPTY_VALUE;
-    }
-
-    return `${formatNumber(Math.round(meters), 0)} m`;
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
 }
 
 export function formatShortDate(dateStr: string | null | undefined): string {
@@ -248,22 +310,37 @@ export function formatShortDate(dateStr: string | null | undefined): string {
         return EMPTY_VALUE;
     }
 
-    const trimmed = dateStr.trim();
-    const dateOnlyMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+    const parsed = parseCalendarDate(dateStr);
 
-    const parsed = dateOnlyMatch
-        ? new Date(
-              Number(dateOnlyMatch[1]),
-              Number(dateOnlyMatch[2]) - 1,
-              Number(dateOnlyMatch[3]),
-          )
-        : new Date(trimmed);
-
-    if (Number.isNaN(parsed.getTime())) {
+    if (!parsed) {
         return EMPTY_VALUE;
     }
 
     return shortDateFormatter.format(parsed);
+}
+
+export function formatDateWithYear(
+    dateStr: string | null | undefined,
+    options?: { omitCurrentYear?: boolean },
+): string {
+    if (!dateStr) {
+        return EMPTY_VALUE;
+    }
+
+    const parsed = parseCalendarDate(dateStr);
+
+    if (!parsed) {
+        return EMPTY_VALUE;
+    }
+
+    const short = shortDateFormatter.format(parsed);
+    const year = parsed.getFullYear();
+
+    if (options?.omitCurrentYear && year === new Date().getFullYear()) {
+        return short;
+    }
+
+    return `${short} ${year}`;
 }
 
 export function formatRelativeTime(iso: string | null | undefined): string {

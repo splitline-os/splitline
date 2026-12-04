@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { router } from '@inertiajs/vue3';
 import { CloudSun, Ellipsis, EyeOff, RefreshCw, RotateCcw } from '@lucide/vue';
-import { onMounted, onUnmounted, ref, watch } from 'vue';
+import { onBeforeUnmount, ref, watch } from 'vue';
 import {
     syncStreams as syncStreamsAction,
     updateDiscipline as updateDisciplineAction,
 } from '@/actions/App/Http/Controllers/ActivityController';
 import { assignToActivity } from '@/actions/App/Http/Controllers/GearController';
+import { useDismissable } from '@/composables/useDismissable';
 import type { ActivityDetail } from '@/types/activity';
 
 export interface ActivityGearOption {
@@ -59,8 +60,50 @@ const isSyncingStreams = defineModel<boolean>('syncingStreams', {
 const isOpen = ref<boolean>(false);
 const containerRef = ref<HTMLElement | null>(null);
 const triggerButtonRef = ref<HTMLButtonElement | null>(null);
+const menuAlignment = ref<'right' | 'left' | 'custom'>('right');
+const menuCustomLeftPx = ref<number>(0);
 const isUpdatingDiscipline = ref<boolean>(false);
 const isUpdatingGear = ref<boolean>(false);
+
+const MENU_WIDTH_PX = 256;
+const VIEWPORT_MARGIN_PX = 8;
+
+function updateMenuPosition(): void {
+    if (typeof window === 'undefined' || !triggerButtonRef.value) {
+        menuAlignment.value = 'right';
+
+        return;
+    }
+
+    const rect = triggerButtonRef.value.getBoundingClientRect();
+    const viewportWidth = window.innerWidth;
+
+    if (
+        rect.right >= MENU_WIDTH_PX + VIEWPORT_MARGIN_PX &&
+        rect.right <= viewportWidth - VIEWPORT_MARGIN_PX
+    ) {
+        menuAlignment.value = 'right';
+    } else if (
+        rect.left >= VIEWPORT_MARGIN_PX &&
+        viewportWidth - rect.left >= MENU_WIDTH_PX + VIEWPORT_MARGIN_PX
+    ) {
+        menuAlignment.value = 'left';
+    } else {
+        const effectiveMenuWidth = Math.min(
+            MENU_WIDTH_PX,
+            Math.max(0, viewportWidth - VIEWPORT_MARGIN_PX * 2),
+        );
+        const desiredViewportLeft = Math.max(
+            VIEWPORT_MARGIN_PX,
+            Math.min(
+                rect.right - effectiveMenuWidth,
+                viewportWidth - effectiveMenuWidth - VIEWPORT_MARGIN_PX,
+            ),
+        );
+        menuCustomLeftPx.value = Math.round(desiredViewportLeft - rect.left);
+        menuAlignment.value = 'custom';
+    }
+}
 
 const selectedGearId = ref<string>(
     props.gear?.assigned_id !== null && props.gear?.assigned_id !== undefined
@@ -113,6 +156,10 @@ watch(
 );
 
 function toggleMenu(): void {
+    if (!isOpen.value) {
+        updateMenuPosition();
+    }
+
     isOpen.value = !isOpen.value;
 }
 
@@ -120,37 +167,32 @@ function closeMenu(): void {
     isOpen.value = false;
 }
 
-function handlePointerDown(event: PointerEvent): void {
-    if (!isOpen.value) {
+watch(isOpen, (open) => {
+    if (typeof window === 'undefined') {
         return;
     }
 
-    const target = event.target;
-
-    if (
-        containerRef.value &&
-        target instanceof Node &&
-        !containerRef.value.contains(target)
-    ) {
-        closeMenu();
+    if (open) {
+        updateMenuPosition();
+        window.addEventListener('resize', updateMenuPosition, {
+            passive: true,
+        });
+    } else {
+        window.removeEventListener('resize', updateMenuPosition);
     }
-}
-
-function handleKeyDown(event: KeyboardEvent): void {
-    if (event.key === 'Escape' && isOpen.value) {
-        closeMenu();
-        triggerButtonRef.value?.focus();
-    }
-}
-
-onMounted(() => {
-    document.addEventListener('pointerdown', handlePointerDown);
-    document.addEventListener('keydown', handleKeyDown);
 });
 
-onUnmounted(() => {
-    document.removeEventListener('pointerdown', handlePointerDown);
-    document.removeEventListener('keydown', handleKeyDown);
+onBeforeUnmount(() => {
+    if (typeof window !== 'undefined') {
+        window.removeEventListener('resize', updateMenuPosition);
+    }
+});
+
+useDismissable({
+    isOpen,
+    containers: containerRef,
+    onDismiss: closeMenu,
+    restoreFocusTo: triggerButtonRef,
 });
 
 function updateDiscipline(): void {
@@ -218,6 +260,7 @@ function syncStreams(): void {
 
 defineExpose({
     syncStreams,
+    focusTrigger: () => triggerButtonRef.value?.focus(),
 });
 </script>
 
@@ -239,7 +282,19 @@ defineExpose({
             v-if="isOpen"
             role="dialog"
             aria-label="Manage activity"
-            class="absolute right-0 z-40 mt-1.5 w-64 space-y-3 rounded-xl border border-zinc-200/90 bg-white p-3.5 shadow-lg dark:border-zinc-800/90 dark:bg-[#141417]"
+            :class="[
+                'absolute z-40 mt-1.5 w-64 max-w-[calc(100vw-1rem)] space-y-3 rounded-xl border border-zinc-200/90 bg-white p-3.5 shadow-lg dark:border-zinc-800/90 dark:bg-[#141417]',
+                menuAlignment === 'right'
+                    ? 'right-0'
+                    : menuAlignment === 'left'
+                      ? 'left-0'
+                      : '',
+            ]"
+            :style="
+                menuAlignment === 'custom'
+                    ? { left: `${menuCustomLeftPx}px` }
+                    : undefined
+            "
         >
             <!-- Discipline Override -->
             <label v-if="(disciplineOptions?.length ?? 0) > 0" class="block">

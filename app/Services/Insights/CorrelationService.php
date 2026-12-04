@@ -7,7 +7,9 @@ use App\Models\DailyMetric;
 use App\Models\HrvRecord;
 use App\Models\SleepRecord;
 use App\Services\Activities\ActivityDerivedMetricsService;
+use App\Support\AppSettings;
 use App\Support\DateWindowResolver;
+use App\Support\EfficiencyFactor;
 use App\Support\HealthSourceRegistry;
 use App\Support\SportRegistry;
 use App\Support\Statistics;
@@ -248,6 +250,9 @@ class CorrelationService
     /** Minimum observations per bucket before it can headline or be compared against another bucket. */
     private const int MIN_BUCKET_SAMPLES = 3;
 
+    /** Conversion factor from meters to feet for speed-based Efficiency Factor display in imperial units. */
+    private const float METERS_TO_FEET = 3.280839895;
+
     /** Minimum prior nights required for the 28-day rolling HRV baseline fallback. */
     private const int MIN_ROLLING_BASELINE_NIGHTS = 5;
 
@@ -360,7 +365,13 @@ class CorrelationService
         private readonly HealthSourceRegistry $healthSources,
         private readonly Statistics $statistics,
         private readonly ActivityDerivedMetricsService $derivedMetrics,
+        private readonly ?AppSettings $settings = null,
     ) {}
+
+    private function settings(): AppSettings
+    {
+        return $this->settings ?? app(AppSettings::class);
+    }
 
     /**
      * Build the full Health ↔ Performance Correlation Explorer payload.
@@ -377,6 +388,7 @@ class CorrelationService
         ?string $end = null,
         ?string $from = null,
         ?string $to = null,
+        ?string $unitSystem = null,
     ): array {
         $timezone = $this->timezone();
         $today = CarbonImmutable::now($timezone)->startOfDay();
@@ -482,7 +494,7 @@ class CorrelationService
                 'hr_high_pct' => $hrHighPct,
                 'intensity' => $this->classifyWorkoutIntensity($effectiveLoad, $hrHighPct),
                 'efficiency_factor' => $this->toPositiveFloat($row->adm_efficiency_factor ?? null),
-                'ef_basis' => $this->efBasis($row->adm_decoupling_metric ?? null),
+                'ef_basis' => EfficiencyFactor::basis($row->adm_decoupling_metric ?? null),
                 'decoupling_pct' => $this->toFloat($row->adm_decoupling_pct ?? null),
                 'temperature_c' => $this->toFloat($row->aw_temperature_c ?? null),
                 'dew_point_c' => $this->toFloat($row->aw_dew_point_c ?? null),
@@ -502,7 +514,11 @@ class CorrelationService
             );
         }
 
-        [$parsedRows, $efMetric, $efExcludedSessions] = $this->restrictEfToDominantBasis($parsedRows);
+        [$parsedRows, $efMetric, $efExcludedSessions] = EfficiencyFactor::restrictRowsToDominantBasis($parsedRows);
+        $resolvedUnits = $unitSystem ?? ($this->settings ?? app(AppSettings::class))->unitSystem();
+        $efDisplayMultiplier = ($resolvedUnits === AppSettings::UNIT_IMPERIAL && $efMetric !== 'power')
+            ? self::METERS_TO_FEET
+            : 1.0;
         $primaryDailySessions = $this->collapseToPrimaryDailySessions($parsedRows);
         $trainingDays = $this->collapseToTrainingDays($parsedRows);
 
@@ -513,11 +529,11 @@ class CorrelationService
         $hrvByDate = $this->loadHrvRecords($hrvLookbackStart, $maxDatePlusOne);
         $dailyByDate = $this->loadDailyMetrics($minDate, $maxDate);
 
-        $sleepAnalysis = $this->computeSleepAnalysis($primaryDailySessions, $sleepByDate);
-        $hrvAnalysis = $this->computeHrvAnalysis($primaryDailySessions, $hrvByDate, $dailyByDate, $timezone);
-        $weatherAnalysis = $this->computeWeatherAnalysis($parsedRows);
+        $sleepAnalysis = $this->computeSleepAnalysis($primaryDailySessions, $sleepByDate, $efDisplayMultiplier);
+        $hrvAnalysis = $this->computeHrvAnalysis($primaryDailySessions, $hrvByDate, $dailyByDate, $timezone, $efDisplayMultiplier);
+        $weatherAnalysis = $this->computeWeatherAnalysis($parsedRows, $efDisplayMultiplier);
         $recoveryAnalysis = $this->computeWorkoutToRecoveryAnalysis($trainingDays, $sleepByDate, $hrvByDate, $timezone);
-        $scheduleAnalysis = $this->computeSchedulePatterns($parsedRows);
+        $scheduleAnalysis = $this->computeSchedulePatterns($parsedRows, $efDisplayMultiplier);
 
         $withDerivedMetrics = 0;
 
@@ -576,63 +592,13 @@ class CorrelationService
      */
     private function highHrSharePct(stdClass $row): ?float
     {
-        $zoneSeconds = (new Activity)->setRawAttributes([
-            'hr_zone_1_seconds' => $row->hr_zone_1_seconds ?? null,
-            'hr_zone_2_seconds' => $row->hr_zone_2_seconds ?? null,
-            'hr_zone_3_seconds' => $row->hr_zone_3_seconds ?? null,
-            'hr_zone_4_seconds' => $row->hr_zone_4_seconds ?? null,
-            'hr_zone_5_seconds' => $row->hr_zone_5_seconds ?? null,
-        ]);
-
-        return $this->derivedMetrics->polarizedHrSplit($zoneSeconds)['hr_high_pct'];
-    }
-
-    /**
-     * Map a derived-metric output basis onto its Efficiency Factor unit family: power-based EF is
-     * W/bpm while speed- and GAP-based EF are both (m/min)/bpm.
-     */
-    private function efBasis(mixed $decouplingMetric): ?string
-    {
-        return match ($decouplingMetric) {
-            'power' => 'power',
-            'speed', 'gap' => 'speed',
-            default => null,
-        };
-    }
-
-    /**
-     * Keep Efficiency Factor only for sessions sharing the dominant output basis (power vs speed),
-     * because pooling W/bpm with (m/min)/bpm turns every EF comparison into a sport-mix artefact.
-     * Decoupling is a dimensionless drift percentage and stays pooled.
-     *
-     * @param  list<array<string, mixed>>  $rows
-     * @return array{0: list<array<string, mixed>>, 1: ?string, 2: int}
-     */
-    private function restrictEfToDominantBasis(array $rows): array
-    {
-        $basisCounts = ['power' => 0, 'speed' => 0];
-
-        foreach ($rows as $row) {
-            if ($row['efficiency_factor'] !== null && is_string($row['ef_basis'])) {
-                $basisCounts[$row['ef_basis']]++;
-            }
-        }
-
-        if ($basisCounts['power'] === 0 && $basisCounts['speed'] === 0) {
-            return [$rows, null, 0];
-        }
-
-        $dominantBasis = $basisCounts['power'] >= $basisCounts['speed'] ? 'power' : 'speed';
-        $excluded = 0;
-
-        foreach ($rows as $index => $row) {
-            if ($row['efficiency_factor'] !== null && $row['ef_basis'] !== $dominantBasis) {
-                $rows[$index]['efficiency_factor'] = null;
-                $excluded++;
-            }
-        }
-
-        return [$rows, $dominantBasis, $excluded];
+        return $this->derivedMetrics->polarizedHrSplitFromZones(
+            $this->toFloat($row->hr_zone_1_seconds ?? null),
+            $this->toFloat($row->hr_zone_2_seconds ?? null),
+            $this->toFloat($row->hr_zone_3_seconds ?? null),
+            $this->toFloat($row->hr_zone_4_seconds ?? null),
+            $this->toFloat($row->hr_zone_5_seconds ?? null),
+        )['hr_high_pct'];
     }
 
     /**
@@ -769,7 +735,7 @@ class CorrelationService
      *     takeaway: ?string
      * }
      */
-    private function computeSleepAnalysis(array $rows, array $sleepByDate): array
+    private function computeSleepAnalysis(array $rows, array $sleepByDate, float $efDisplayMultiplier = 1.0): array
     {
         $durationAcc = $this->initPerformanceAccumulators(self::SLEEP_DURATION_BUCKETS);
         $scoreAcc = $this->initPerformanceAccumulators(self::SLEEP_SCORE_BUCKETS);
@@ -870,7 +836,7 @@ class CorrelationService
         $hoursVsDec = $this->buildCorrelationStat($hoursDecX, $hoursDecY);
         $hoursVsEf = $this->buildCorrelationStat($hoursEfX, $hoursEfY);
 
-        $takeaway = $this->buildSleepTakeaway($matchedCount, $durationBuckets, $durationEfSamples, $scoreVsEf, $hoursVsDec);
+        $takeaway = $this->buildSleepTakeaway($matchedCount, $durationBuckets, $durationEfSamples, $scoreVsEf, $hoursVsDec, $efDisplayMultiplier);
 
         return [
             'n' => $matchedCount,
@@ -910,6 +876,7 @@ class CorrelationService
         array $hrvByDate,
         array $dailyByDate,
         string $timezone,
+        float $efDisplayMultiplier = 1.0,
     ): array {
         $statusAcc = $this->initHrvAccumulators(self::HRV_STATUS_BUCKETS);
         $baselineAcc = $this->initHrvAccumulators(self::HRV_BASELINE_BUCKETS);
@@ -1034,6 +1001,7 @@ class CorrelationService
             $baselineEfSamples,
             $hrvVsEf,
             $hrvVsDec,
+            $efDisplayMultiplier,
         );
 
         return [
@@ -1067,7 +1035,7 @@ class CorrelationService
      *     takeaway: ?string
      * }
      */
-    private function computeWeatherAnalysis(array $rows): array
+    private function computeWeatherAnalysis(array $rows, float $efDisplayMultiplier = 1.0): array
     {
         $tempAcc = [];
 
@@ -1259,7 +1227,7 @@ class CorrelationService
 
         $tempVsEf = $this->buildCorrelationStat($tempEfX, $tempEfY);
         $tempVsDec = $this->buildCorrelationStat($tempDecX, $tempDecY);
-        $takeaway = $this->buildWeatherTakeaway($tempCount, $temperatureBuckets, $tempEfSamples, $tempVsEf, $tempVsDec);
+        $takeaway = $this->buildWeatherTakeaway($tempCount, $temperatureBuckets, $tempEfSamples, $tempVsEf, $tempVsDec, $efDisplayMultiplier);
 
         return [
             'n' => $tempCount,
@@ -1469,7 +1437,7 @@ class CorrelationService
      *     takeaway: ?string
      * }
      */
-    private function computeSchedulePatterns(array $rows): array
+    private function computeSchedulePatterns(array $rows, float $efDisplayMultiplier = 1.0): array
     {
         $dayLabels = [];
 
@@ -1514,7 +1482,7 @@ class CorrelationService
         $byTimeOfDay = $this->finalizeScheduleBuckets($timeAcc);
         $totalCount = count($rows);
 
-        $takeaway = $this->buildScheduleTakeaway($totalCount, $byDayOfWeek, $byTimeOfDay, $timeEfSamples);
+        $takeaway = $this->buildScheduleTakeaway($totalCount, $byDayOfWeek, $byTimeOfDay, $timeEfSamples, $efDisplayMultiplier);
 
         return [
             'n' => $totalCount,
@@ -2035,6 +2003,7 @@ class CorrelationService
         array $durationEfSamples,
         array $scoreVsEf,
         array $hoursVsDec,
+        float $efDisplayMultiplier = 1.0,
     ): ?string {
         if ($n < self::MIN_TAKEAWAY_SAMPLES) {
             return null;
@@ -2049,8 +2018,8 @@ class CorrelationService
             return sprintf(
                 'Days after %s sleep average %.2f EF vs %.2f EF after %s (%+.1f%%, %s, n = %d days).',
                 $best['label'],
-                $best['avg_ef'],
-                $worst['avg_ef'],
+                $best['avg_ef'] * $efDisplayMultiplier,
+                $worst['avg_ef'] * $efDisplayMultiplier,
                 $worst['label'],
                 (($best['avg_ef'] - $worst['avg_ef']) / $worst['avg_ef']) * 100.0,
                 $this->formatPValue($spread['p_value']),
@@ -2093,6 +2062,7 @@ class CorrelationService
         array $baselineEfSamples,
         array $hrvVsEf,
         array $hrvVsDec,
+        float $efDisplayMultiplier = 1.0,
     ): ?string {
         if ($n < self::MIN_TAKEAWAY_SAMPLES) {
             return null;
@@ -2120,8 +2090,8 @@ class CorrelationService
             return sprintf(
                 'When HRV is %s, sessions average %.2f EF vs %.2f EF when Below Baseline (%+.1f%%, %s, n = %d days).',
                 strtolower($inOrAbove['label']),
-                $inOrAbove['avg_ef'],
-                $below['avg_ef'],
+                $inOrAbove['avg_ef'] * $efDisplayMultiplier,
+                $below['avg_ef'] * $efDisplayMultiplier,
                 (($inOrAbove['avg_ef'] - $below['avg_ef']) / $below['avg_ef']) * 100.0,
                 $this->formatPValue($baselinePValue),
                 $n,
@@ -2149,8 +2119,8 @@ class CorrelationService
         ) {
             return sprintf(
                 'Balanced HRV days average %.2f EF vs %.2f EF on %s HRV days (%+.1f%%, %s, n = %d days).',
-                $balanced['avg_ef'],
-                $suppressed['avg_ef'],
+                $balanced['avg_ef'] * $efDisplayMultiplier,
+                $suppressed['avg_ef'] * $efDisplayMultiplier,
                 $suppressed['label'],
                 (($balanced['avg_ef'] - $suppressed['avg_ef']) / $suppressed['avg_ef']) * 100.0,
                 $this->formatPValue($statusPValue),
@@ -2188,6 +2158,7 @@ class CorrelationService
         array $tempEfSamples,
         array $tempVsEf,
         array $tempVsDec,
+        float $efDisplayMultiplier = 1.0,
     ): ?string {
         if ($n < self::MIN_TAKEAWAY_SAMPLES) {
             return null;
@@ -2202,10 +2173,10 @@ class CorrelationService
             return sprintf(
                 'Aerobic efficiency peaks in %s (%.2f EF) and is %.1f%% lower in %s (%.2f EF, %s, n = %d sessions).',
                 $best['label'],
-                $best['avg_ef'],
+                $best['avg_ef'] * $efDisplayMultiplier,
                 (($best['avg_ef'] - $worst['avg_ef']) / $best['avg_ef']) * 100.0,
                 $worst['label'],
-                $worst['avg_ef'],
+                $worst['avg_ef'] * $efDisplayMultiplier,
                 $this->formatPValue($spread['p_value']),
                 $n,
             );
@@ -2345,6 +2316,7 @@ class CorrelationService
         array $byDayOfWeek,
         array $byTimeOfDay,
         array $timeEfSamples,
+        float $efDisplayMultiplier = 1.0,
     ): ?string {
         if ($n < self::MIN_TAKEAWAY_SAMPLES) {
             return null;
@@ -2368,9 +2340,9 @@ class CorrelationService
             return sprintf(
                 'Efficiency Factor is highest during %s (%.2f EF) vs %s (%.2f EF, %s), while %s is your highest-frequency training day (%d sessions).',
                 $spread['best']['label'],
-                $spread['best']['avg_ef'],
+                $spread['best']['avg_ef'] * $efDisplayMultiplier,
                 $spread['worst']['label'],
-                $spread['worst']['avg_ef'],
+                $spread['worst']['avg_ef'] * $efDisplayMultiplier,
                 $this->formatPValue($spread['p_value']),
                 $busiestDay['label'],
                 $busiestDay['count'],
@@ -3090,9 +3062,7 @@ class CorrelationService
 
     private function timezone(): string
     {
-        $tz = config('app.display_timezone', config('app.timezone', 'UTC'));
-
-        return is_string($tz) && $tz !== '' ? $tz : 'UTC';
+        return $this->settings()->displayTimezone();
     }
 
     private function toFloat(mixed $value): ?float

@@ -21,6 +21,9 @@ import {
 import type { EChartsOption, SeriesOption } from 'echarts';
 import { computed, ref, watch } from 'vue';
 import InfoPopover from '@/components/InfoPopover.vue';
+import StackedBar, {
+    type StackedBarSegment,
+} from '@/components/activities/StackedBar.vue';
 import BaseChart from '@/components/charts/BaseChart.vue';
 import ActivitySummaryCharts from '@/components/charts/ActivitySummaryCharts.vue';
 import type { AnnualActivitySummaryPayload } from '@/components/charts/annualSummaryTypes';
@@ -33,14 +36,21 @@ import type { CompactGoalProgress } from '@/components/goals/GoalProgressStrip.v
 import GoalProgressStrip from '@/components/goals/GoalProgressStrip.vue';
 import { useChartTheme } from '@/composables/useChartTheme';
 import {
+    buildDateWindowQuery,
+    useDateWindowFilter,
+} from '@/composables/useDateWindowFilter';
+import { hrZoneBarClass, powerZoneBarClass } from '@/lib/badges';
+import {
+    formatDateWithYear,
     formatDurationClock,
     formatDurationHuman,
     formatNumber,
     formatShortDate,
     formatTimeOfDay,
 } from '@/lib/format';
+import { escapeHtml } from '@/lib/html';
 import type { MetricGlossaryTopic } from '@/lib/metricGlossary';
-import { useSports } from '@/lib/sports';
+import { goalAccentFromToken, sportSessionNoun, useSports } from '@/lib/sports';
 import { M_TO_FT, useUnits } from '@/lib/units';
 import {
     index as activitiesIndex,
@@ -48,6 +58,7 @@ import {
 } from '@/routes/activities';
 import { update as updateBestEffort } from '@/routes/best-efforts';
 import type { DecouplingMetric } from '@/types/activity';
+import type { MetricMode } from '@/types/sports';
 
 type EnvironmentFilter = 'all' | 'outdoor' | 'indoor';
 type TerrainFilter = 'all' | 'flat' | 'rolling' | 'steep';
@@ -307,6 +318,8 @@ interface RecentActivityRow {
     avg_cadence: number | null;
     avg_power: number | null;
     normalized_power: number | null;
+    load: number | null;
+    load_source: 'tss' | 'training_load' | null;
     tss: number | null;
     intensity_factor: number | null;
     training_load: number | null;
@@ -378,7 +391,7 @@ interface SportsEnduranceProps {
         icon: string;
         color_token: string;
         accent_hex: string;
-        metric_mode: 'pace' | 'speed' | 'pace_100m' | 'duration';
+        metric_mode: MetricMode;
         cadence_unit: 'spm' | 'rpm' | 'strokes/min' | null;
         family_key: string | null;
         tabs: FamilyTab[];
@@ -457,6 +470,8 @@ interface SportsEnduranceProps {
             activity_id: number;
             name: string;
             date: string;
+            load: number;
+            load_source: 'tss' | 'training_load';
             training_load: number | null;
             tss: number | null;
             duration_seconds: number;
@@ -492,39 +507,13 @@ const accentHex = computed<string>(
 const isPaceSport = computed<boolean>(() => props.sport.metric_mode === 'pace');
 const cadenceUnit = computed<string>(() => props.sport.cadence_unit ?? 'spm');
 
-const goalAccent = computed<'amber' | 'sky' | 'emerald' | 'indigo'>(() => {
-    const token = props.sport.color_token || sportMeta.value.color_token;
+const goalAccent = computed(() =>
+    goalAccentFromToken(props.sport.color_token || sportMeta.value.color_token),
+);
 
-    if (token === 'amber' || token === 'orange' || token === 'rose') {
-        return 'amber';
-    }
-
-    if (token === 'emerald' || token === 'teal' || token === 'lime') {
-        return 'emerald';
-    }
-
-    if (token === 'sky' || token === 'blue' || token === 'cyan') {
-        return 'sky';
-    }
-
-    return 'indigo';
-});
-
-const sessionNoun = computed<{ singular: string; plural: string }>(() => {
-    if (props.sport.sport_category === 'running') {
-        return { singular: 'run', plural: 'runs' };
-    }
-
-    if (props.sport.sport_category === 'biking') {
-        return { singular: 'ride', plural: 'rides' };
-    }
-
-    if (props.sport.sport_category === 'hiking') {
-        return { singular: 'hike', plural: 'hikes' };
-    }
-
-    return { singular: 'session', plural: 'sessions' };
-});
+const sessionNoun = computed(() =>
+    sportSessionNoun(props.sport.sport_category),
+);
 
 // Interactive UI state
 const volumeMetric = ref<VolumeMetric>('distance');
@@ -707,34 +696,26 @@ function applyFilters(
             : props.filters.zoneWindow.to;
 
     const params: Record<string, string | number> = {
-        volumeRange: nextVolumeRange,
-        zoneRange: nextZoneRange,
+        ...buildDateWindowQuery(
+            {
+                range: nextVolumeRange,
+                end: nextVolumeEnd,
+                from: nextVolumeFrom,
+                to: nextVolumeTo,
+            },
+            { prefix: 'volume', alwaysIncludeRange: true },
+        ),
+        ...buildDateWindowQuery(
+            {
+                range: nextZoneRange,
+                end: nextZoneEnd,
+                from: nextZoneFrom,
+                to: nextZoneTo,
+            },
+            { prefix: 'zone', alwaysIncludeRange: true },
+        ),
         year: overrides.year ?? props.filters.year,
     };
-
-    if (nextVolumeRange === 'custom') {
-        if (nextVolumeFrom) {
-            params.volumeFrom = nextVolumeFrom;
-        }
-
-        if (nextVolumeTo) {
-            params.volumeTo = nextVolumeTo;
-        }
-    } else if (nextVolumeRange !== 'all' && nextVolumeEnd) {
-        params.volumeEnd = nextVolumeEnd;
-    }
-
-    if (nextZoneRange === 'custom') {
-        if (nextZoneFrom) {
-            params.zoneFrom = nextZoneFrom;
-        }
-
-        if (nextZoneTo) {
-            params.zoneTo = nextZoneTo;
-        }
-    } else if (nextZoneRange !== 'all' && nextZoneEnd) {
-        params.zoneEnd = nextZoneEnd;
-    }
 
     if (props.filters.showEnvironmentFilter) {
         params.environment = overrides.environment ?? props.filters.environment;
@@ -766,65 +747,92 @@ function selectTerrain(terrain: TerrainFilter): void {
     applyFilters({ terrain });
 }
 
-function selectVolumeRange(volumeRange: string): void {
-    applyFilters({
-        volumeRange: volumeRange as VolumeRange,
-        volumeEnd: null,
-        volumeFrom: null,
-        volumeTo: null,
-    });
-}
+const {
+    selectPreset: selectVolumeRange,
+    step: stepVolumeRange,
+    applyCustom: applyCustomVolumeRange,
+} = useDateWindowFilter({
+    window: () => props.filters.volumeWindow,
+    prefix: 'volume',
+    alwaysIncludeRange: true,
+    onNavigate: (_query, next) =>
+        applyFilters({
+            volumeRange: next.range as VolumeRange,
+            volumeEnd: next.end,
+            volumeFrom: next.from,
+            volumeTo: next.to,
+        }),
+});
 
-function stepVolumeRange(end: string | null): void {
-    applyFilters({
-        volumeRange: props.filters.volumeRange,
-        volumeEnd: end,
-        volumeFrom: null,
-        volumeTo: null,
-    });
-}
+const {
+    selectPreset: selectZoneRange,
+    step: stepZoneRange,
+    applyCustom: applyCustomZoneRange,
+} = useDateWindowFilter({
+    window: () => props.filters.zoneWindow,
+    prefix: 'zone',
+    alwaysIncludeRange: true,
+    onNavigate: (_query, next) =>
+        applyFilters({
+            zoneRange: next.range as ZoneRange,
+            zoneEnd: next.end,
+            zoneFrom: next.from,
+            zoneTo: next.to,
+        }),
+});
 
-function applyCustomVolumeRange(payload: {
-    from: string | null;
-    to: string | null;
-}): void {
-    applyFilters({
-        volumeRange: 'custom',
-        volumeEnd: null,
-        volumeFrom: payload.from,
-        volumeTo: payload.to,
-    });
-}
+const polarizationBarSegments = computed<StackedBarSegment[]>(() => [
+    {
+        key: 'easy',
+        label: 'Easy (Z1–Z2)',
+        pct: props.hrZones.polarization.easy_pct,
+        barClass: 'bg-emerald-500',
+        title: `Easy (Z1–Z2): ${props.hrZones.polarization.easy_pct.toFixed(1)}%`,
+    },
+    {
+        key: 'moderate',
+        label: 'Moderate (Z3)',
+        pct: props.hrZones.polarization.moderate_pct,
+        barClass: 'bg-amber-500',
+        title: `Moderate (Z3): ${props.hrZones.polarization.moderate_pct.toFixed(1)}%`,
+    },
+    {
+        key: 'hard',
+        label: 'Hard (Z4–Z5)',
+        pct: props.hrZones.polarization.hard_pct,
+        barClass: 'bg-rose-500',
+        title: `Hard (Z4–Z5): ${props.hrZones.polarization.hard_pct.toFixed(1)}%`,
+    },
+]);
 
-function selectZoneRange(zoneRange: string): void {
-    applyFilters({
-        zoneRange: zoneRange as ZoneRange,
-        zoneEnd: null,
-        zoneFrom: null,
-        zoneTo: null,
-    });
-}
+const runWalkBarSegments = computed<StackedBarSegment[]>(() => {
+    const rw = props.modules.pace?.runWalkBreakdown;
 
-function stepZoneRange(end: string | null): void {
-    applyFilters({
-        zoneRange: props.filters.zoneRange,
-        zoneEnd: end,
-        zoneFrom: null,
-        zoneTo: null,
-    });
-}
+    if (!rw) {
+        return [];
+    }
 
-function applyCustomZoneRange(payload: {
-    from: string | null;
-    to: string | null;
-}): void {
-    applyFilters({
-        zoneRange: 'custom',
-        zoneEnd: null,
-        zoneFrom: payload.from,
-        zoneTo: payload.to,
-    });
-}
+    return [
+        {
+            key: 'run',
+            label: 'Run',
+            pct: rw.run_pct,
+            barClass: 'bg-amber-500',
+        },
+        {
+            key: 'walk',
+            label: 'Walk',
+            pct: rw.walk_pct,
+            barClass: 'bg-sky-500',
+        },
+        {
+            key: 'idle',
+            label: 'Idle',
+            pct: rw.idle_pct,
+            barClass: 'bg-zinc-400 dark:bg-zinc-600',
+        },
+    ];
+});
 
 function onYearChange(event: Event): void {
     const target = event.target as HTMLSelectElement;
@@ -839,77 +847,16 @@ function onYearChange(event: Event): void {
 }
 
 // Formatting helpers
-const MONTH_ABBRS = [
-    'Jan',
-    'Feb',
-    'Mar',
-    'Apr',
-    'May',
-    'Jun',
-    'Jul',
-    'Aug',
-    'Sep',
-    'Oct',
-    'Nov',
-    'Dec',
-];
-
-function escapeHtml(value: string): string {
-    return value
-        .replaceAll('&', '&amp;')
-        .replaceAll('<', '&lt;')
-        .replaceAll('>', '&gt;')
-        .replaceAll('"', '&quot;')
-        .replaceAll("'", '&#39;');
-}
-
 function formatEffortDate(dateStr: string): string {
-    if (!dateStr) {
-        return '—';
-    }
-
-    const trimmed = dateStr.trim();
-    const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(trimmed);
-
-    if (match) {
-        const year = Number(match[1]);
-        const month = MONTH_ABBRS[Number(match[2]) - 1] ?? '';
-        const day = Number(match[3]);
-
-        return `${day} ${month} ${year}`;
-    }
-
-    return formatShortDate(trimmed);
+    return formatDateWithYear(dateStr);
 }
 
 function formatRecentDate(dateStr: string): string {
-    if (!dateStr) {
-        return '—';
-    }
-
-    const short = formatShortDate(dateStr);
-    const match = /^(\d{4})-/.exec(dateStr.trim());
-
-    if (!match) {
-        return short;
-    }
-
-    const year = Number(match[1]);
-
-    return year !== new Date().getFullYear() ? `${short} ${year}` : short;
+    return formatDateWithYear(dateStr, { omitCurrentYear: true });
 }
 
 function formatPaceFromSecPerKm(secPerKm: number | null | undefined): string {
-    if (
-        secPerKm === null ||
-        secPerKm === undefined ||
-        !Number.isFinite(secPerKm) ||
-        secPerKm <= 0
-    ) {
-        return '—';
-    }
-
-    return units.formatPace(1000 / secPerKm);
+    return units.formatPaceFromSecondsPerKm(secPerKm);
 }
 
 function formatRate(speedMps: number | null | undefined): string {
@@ -982,32 +929,6 @@ function feelLabel(score: number | null): string {
     }
 
     return 'Very Weak';
-}
-
-function hrZoneBarClass(zone: number): string {
-    const map: Record<number, string> = {
-        1: 'bg-zinc-400 dark:bg-zinc-500',
-        2: 'bg-sky-500',
-        3: 'bg-emerald-500',
-        4: 'bg-amber-500',
-        5: 'bg-rose-500',
-    };
-
-    return map[zone] ?? 'bg-zinc-400';
-}
-
-function powerZoneBarClass(zone: number): string {
-    const map: Record<number, string> = {
-        1: 'bg-zinc-400 dark:bg-zinc-500',
-        2: 'bg-sky-500',
-        3: 'bg-emerald-500',
-        4: 'bg-amber-500',
-        5: 'bg-orange-500',
-        6: 'bg-rose-500',
-        7: 'bg-indigo-500',
-    };
-
-    return map[zone] ?? 'bg-sky-500';
 }
 
 function medalBadgeClass(rank: number): string {
@@ -1805,8 +1726,19 @@ const milestoneItems = computed<MilestoneDisplayItem[]>(() => {
     }
 
     if (m.highest_load) {
-        const loadVal = m.highest_load.tss ?? m.highest_load.training_load ?? 0;
-        const loadLabel = m.highest_load.tss !== null ? 'TSS' : 'Load';
+        const hasPositiveTss =
+            m.highest_load.tss !== null && m.highest_load.tss > 0;
+        const loadVal =
+            m.highest_load.load ??
+            (hasPositiveTss
+                ? m.highest_load.tss
+                : m.highest_load.training_load) ??
+            0;
+        const loadLabel =
+            m.highest_load.load_source === 'tss' ||
+            (m.highest_load.load_source === undefined && hasPositiveTss)
+                ? 'TSS'
+                : 'Load';
         items.push({
             key: 'highest_load',
             label: 'Highest Load',
@@ -1838,6 +1770,18 @@ const milestoneItems = computed<MilestoneDisplayItem[]>(() => {
 
     return items;
 });
+
+function formatRecentActivityLoad(item: RecentActivityRow): string {
+    const resolved =
+        item.load ??
+        (item.tss !== null && item.tss > 0
+            ? item.tss
+            : item.training_load !== null && item.training_load > 0
+              ? item.training_load
+              : null);
+
+    return resolved !== null && resolved > 0 ? formatNumber(resolved, 0) : '—';
+}
 
 // ========================
 // MODULE 1: PACE & RUNNING DYNAMICS
@@ -2720,7 +2664,7 @@ const fitnessLoadChartOption = computed<EChartsOption>(() => {
                     `Fitness (CTL): ${formatNumber(item.ctl, 1)}`,
                     `Fatigue (ATL): ${formatNumber(item.atl, 1)}`,
                     `Form (TSB): ${tsbPrefix}${formatNumber(item.tsb, 1)}`,
-                    `Daily TSS: ${formatNumber(item.tss, 0)}`,
+                    `Daily Load: ${formatNumber(item.tss, 0)}`,
                 ].join('<br/>');
             },
         },
@@ -3801,34 +3745,12 @@ const recentHasOffroad = computed<boolean>(() =>
                     <div v-if="hasHrZoneData" class="mt-4 space-y-4">
                         <!-- Polarization Summary Bar -->
                         <div>
-                            <div
-                                class="flex h-3 w-full overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800"
-                            >
-                                <div
-                                    v-if="hrZones.polarization.easy_pct > 0"
-                                    class="h-full bg-emerald-500 transition-all"
-                                    :style="{
-                                        width: `${hrZones.polarization.easy_pct}%`,
-                                    }"
-                                    :title="`Easy (Z1–Z2): ${hrZones.polarization.easy_pct.toFixed(1)}%`"
-                                />
-                                <div
-                                    v-if="hrZones.polarization.moderate_pct > 0"
-                                    class="h-full bg-amber-500 transition-all"
-                                    :style="{
-                                        width: `${hrZones.polarization.moderate_pct}%`,
-                                    }"
-                                    :title="`Moderate (Z3): ${hrZones.polarization.moderate_pct.toFixed(1)}%`"
-                                />
-                                <div
-                                    v-if="hrZones.polarization.hard_pct > 0"
-                                    class="h-full bg-rose-500 transition-all"
-                                    :style="{
-                                        width: `${hrZones.polarization.hard_pct}%`,
-                                    }"
-                                    :title="`Hard (Z4–Z5): ${hrZones.polarization.hard_pct.toFixed(1)}%`"
-                                />
-                            </div>
+                            <StackedBar
+                                :segments="polarizationBarSegments"
+                                height-class="h-3"
+                                track-class="bg-zinc-100 dark:bg-zinc-800"
+                                :show-legend="false"
+                            />
 
                             <div
                                 class="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-3"
@@ -5991,31 +5913,12 @@ const recentHasOffroad = computed<boolean>(() =>
                 </span>
             </div>
 
-            <div
-                class="flex h-3 w-full overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800"
-            >
-                <div
-                    v-if="modules.pace.runWalkBreakdown.run_pct > 0"
-                    class="h-full bg-amber-500 transition-all"
-                    :style="{
-                        width: `${modules.pace.runWalkBreakdown.run_pct}%`,
-                    }"
-                />
-                <div
-                    v-if="modules.pace.runWalkBreakdown.walk_pct > 0"
-                    class="h-full bg-sky-500 transition-all"
-                    :style="{
-                        width: `${modules.pace.runWalkBreakdown.walk_pct}%`,
-                    }"
-                />
-                <div
-                    v-if="modules.pace.runWalkBreakdown.idle_pct > 0"
-                    class="h-full bg-zinc-400 transition-all dark:bg-zinc-600"
-                    :style="{
-                        width: `${modules.pace.runWalkBreakdown.idle_pct}%`,
-                    }"
-                />
-            </div>
+            <StackedBar
+                :segments="runWalkBarSegments"
+                height-class="h-3"
+                track-class="bg-zinc-100 dark:bg-zinc-800"
+                :show-legend="false"
+            />
 
             <div
                 class="mt-3 grid grid-cols-1 gap-3 tabular-nums sm:grid-cols-3"
@@ -7051,14 +6954,7 @@ const recentHasOffroad = computed<boolean>(() =>
                             <td
                                 class="px-4 py-3 text-right font-mono text-xs whitespace-nowrap text-zinc-600 dark:text-zinc-400"
                             >
-                                {{
-                                    (item.tss ?? item.training_load) !== null
-                                        ? formatNumber(
-                                              item.tss ?? item.training_load,
-                                              0,
-                                          )
-                                        : '—'
-                                }}
+                                {{ formatRecentActivityLoad(item) }}
                             </td>
                         </tr>
                     </tbody>

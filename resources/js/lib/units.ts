@@ -1,5 +1,6 @@
 import { usePage } from '@inertiajs/vue3';
 import { computed } from 'vue';
+import { formatNumber, isFiniteNumber, roundTo } from '@/lib/format';
 import type {
     DecouplingMetric,
     KmSplitItem,
@@ -7,7 +8,9 @@ import type {
     StreamPoint,
 } from '@/types/activity';
 import type { UnitSystem } from '@/types/global';
+import type { MetricMode } from '@/types/sports';
 
+export { isFiniteNumber, roundTo };
 export type { UnitSystem };
 
 const EMPTY_VALUE = '—';
@@ -20,30 +23,6 @@ export const MM_TO_IN = 0.0393700787;
 
 const METERS_PER_MILE = 1609.344;
 const M_PER_KM_TO_FT_PER_MI = 5.28;
-
-export function isFiniteNumber(
-    value: number | null | undefined,
-): value is number {
-    return value !== null && value !== undefined && Number.isFinite(value);
-}
-
-function formatNumeric(value: number, decimals?: number): string {
-    const options: Intl.NumberFormatOptions =
-        decimals !== undefined
-            ? {
-                  minimumFractionDigits: decimals,
-                  maximumFractionDigits: decimals,
-              }
-            : {};
-
-    return new Intl.NumberFormat('en-US', options).format(value);
-}
-
-function roundTo(value: number, decimals: number): number {
-    const factor = 10 ** decimals;
-
-    return Math.round(value * factor) / factor;
-}
 
 export function distanceUnit(units: UnitSystem): 'km' | 'mi' {
     return units === 'imperial' ? 'mi' : 'km';
@@ -224,7 +203,7 @@ export function formatDistance(
         return EMPTY_VALUE;
     }
 
-    return `${formatNumeric(distanceFromMeters(meters, units), decimals)} ${distanceUnit(units)}`;
+    return `${formatNumber(distanceFromMeters(meters, units), decimals)} ${distanceUnit(units)}`;
 }
 
 export function formatDistanceCompact(
@@ -236,7 +215,7 @@ export function formatDistanceCompact(
         return EMPTY_VALUE;
     }
 
-    return `${formatNumeric(distanceFromMeters(meters, units), decimals)} ${distanceUnit(units)}`;
+    return `${formatNumber(distanceFromMeters(meters, units), decimals)} ${distanceUnit(units)}`;
 }
 
 export function formatElevation(
@@ -247,12 +226,11 @@ export function formatElevation(
         return EMPTY_VALUE;
     }
 
-    return `${formatNumeric(Math.round(elevationFromMeters(meters, units)), 0)} ${elevationUnit(units)}`;
+    return `${formatNumber(Math.round(elevationFromMeters(meters, units)), 0)} ${elevationUnit(units)}`;
 }
 
-export function formatPaceSeconds(
+export function formatPaceSecondsBare(
     secondsPerUnit: number | null | undefined,
-    units: UnitSystem,
 ): string {
     if (!isFiniteNumber(secondsPerUnit) || secondsPerUnit <= 0) {
         return EMPTY_VALUE;
@@ -262,7 +240,27 @@ export function formatPaceSeconds(
     const minutes = Math.floor(totalSeconds / 60);
     const seconds = totalSeconds % 60;
 
-    return `${minutes}:${String(seconds).padStart(2, '0')} ${paceUnit(units)}`;
+    return `${minutes}:${String(seconds).padStart(2, '0')}`;
+}
+
+export function formatPaceSeconds(
+    secondsPerUnit: number | null | undefined,
+    units: UnitSystem,
+): string {
+    const bare = formatPaceSecondsBare(secondsPerUnit);
+
+    return bare === EMPTY_VALUE ? EMPTY_VALUE : `${bare} ${paceUnit(units)}`;
+}
+
+export function formatPaceBare(
+    speedMps: number | null | undefined,
+    units: UnitSystem,
+): string {
+    if (!isFiniteNumber(speedMps) || speedMps <= 0) {
+        return EMPTY_VALUE;
+    }
+
+    return formatPaceSecondsBare(paceSecondsFromMps(speedMps, units));
 }
 
 export function formatPace(
@@ -281,11 +279,9 @@ export function formatPace100m(speedMps: number | null | undefined): string {
         return EMPTY_VALUE;
     }
 
-    const totalSeconds = Math.round(100 / speedMps);
-    const minutes = Math.floor(totalSeconds / 60);
-    const seconds = totalSeconds % 60;
+    const bare = formatPaceSecondsBare(100 / speedMps);
 
-    return `${minutes}:${String(seconds).padStart(2, '0')} /100m`;
+    return bare === EMPTY_VALUE ? EMPTY_VALUE : `${bare} /100m`;
 }
 
 export function formatSpeed(
@@ -297,7 +293,7 @@ export function formatSpeed(
         return EMPTY_VALUE;
     }
 
-    return `${formatNumeric(speedFromMps(speedMps, units), decimals)} ${speedUnit(units)}`;
+    return `${formatNumber(speedFromMps(speedMps, units), decimals)} ${speedUnit(units)}`;
 }
 
 export function formatSpeedKmh(
@@ -309,7 +305,7 @@ export function formatSpeedKmh(
         return EMPTY_VALUE;
     }
 
-    return `${formatNumeric(speedFromKmh(kmh, units), decimals)} ${speedUnit(units)}`;
+    return `${formatNumber(speedFromKmh(kmh, units), decimals)} ${speedUnit(units)}`;
 }
 
 export function formatWeight(
@@ -321,7 +317,7 @@ export function formatWeight(
         return EMPTY_VALUE;
     }
 
-    return `${formatNumeric(weightFromKg(kg, units), decimals)} ${weightUnit(units)}`;
+    return `${formatNumber(weightFromKg(kg, units), decimals)} ${weightUnit(units)}`;
 }
 
 export function formatTemp(
@@ -333,7 +329,7 @@ export function formatTemp(
         return EMPTY_VALUE;
     }
 
-    return `${formatNumeric(tempFromC(celsius, units), decimals)} ${tempUnit(units)}`;
+    return `${formatNumber(tempFromC(celsius, units), decimals)} ${tempUnit(units)}`;
 }
 
 export function formatFluidVolume(
@@ -345,10 +341,10 @@ export function formatFluidVolume(
     }
 
     if (units === 'imperial') {
-        return `${formatNumeric(volumeFromMl(ml, units), 1)} ${volumeUnit(units)}`;
+        return `${formatNumber(volumeFromMl(ml, units), 1)} ${volumeUnit(units)}`;
     }
 
-    return `${formatNumeric(Math.round(ml), 0)} ${volumeUnit(units)}`;
+    return `${formatNumber(Math.round(ml), 0)} ${volumeUnit(units)}`;
 }
 
 export function formatPrecip(
@@ -361,7 +357,7 @@ export function formatPrecip(
 
     const decimals = units === 'imperial' ? 2 : 1;
 
-    return `${formatNumeric(precipFromMm(mm, units), decimals)} ${precipUnit(units)}`;
+    return `${formatNumber(precipFromMm(mm, units), decimals)} ${precipUnit(units)}`;
 }
 
 export function formatStride(
@@ -388,7 +384,7 @@ export function formatClimbDensity(
         return EMPTY_VALUE;
     }
 
-    return `${formatNumeric(climbDensityFromMPerKm(mPerKm, units), decimals)} ${climbDensityUnit(units)}`;
+    return `${formatNumber(climbDensityFromMPerKm(mPerKm, units), decimals)} ${climbDensityUnit(units)}`;
 }
 
 export function formatVam(
@@ -399,7 +395,7 @@ export function formatVam(
         return EMPTY_VALUE;
     }
 
-    return `${formatNumeric(Math.round(elevationFromMeters(metersPerHour, units)), 0)} ${vamUnit(units)}`;
+    return `${formatNumber(Math.round(elevationFromMeters(metersPerHour, units)), 0)} ${vamUnit(units)}`;
 }
 
 export function formatOscillation(
@@ -411,7 +407,7 @@ export function formatOscillation(
         return EMPTY_VALUE;
     }
 
-    return `${formatNumeric(oscillationFromCm(cm, units), decimals)} ${oscillationUnit(units)}`;
+    return `${formatNumber(oscillationFromCm(cm, units), decimals)} ${oscillationUnit(units)}`;
 }
 
 function finalizeImperialSplit(params: {
@@ -758,6 +754,26 @@ export function formatSpeedOrPace(
         : formatSpeed(speedMps, units);
 }
 
+export function formatRateForMode(
+    speedMps: number | null | undefined,
+    metricMode: MetricMode | (string & {}),
+    units: UnitSystem,
+): string {
+    if (!isFiniteNumber(speedMps)) {
+        return EMPTY_VALUE;
+    }
+
+    if (metricMode === 'pace_100m') {
+        return formatPace100m(speedMps);
+    }
+
+    if (metricMode === 'pace') {
+        return formatPace(speedMps, units);
+    }
+
+    return formatSpeed(speedMps, units);
+}
+
 export function formatSignedFluidVolume(
     ml: number | null | undefined,
     units: UnitSystem,
@@ -787,7 +803,7 @@ export function formatShortLength(
     const converted = elevationFromMeters(meters, units);
     const decimals = units === 'imperial' ? 1 : metricDecimals;
 
-    return `${formatNumeric(converted, decimals)} ${elevationUnit(units)}`;
+    return `${formatNumber(converted, decimals)} ${elevationUnit(units)}`;
 }
 
 export function useUnits() {
@@ -853,8 +869,11 @@ export function useUnits() {
             formatElevation(meters, units.value),
         formatPace: (speedMps: number | null | undefined) =>
             formatPace(speedMps, units.value),
+        formatPaceBare: (speedMps: number | null | undefined) =>
+            formatPaceBare(speedMps, units.value),
         formatPaceSeconds: (secondsPerUnit: number | null | undefined) =>
             formatPaceSeconds(secondsPerUnit, units.value),
+        formatPaceSecondsBare,
         formatPaceFromSecondsPerKm: (secondsPerKm: number | null | undefined) =>
             formatPaceFromSecondsPerKm(secondsPerKm, units.value),
         formatPace100m,
@@ -864,6 +883,10 @@ export function useUnits() {
             speedMps: number | null | undefined,
             usesPace: boolean,
         ) => formatSpeedOrPace(speedMps, usesPace, units.value),
+        formatRateForMode: (
+            speedMps: number | null | undefined,
+            metricMode: MetricMode | (string & {}),
+        ) => formatRateForMode(speedMps, metricMode, units.value),
         formatSpeedKmh: (kmh: number | null | undefined, decimals = 1) =>
             formatSpeedKmh(kmh, units.value, decimals),
         formatWeight: (kg: number | null | undefined, decimals = 1) =>

@@ -211,9 +211,24 @@ it('does not queue heatmap stream sync jobs when GARMIN_KEY is unconfigured', fu
     $this->from('/heatmap')
         ->post('/heatmap/sync-streams')
         ->assertRedirect('/heatmap')
-        ->assertSessionHas('status', 'Garmin API key is not configured. Set GARMIN_KEY to download FIT streams.');
+        ->assertSessionHas('status', 'Garmin API key is not configured. Set GARMIN_KEY to download FIT streams.')
+        ->assertInertiaFlash('toast', [
+            'type' => 'error',
+            'message' => 'Garmin API key is not configured. Set GARMIN_KEY to download FIT streams.',
+        ]);
 
     Queue::assertNothingPushed();
+
+    config(['services.garmin.key' => 'test-garmin-key']);
+    Activity::query()->update(['streams_synced_at' => CarbonImmutable::now()]);
+
+    $this->from('/heatmap')
+        ->post('/heatmap/sync-streams')
+        ->assertRedirect('/heatmap')
+        ->assertInertiaFlash('toast', [
+            'type' => 'info',
+            'message' => 'All outdoor GPS streams are already synced.',
+        ]);
 });
 
 it('supports stepped bounded windows, custom date ranges, and layer order options on the heatmap', function () {

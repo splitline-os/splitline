@@ -3,7 +3,9 @@
 namespace App\Services\Heatmap;
 
 use App\Models\Activity;
+use App\Support\AppSettings;
 use App\Support\DateWindowResolver;
+use App\Support\Geo;
 use App\Support\SportRegistry;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
@@ -64,6 +66,7 @@ class HeatmapService
     public function __construct(
         private readonly ?SportRegistry $sports = null,
         private readonly ?DateWindowResolver $dateWindows = null,
+        private readonly ?AppSettings $settings = null,
     ) {}
 
     private function sportRegistry(): SportRegistry
@@ -74,6 +77,11 @@ class HeatmapService
     private function dateWindowResolver(): DateWindowResolver
     {
         return $this->dateWindows ?? app(DateWindowResolver::class);
+    }
+
+    private function settings(): AppSettings
+    {
+        return $this->settings ?? app(AppSettings::class);
     }
 
     /**
@@ -91,7 +99,7 @@ class HeatmapService
     ): array {
         $normalizedSport = $this->normalizeSport($sport);
         $normalizedOrder = $this->normalizeOrder($order);
-        $timezone = (string) config('app.display_timezone', 'UTC');
+        $timezone = $this->settings()->displayTimezone();
         $today = CarbonImmutable::now($timezone)->startOfDay();
 
         $dateWindow = $this->dateWindowResolver()->resolveDayWindow(
@@ -380,38 +388,6 @@ class HeatmapService
      */
     public static function normalizePolyline(mixed $rawPolyline): array
     {
-        if (! is_array($rawPolyline)) {
-            return [];
-        }
-
-        $points = [];
-
-        foreach ($rawPolyline as $point) {
-            if (! is_array($point) || ! array_key_exists(0, $point) || ! array_key_exists(1, $point)) {
-                continue;
-            }
-
-            $rawLat = $point[0];
-            $rawLng = $point[1];
-
-            if (! is_numeric($rawLat) || ! is_numeric($rawLng)) {
-                continue;
-            }
-
-            $lat = (float) $rawLat;
-            $lng = (float) $rawLng;
-
-            if (! is_finite($lat) || ! is_finite($lng)) {
-                continue;
-            }
-
-            if ($lat < -90.0 || $lat > 90.0 || $lng < -180.0 || $lng > 180.0) {
-                continue;
-            }
-
-            $points[] = [round($lat, 5), round($lng, 5)];
-        }
-
-        return $points;
+        return Geo::normalizePolyline($rawPolyline);
     }
 }

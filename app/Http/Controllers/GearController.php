@@ -8,6 +8,7 @@ use App\Http\Requests\UpdateGearItemRequest;
 use App\Models\Activity;
 use App\Models\GearItem;
 use App\Services\Gear\GearService;
+use App\Support\AppSettings;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Support\Facades\DB;
@@ -41,7 +42,10 @@ class GearController extends Controller
             $service->backfillActivitiesForSensorSerial($gearItem);
         }
 
-        return back()->with('status', 'Gear item added.');
+        $message = 'Gear item added.';
+        $this->flashToast('success', $message);
+
+        return back()->with('status', $message);
     }
 
     public function update(UpdateGearItemRequest $request, GearItem $gearItem, GearService $service): RedirectResponse
@@ -73,34 +77,46 @@ class GearController extends Controller
             $service->backfillActivitiesForSensorSerial($gearItem);
         }
 
-        return back()->with('status', 'Gear item updated.');
+        $message = 'Gear item updated.';
+        $this->flashToast('success', $message);
+
+        return back()->with('status', $message);
     }
 
-    public function toggleRetire(GearItem $gearItem): RedirectResponse
+    public function toggleRetire(GearItem $gearItem, AppSettings $settings): RedirectResponse
     {
         if ($gearItem->isRetired()) {
             $gearItem->update([
                 'retired_at' => null,
             ]);
 
-            return back()->with('status', 'Gear item reactivated.');
+            $message = 'Gear item reactivated.';
+            $this->flashToast('success', $message);
+
+            return back()->with('status', $message);
         }
 
-        $timezone = (string) config('app.display_timezone', 'UTC');
+        $timezone = $settings->displayTimezone();
 
         $gearItem->update([
             'retired_at' => CarbonImmutable::now($timezone)->format('Y-m-d'),
             'default_sport' => null,
         ]);
 
-        return back()->with('status', 'Gear item retired.');
+        $message = 'Gear item retired.';
+        $this->flashToast('success', $message);
+
+        return back()->with('status', $message);
     }
 
     public function destroy(GearItem $gearItem): RedirectResponse
     {
         $gearItem->delete();
 
-        return back()->with('status', 'Gear item deleted.');
+        $message = 'Gear item deleted.';
+        $this->flashToast('success', $message);
+
+        return back()->with('status', $message);
     }
 
     public function assignToActivity(
@@ -114,10 +130,10 @@ class GearController extends Controller
 
         $service->assignToActivity($activity, $gearItemId);
 
-        return back()->with(
-            'status',
-            $gearItemId !== null ? 'Activity gear updated.' : 'Activity gear cleared.',
-        );
+        $message = $gearItemId !== null ? 'Activity gear updated.' : 'Activity gear cleared.';
+        $this->flashToast('success', $message);
+
+        return back()->with('status', $message);
     }
 
     /**

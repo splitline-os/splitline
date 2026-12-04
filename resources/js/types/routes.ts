@@ -1,11 +1,10 @@
-import type { SportFilterOption } from '@/types/sports';
+import type {
+    AvailableSportOption,
+    MetricMode,
+    SportFilterOption,
+} from '@/types/sports';
 
-export interface RouteAvailableSport {
-    key: string;
-    label: string;
-    short_label: string;
-    accent_hex: string;
-}
+export type RouteAvailableSport = AvailableSportOption;
 
 export interface RouteAttemptWeather {
     condition: string;
@@ -88,7 +87,7 @@ export interface MatchedRouteCard {
     effective_discipline: string | null;
     sport_key: string;
     accent_hex: string;
-    metric_mode: 'pace' | 'speed' | 'pace_100m' | 'duration' | (string & {});
+    metric_mode: MetricMode | (string & {});
     location_name: string | null;
     is_loop: boolean;
     distance_meters: number;
@@ -139,7 +138,7 @@ export interface MatchedRouteDetail {
     effective_discipline: string | null;
     sport_key: string;
     accent_hex: string;
-    metric_mode: 'pace' | 'speed' | 'pace_100m' | 'duration' | (string & {});
+    metric_mode: MetricMode | (string & {});
     location_name: string | null;
     is_loop: boolean;
     distance_meters: number;
@@ -183,12 +182,7 @@ export interface ActivityMatchedRoutePayload {
         effective_discipline: string | null;
         sport_key: string;
         accent_hex: string;
-        metric_mode:
-            | 'pace'
-            | 'speed'
-            | 'pace_100m'
-            | 'duration'
-            | (string & {});
+        metric_mode: MetricMode | (string & {});
         location_name: string | null;
         is_loop: boolean;
         distance_meters: number;

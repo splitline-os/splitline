@@ -1,6 +1,17 @@
 import { usePage } from '@inertiajs/vue3';
 import { computed } from 'vue';
+import { index as activitiesIndex } from '@/routes/activities';
+import {
+    discipline as cyclingDiscipline,
+    index as cyclingIndex,
+} from '@/routes/cycling';
+import {
+    discipline as runningDiscipline,
+    index as runningIndex,
+} from '@/routes/running';
+import { show as sportsShow } from '@/routes/sports';
 import type { SharedSportsMeta, SportNavItem } from '@/types/global';
+import type { RouteDefinition } from '@/wayfinder';
 
 export type SportMeta = SharedSportsMeta['catalog'][string];
 
@@ -228,7 +239,7 @@ export const DEFAULT_SPORT_CATALOG: Record<string, SportMeta> = {
     },
 };
 
-const SPORT_KEY_ALIASES: Record<string, string> = {
+export const LEGACY_SPORT_NORMALIZATION: Record<string, string> = {
     biking: 'cycling',
     road_biking: 'road_cycling',
     mtb_biking: 'mtb_cycling',
@@ -236,6 +247,29 @@ const SPORT_KEY_ALIASES: Record<string, string> = {
     indoor_biking: 'indoor_cycling',
     ebike_biking: 'ebike_cycling',
     commute_biking: 'commute_cycling',
+};
+
+export const SPORT_ORDER: readonly string[] = [
+    'running',
+    'road_running',
+    'trail_running',
+    'track_running',
+    'treadmill_running',
+    'cycling',
+    'road_cycling',
+    'gravel_cycling',
+    'mtb_cycling',
+    'indoor_cycling',
+    'ebike_cycling',
+    'commute_cycling',
+    'hiking',
+    'walking',
+    'swimming',
+    'cardio',
+];
+
+const SPORT_KEY_ALIASES: Record<string, string> = {
+    ...LEGACY_SPORT_NORMALIZATION,
     road: 'road_cycling',
     mtb: 'mtb_cycling',
     gravel: 'gravel_cycling',
@@ -288,6 +322,35 @@ function normalizeSportKey(key: string | null | undefined): string {
     }
 
     return SPORT_KEY_ALIASES[cleaned] ?? cleaned;
+}
+
+export function isKnownSportKey(
+    key: string | null | undefined,
+    catalog?: Record<string, SportMeta>,
+): boolean {
+    const rawKey = (key ?? '').trim().toLowerCase();
+
+    if (!rawKey) {
+        return false;
+    }
+
+    if (catalog?.[rawKey]) {
+        return true;
+    }
+
+    const canonical = normalizeSportKey(rawKey);
+
+    if (catalog?.[canonical]) {
+        return true;
+    }
+
+    const reverseAlias = REVERSE_CATALOG_ALIASES[canonical];
+
+    if (reverseAlias && catalog?.[reverseAlias]) {
+        return true;
+    }
+
+    return Boolean(DEFAULT_SPORT_CATALOG[canonical]);
 }
 
 export function getSportMeta(
@@ -427,6 +490,93 @@ export function sportShortLabel(
     return getSportMeta(key, catalog).short_label;
 }
 
+export function normalizeLegacySportKey(sport: string): string {
+    return LEGACY_SPORT_NORMALIZATION[sport] ?? sport;
+}
+
+export function sportRoute(sportKey: string): RouteDefinition<'get'> {
+    const normalized = normalizeSportKey(sportKey);
+
+    switch (normalized) {
+        case 'running':
+            return runningIndex();
+        case 'road_running':
+            return runningDiscipline('road');
+        case 'trail_running':
+            return runningDiscipline('trail');
+        case 'track_running':
+            return runningDiscipline('track');
+        case 'treadmill_running':
+            return runningDiscipline('treadmill');
+        case 'cycling':
+            return cyclingIndex();
+        case 'road_cycling':
+            return cyclingDiscipline('road');
+        case 'gravel_cycling':
+            return cyclingDiscipline('gravel');
+        case 'mtb_cycling':
+            return cyclingDiscipline('mtb');
+        case 'indoor_cycling':
+            return cyclingDiscipline('indoor');
+        case 'ebike_cycling':
+            return cyclingDiscipline('ebike');
+        case 'commute_cycling':
+            return cyclingDiscipline('commute');
+        case 'hiking':
+        case 'walking':
+        case 'swimming':
+        case 'cardio':
+            return sportsShow(normalized);
+        default:
+            return activitiesIndex();
+    }
+}
+
+export function sportHref(sportKey: string): string {
+    return sportRoute(sportKey).url;
+}
+
+export type GoalStripAccent = 'amber' | 'sky' | 'emerald' | 'indigo';
+
+export function goalAccentFromToken(
+    colorToken: string | null | undefined,
+): GoalStripAccent {
+    const token = (colorToken ?? '').trim().toLowerCase();
+
+    if (token === 'amber' || token === 'orange' || token === 'rose') {
+        return 'amber';
+    }
+
+    if (token === 'emerald' || token === 'teal' || token === 'lime') {
+        return 'emerald';
+    }
+
+    if (token === 'sky' || token === 'blue' || token === 'cyan') {
+        return 'sky';
+    }
+
+    return 'indigo';
+}
+
+export function sportSessionNoun(sportCategory: string | null | undefined): {
+    singular: string;
+    plural: string;
+} {
+    if (sportCategory === 'running') {
+        return { singular: 'run', plural: 'runs' };
+    }
+
+    if (sportCategory === 'biking' || sportCategory === 'cycling') {
+        return { singular: 'ride', plural: 'rides' };
+    }
+
+    if (sportCategory === 'hiking') {
+        return { singular: 'hike', plural: 'hikes' };
+    }
+
+    return { singular: 'session', plural: 'sessions' };
+}
+
 export function useSports() {
     const page = usePage();
 
@@ -453,6 +603,8 @@ export function useSports() {
         catalog,
         getSportMeta: (key: string | null | undefined) =>
             getSportMeta(key, catalog.value),
+        isKnownSportKey: (key: string | null | undefined) =>
+            isKnownSportKey(key, catalog.value),
         resolveActivitySportKey,
         sportBadgeClasses,
         sportAccentHex: (key: string | null | undefined) =>
