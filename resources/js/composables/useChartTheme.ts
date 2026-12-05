@@ -55,6 +55,7 @@ export type UseChartThemeReturn = {
     tooltipBg: ComputedRef<string>;
     tooltipBorder: ComputedRef<string>;
     tooltipText: ComputedRef<string>;
+    tooltipExtraCssText: ComputedRef<string>;
     fontFamilyMono: string;
     axisLabelStyle: (
         overrides?: Record<string, unknown>,
@@ -123,13 +124,18 @@ export function useChartTheme(): UseChartThemeReturn {
         isDark.value ? '#27272a' : '#e4e4e7',
     );
     const tooltipBg = computed<string>(() =>
-        isDark.value ? '#18181b' : '#ffffff',
+        isDark.value ? 'rgba(24, 24, 27, 0.68)' : 'rgba(255, 255, 255, 0.68)',
     );
     const tooltipBorder = computed<string>(() =>
-        isDark.value ? '#27272a' : '#e4e4e7',
+        isDark.value ? 'rgba(63, 63, 70, 0.65)' : 'rgba(228, 228, 231, 0.85)',
     );
     const tooltipText = computed<string>(() =>
         isDark.value ? '#f4f4f5' : '#18181b',
+    );
+    const tooltipExtraCssText = computed<string>(() =>
+        isDark.value
+            ? 'backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); border-radius: 8px; box-shadow: 0 4px 16px -2px rgba(0, 0, 0, 0.35);'
+            : 'backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); border-radius: 8px; box-shadow: 0 4px 16px -2px rgba(0, 0, 0, 0.08);',
     );
 
     function axisLabelStyle(
@@ -197,6 +203,7 @@ export function useChartTheme(): UseChartThemeReturn {
         tooltipBg,
         tooltipBorder,
         tooltipText,
+        tooltipExtraCssText,
         fontFamilyMono: CHART_FONT_FAMILY_MONO,
         axisLabelStyle,
         splitLineStyle,

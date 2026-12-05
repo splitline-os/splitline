@@ -20,6 +20,7 @@ import {
 } from '@/components/charts/annualSummaryTypes';
 import { useChartTheme } from '@/composables/useChartTheme';
 import { useDismissable } from '@/composables/useDismissable';
+import { createHorizontalDirectionTracker } from '@/lib/chartTooltipDirection';
 import { formatDurationHuman, formatNumber } from '@/lib/format';
 import { resolveActivitySportKey, useSports } from '@/lib/sports';
 import { useUnits } from '@/lib/units';
@@ -126,6 +127,7 @@ const popoverCloseRef = ref<HTMLButtonElement | null>(null);
 const lastActivatedCellRef = ref<HTMLElement | SVGElement | null>(null);
 const tooltip = ref<TooltipState | null>(null);
 const selectedDay = ref<SelectedDayPopover | null>(null);
+const tooltipDirection = createHorizontalDirectionTracker();
 
 const GRANULARITY_OPTIONS: Array<{ value: Granularity; label: string }> = [
     { value: 'day', label: 'Day' },
@@ -796,6 +798,21 @@ function showTooltip(
         }
     }
 
+    const direction = tooltipDirection.update(event.clientX);
+    const estimatedTooltipWidth = 240;
+    const fitsLeft = x >= estimatedTooltipWidth + 12;
+    const fitsRight = rect.width - x >= estimatedTooltipWidth + 12;
+
+    let alignRight: boolean;
+
+    if (direction === 'right') {
+        alignRight = fitsLeft ? true : fitsRight ? false : x >= rect.width / 2;
+    } else if (direction === 'left') {
+        alignRight = fitsRight ? false : fitsLeft ? true : x >= rect.width / 2;
+    } else {
+        alignRight = x > rect.width * 0.62;
+    }
+
     tooltip.value = {
         title,
         valueText,
@@ -804,12 +821,17 @@ function showTooltip(
         hint,
         x,
         y,
-        alignRight: x > rect.width * 0.62,
+        alignRight,
     };
 }
 
 function hideTooltip(): void {
     tooltip.value = null;
+}
+
+function handleContainerLeave(): void {
+    hideTooltip();
+    tooltipDirection.resetAnchor();
 }
 
 function formatCompactMonthValue(value: number): string {
@@ -850,7 +872,7 @@ function isLightHeatText(value: number): boolean {
     <div
         ref="containerRef"
         class="relative flex flex-col justify-between rounded-xl border border-zinc-200/90 bg-white p-5 dark:border-zinc-800/90 dark:bg-[#141417]"
-        @mouseleave="hideTooltip"
+        @mouseleave="handleContainerLeave"
     >
         <div>
             <!-- Header Controls -->
@@ -1346,12 +1368,12 @@ function isLightHeatText(value: number): boolean {
         <!-- Floating Hover Tooltip -->
         <div
             v-if="tooltip && !selectedDay"
-            class="pointer-events-none absolute z-30 max-w-[260px] min-w-[168px] rounded-lg border border-zinc-200 bg-white px-2.5 py-2 font-mono text-[11px] text-zinc-900 shadow-lg dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-100"
+            class="pointer-events-none absolute z-30 max-w-[260px] min-w-[168px] rounded-lg border border-zinc-200/85 bg-white/68 px-2.5 py-2 font-mono text-[11px] text-zinc-900 shadow-md backdrop-blur-[3px] transition-transform duration-150 ease-out dark:border-zinc-700/65 dark:bg-zinc-900/68 dark:text-zinc-100"
             :style="{
                 left: `${tooltip.x}px`,
                 top: `${Math.max(8, tooltip.y - 12)}px`,
                 transform: tooltip.alignRight
-                    ? 'translate(-100%, -100%)'
+                    ? 'translate(calc(-100% - 10px), -100%)'
                     : 'translate(10px, -100%)',
             }"
         >
