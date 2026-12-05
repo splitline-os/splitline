@@ -1,8 +1,19 @@
 <script setup lang="ts">
-import type { ECharts, EChartsOption } from 'echarts';
+import type {
+    ECharts,
+    EChartsOption,
+    TooltipComponentPositionCallback,
+} from 'echarts';
 import * as echarts from 'echarts';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useChartTheme } from '@/composables/useChartTheme';
+import {
+    acquireGroupDirectionTracker,
+    computeDirectionalTooltipPosition,
+    createHorizontalDirectionTracker,
+    releaseGroupDirectionTracker,
+    type HorizontalDirectionTracker,
+} from '@/lib/chartTooltipDirection';
 
 type AxisPointerEvent = {
     axesInfo?: Array<{
@@ -43,8 +54,80 @@ const containerRef = ref<HTMLElement | null>(null);
 let chart: ECharts | null = null;
 let resizeObserver: ResizeObserver | null = null;
 
-const { textColor, tooltipBg, tooltipBorder, tooltipText, fontFamilyMono } =
-    useChartTheme();
+const localDirectionTracker = createHorizontalDirectionTracker();
+let acquiredGroup: string | null = null;
+let activeDirectionTracker: HorizontalDirectionTracker = localDirectionTracker;
+
+function syncDirectionTracker(group: string | undefined): void {
+    const nextGroup = group ?? null;
+
+    if (acquiredGroup === nextGroup) {
+        return;
+    }
+
+    if (acquiredGroup !== null) {
+        releaseGroupDirectionTracker(acquiredGroup);
+    }
+
+    acquiredGroup = nextGroup;
+    activeDirectionTracker =
+        nextGroup !== null
+            ? acquireGroupDirectionTracker(nextGroup)
+            : localDirectionTracker;
+}
+
+function handlePointerDown(event: PointerEvent): void {
+    activeDirectionTracker.resetAnchor(event.clientX);
+}
+
+function handlePointerMove(event: PointerEvent): void {
+    activeDirectionTracker.update(event.clientX);
+}
+
+function handlePointerLeave(event: PointerEvent): void {
+    if (event.pointerType === 'mouse') {
+        activeDirectionTracker.resetAnchor();
+    }
+}
+
+function handleTouchStart(event: TouchEvent): void {
+    const touch = event.touches[0];
+
+    if (touch) {
+        activeDirectionTracker.resetAnchor(touch.clientX);
+    }
+}
+
+function handleTouchMove(event: TouchEvent): void {
+    const touch = event.touches[0];
+
+    if (touch) {
+        activeDirectionTracker.update(touch.clientX);
+    }
+}
+
+const resolveDirectionalTooltipPosition: TooltipComponentPositionCallback = (
+    point,
+    _params,
+    _el,
+    _rect,
+    size,
+) =>
+    computeDirectionalTooltipPosition({
+        point,
+        contentSize: size.contentSize,
+        viewSize: size.viewSize,
+        direction: activeDirectionTracker.getDirection(),
+    });
+
+const {
+    textColor,
+    tooltipBg,
+    tooltipBorder,
+    tooltipText,
+    tooltipExtraCssText,
+    fontFamilyMono,
+} = useChartTheme();
 
 const containerStyle = computed(() => ({
     height:
@@ -55,9 +138,12 @@ const mergedOption = computed<EChartsOption>(() => {
     const opt = props.option;
     const baseTooltip = {
         confine: true,
+        transitionDuration: 0.18,
+        position: resolveDirectionalTooltipPosition,
         backgroundColor: tooltipBg.value,
         borderColor: tooltipBorder.value,
         borderWidth: 1,
+        extraCssText: tooltipExtraCssText.value,
         textStyle: {
             color: tooltipText.value,
             fontFamily: fontFamilyMono,
@@ -71,6 +157,9 @@ const mergedOption = computed<EChartsOption>(() => {
         tooltip = {
             ...baseTooltip,
             ...tooltip,
+            extraCssText: [baseTooltip.extraCssText, tooltip.extraCssText]
+                .filter(Boolean)
+                .join(' '),
             textStyle: {
                 ...baseTooltip.textStyle,
                 ...tooltip.textStyle,
@@ -102,11 +191,36 @@ function renderChart(): void {
 }
 
 onMounted(() => {
-    if (!containerRef.value) {
+    const container = containerRef.value;
+
+    if (!container) {
         return;
     }
 
-    chart = echarts.init(containerRef.value, undefined, {
+    syncDirectionTracker(props.group);
+
+    container.addEventListener('pointerdown', handlePointerDown, {
+        capture: true,
+        passive: true,
+    });
+    container.addEventListener('pointermove', handlePointerMove, {
+        capture: true,
+        passive: true,
+    });
+    container.addEventListener('pointerleave', handlePointerLeave, {
+        capture: true,
+        passive: true,
+    });
+    container.addEventListener('touchstart', handleTouchStart, {
+        capture: true,
+        passive: true,
+    });
+    container.addEventListener('touchmove', handleTouchMove, {
+        capture: true,
+        passive: true,
+    });
+
+    chart = echarts.init(container, undefined, {
         renderer: 'canvas',
     });
 
@@ -173,7 +287,7 @@ onMounted(() => {
         resizeObserver = new ResizeObserver(() => {
             chart?.resize();
         });
-        resizeObserver.observe(containerRef.value);
+        resizeObserver.observe(container);
     }
 });
 
@@ -199,6 +313,8 @@ watch(
 watch(
     () => props.group,
     (group) => {
+        syncDirectionTracker(group);
+
         if (!chart) {
             return;
         }
@@ -212,6 +328,27 @@ watch(
 );
 
 onBeforeUnmount(() => {
+    const container = containerRef.value;
+
+    if (container) {
+        container.removeEventListener('pointerdown', handlePointerDown, {
+            capture: true,
+        });
+        container.removeEventListener('pointermove', handlePointerMove, {
+            capture: true,
+        });
+        container.removeEventListener('pointerleave', handlePointerLeave, {
+            capture: true,
+        });
+        container.removeEventListener('touchstart', handleTouchStart, {
+            capture: true,
+        });
+        container.removeEventListener('touchmove', handleTouchMove, {
+            capture: true,
+        });
+    }
+
+    syncDirectionTracker(undefined);
     resizeObserver?.disconnect();
     resizeObserver = null;
     chart?.dispose();
