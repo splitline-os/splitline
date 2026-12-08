@@ -3337,12 +3337,12 @@
             "version": "v0.2.0",
             "source": {
                 "type": "git",
-                "url": "https://github.com/splitline-php/core.git",
+                "url": "https://github.com/splitline-os/core.git",
                 "reference": "1a764ffa17db6e328cd99d81e018695556bb63f1"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/splitline-php/core/zipball/1a764ffa17db6e328cd99d81e018695556bb63f1",
+                "url": "https://api.github.com/repos/splitline-os/core/zipball/1a764ffa17db6e328cd99d81e018695556bb63f1",
                 "reference": "1a764ffa17db6e328cd99d81e018695556bb63f1",
                 "shasum": ""
             },
@@ -3378,12 +3378,12 @@
             "version": "v0.2.0",
             "source": {
                 "type": "git",
-                "url": "https://github.com/splitline-php/laravel.git",
+                "url": "https://github.com/splitline-os/laravel.git",
                 "reference": "9a22bfc62527e9c8ae908d1f5447517fa93a6c56"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/splitline-php/laravel/zipball/9a22bfc62527e9c8ae908d1f5447517fa93a6c56",
+                "url": "https://api.github.com/repos/splitline-os/laravel/zipball/9a22bfc62527e9c8ae908d1f5447517fa93a6c56",
                 "reference": "9a22bfc62527e9c8ae908d1f5447517fa93a6c56",
                 "shasum": ""
             },
@@ -3427,12 +3427,12 @@
             "version": "v0.2.0",
             "source": {
                 "type": "git",
-                "url": "https://github.com/splitline-php/parsers.git",
+                "url": "https://github.com/splitline-os/parsers.git",
                 "reference": "1c0b409775f2a286e0e3ed986906020fd50bae7d"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/splitline-php/parsers/zipball/1c0b409775f2a286e0e3ed986906020fd50bae7d",
+                "url": "https://api.github.com/repos/splitline-os/parsers/zipball/1c0b409775f2a286e0e3ed986906020fd50bae7d",
                 "reference": "1c0b409775f2a286e0e3ed986906020fd50bae7d",
                 "shasum": ""
             },
@@ -3469,12 +3469,12 @@
             "version": "v0.2.0",
             "source": {
                 "type": "git",
-                "url": "https://github.com/splitline-php/provider-file-import.git",
+                "url": "https://github.com/splitline-os/provider-file-import.git",
                 "reference": "3c6c9e250cd8287510861532e8804cf38aafc655"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/splitline-php/provider-file-import/zipball/3c6c9e250cd8287510861532e8804cf38aafc655",
+                "url": "https://api.github.com/repos/splitline-os/provider-file-import/zipball/3c6c9e250cd8287510861532e8804cf38aafc655",
                 "reference": "3c6c9e250cd8287510861532e8804cf38aafc655",
                 "shasum": ""
             },
@@ -3512,12 +3512,12 @@
             "version": "v0.2.0",
             "source": {
                 "type": "git",
-                "url": "https://github.com/splitline-php/provider-garmin-personal.git",
+                "url": "https://github.com/splitline-os/provider-garmin-personal.git",
                 "reference": "90e78805bf01348440964f89a852b5e7f50d23c9"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/splitline-php/provider-garmin-personal/zipball/90e78805bf01348440964f89a852b5e7f50d23c9",
+                "url": "https://api.github.com/repos/splitline-os/provider-garmin-personal/zipball/90e78805bf01348440964f89a852b5e7f50d23c9",
                 "reference": "90e78805bf01348440964f89a852b5e7f50d23c9",
                 "shasum": ""
             },
@@ -3554,12 +3554,12 @@
             "version": "v0.2.0",
             "source": {
                 "type": "git",
-                "url": "https://github.com/splitline-php/weather.git",
+                "url": "https://github.com/splitline-os/weather.git",
                 "reference": "52aa37597e7af09193fea861ec4df4c47d4eaa93"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/splitline-php/weather/zipball/52aa37597e7af09193fea861ec4df4c47d4eaa93",
+                "url": "https://api.github.com/repos/splitline-os/weather/zipball/52aa37597e7af09193fea861ec4df4c47d4eaa93",
                 "reference": "52aa37597e7af09193fea861ec4df4c47d4eaa93",
                 "shasum": ""
             },

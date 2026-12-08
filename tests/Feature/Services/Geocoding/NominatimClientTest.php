@@ -67,7 +67,7 @@ it('sends policy-compliant headers and only the bucket centre coordinate to Nomi
         $lang = $request->header('Accept-Language')[0] ?? '';
 
         return str_starts_with($request->url(), 'https://nominatim.openstreetmap.org/reverse')
-            && $ua === 'Splitline/v1.2.3 (+https://github.com/splitline-php/splitline)'
+            && $ua === 'Splitline/v1.2.3 (+https://github.com/splitline-os/splitline)'
             && $referer === 'https://splitline.example.test'
             && $lang === 'en'
             && $request['format'] === 'jsonv2'

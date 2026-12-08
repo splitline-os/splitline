@@ -192,7 +192,7 @@ const releaseNotesUrl = computed<string | null>(() => {
         return null;
     }
 
-    return `https://github.com/splitline-php/splitline/releases/tag/${encodeURIComponent(tag)}`;
+    return `https://github.com/splitline-os/splitline/releases/tag/${encodeURIComponent(tag)}`;
 });
 
 const mapsStatusBadge = computed<{ label: string; enabled: boolean }>(() => {

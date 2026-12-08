@@ -13,7 +13,7 @@
 ## Local Setup
 
 ```bash
-git clone https://github.com/splitline-php/splitline.git
+git clone https://github.com/splitline-os/splitline.git
 cd splitline
 composer setup
 composer dev

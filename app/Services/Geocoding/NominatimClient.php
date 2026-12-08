@@ -190,7 +190,7 @@ class NominatimClient
 
         $version = $this->appVersion->current();
 
-        return "Splitline/{$version} (+https://github.com/splitline-php/splitline)";
+        return "Splitline/{$version} (+https://github.com/splitline-os/splitline)";
     }
 
     /**
