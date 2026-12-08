@@ -3334,16 +3334,16 @@
         },
         {
             "name": "splitline/core",
-            "version": "v0.2.0",
+            "version": "v0.2.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/splitline-os/core.git",
-                "reference": "1a764ffa17db6e328cd99d81e018695556bb63f1"
+                "reference": "1c84987880405fc9849484a3231d895e63094362"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/splitline-os/core/zipball/1a764ffa17db6e328cd99d81e018695556bb63f1",
-                "reference": "1a764ffa17db6e328cd99d81e018695556bb63f1",
+                "url": "https://api.github.com/repos/splitline-os/core/zipball/1c84987880405fc9849484a3231d895e63094362",
+                "reference": "1c84987880405fc9849484a3231d895e63094362",
                 "shasum": ""
             },
             "require": {
@@ -3366,25 +3366,25 @@
                 "MIT"
             ],
             "description": "Core telemetry contracts, immutable DTOs, rate limiting, and analytics math for Splitline.",
-            "homepage": "https://github.com/splitline-php/ingest",
+            "homepage": "https://github.com/splitline-os/ingest",
             "support": {
-                "issues": "https://github.com/splitline-php/ingest/issues",
-                "source": "https://github.com/splitline-php/ingest"
+                "issues": "https://github.com/splitline-os/ingest/issues",
+                "source": "https://github.com/splitline-os/ingest"
             },
-            "time": "2026-11-29T07:55:59+00:00"
+            "time": "2026-12-08T07:53:25+00:00"
         },
         {
             "name": "splitline/laravel",
-            "version": "v0.2.0",
+            "version": "v0.2.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/splitline-os/laravel.git",
-                "reference": "9a22bfc62527e9c8ae908d1f5447517fa93a6c56"
+                "reference": "5fb2346737d9e79facd1a315213cdb5854d662a2"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/splitline-os/laravel/zipball/9a22bfc62527e9c8ae908d1f5447517fa93a6c56",
-                "reference": "9a22bfc62527e9c8ae908d1f5447517fa93a6c56",
+                "url": "https://api.github.com/repos/splitline-os/laravel/zipball/5fb2346737d9e79facd1a315213cdb5854d662a2",
+                "reference": "5fb2346737d9e79facd1a315213cdb5854d662a2",
                 "shasum": ""
             },
             "require": {
@@ -3415,25 +3415,25 @@
                 "MIT"
             ],
             "description": "Laravel HTTP, Cache, Sleep, and ServiceProvider bridge for Splitline telemetry packages.",
-            "homepage": "https://github.com/splitline-php/ingest",
+            "homepage": "https://github.com/splitline-os/ingest",
             "support": {
-                "issues": "https://github.com/splitline-php/ingest/issues",
-                "source": "https://github.com/splitline-php/ingest"
+                "issues": "https://github.com/splitline-os/ingest/issues",
+                "source": "https://github.com/splitline-os/ingest"
             },
-            "time": "2026-11-29T07:55:59+00:00"
+            "time": "2026-12-08T07:53:25+00:00"
         },
         {
             "name": "splitline/parsers",
-            "version": "v0.2.0",
+            "version": "v0.2.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/splitline-os/parsers.git",
-                "reference": "1c0b409775f2a286e0e3ed986906020fd50bae7d"
+                "reference": "f609ef7b27033534e95663d70a21b265652cff3c"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/splitline-os/parsers/zipball/1c0b409775f2a286e0e3ed986906020fd50bae7d",
-                "reference": "1c0b409775f2a286e0e3ed986906020fd50bae7d",
+                "url": "https://api.github.com/repos/splitline-os/parsers/zipball/f609ef7b27033534e95663d70a21b265652cff3c",
+                "reference": "f609ef7b27033534e95663d70a21b265652cff3c",
                 "shasum": ""
             },
             "require": {
@@ -3457,25 +3457,25 @@
                 "MIT"
             ],
             "description": "Pure PHP binary FIT file parser returning Splitline ActivityStreamData DTOs.",
-            "homepage": "https://github.com/splitline-php/ingest",
+            "homepage": "https://github.com/splitline-os/ingest",
             "support": {
-                "issues": "https://github.com/splitline-php/ingest/issues",
-                "source": "https://github.com/splitline-php/ingest"
+                "issues": "https://github.com/splitline-os/ingest/issues",
+                "source": "https://github.com/splitline-os/ingest"
             },
-            "time": "2026-11-29T07:55:59+00:00"
+            "time": "2026-12-08T07:53:25+00:00"
         },
         {
             "name": "splitline/provider-file-import",
-            "version": "v0.2.0",
+            "version": "v0.2.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/splitline-os/provider-file-import.git",
-                "reference": "3c6c9e250cd8287510861532e8804cf38aafc655"
+                "reference": "26671411494d9a4ab20dcc325d459074e020bf8a"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/splitline-os/provider-file-import/zipball/3c6c9e250cd8287510861532e8804cf38aafc655",
-                "reference": "3c6c9e250cd8287510861532e8804cf38aafc655",
+                "url": "https://api.github.com/repos/splitline-os/provider-file-import/zipball/26671411494d9a4ab20dcc325d459074e020bf8a",
+                "reference": "26671411494d9a4ab20dcc325d459074e020bf8a",
                 "shasum": ""
             },
             "require": {
@@ -3500,25 +3500,25 @@
                 "MIT"
             ],
             "description": "Standalone .fit and .zip file import provider for Splitline.",
-            "homepage": "https://github.com/splitline-php/ingest",
+            "homepage": "https://github.com/splitline-os/ingest",
             "support": {
-                "issues": "https://github.com/splitline-php/ingest/issues",
-                "source": "https://github.com/splitline-php/ingest"
+                "issues": "https://github.com/splitline-os/ingest/issues",
+                "source": "https://github.com/splitline-os/ingest"
             },
-            "time": "2026-11-29T07:55:59+00:00"
+            "time": "2026-12-08T07:53:25+00:00"
         },
         {
             "name": "splitline/provider-garmin-personal",
-            "version": "v0.2.0",
+            "version": "v0.2.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/splitline-os/provider-garmin-personal.git",
-                "reference": "90e78805bf01348440964f89a852b5e7f50d23c9"
+                "reference": "a2f89bf19e73c4e2dc02e28370d5221c621f6762"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/splitline-os/provider-garmin-personal/zipball/90e78805bf01348440964f89a852b5e7f50d23c9",
-                "reference": "90e78805bf01348440964f89a852b5e7f50d23c9",
+                "url": "https://api.github.com/repos/splitline-os/provider-garmin-personal/zipball/a2f89bf19e73c4e2dc02e28370d5221c621f6762",
+                "reference": "a2f89bf19e73c4e2dc02e28370d5221c621f6762",
                 "shasum": ""
             },
             "require": {
@@ -3542,25 +3542,25 @@
                 "MIT"
             ],
             "description": "Garmin Connect Personal API telemetry provider for Splitline (personal, non-commercial use only).",
-            "homepage": "https://github.com/splitline-php/ingest",
+            "homepage": "https://github.com/splitline-os/ingest",
             "support": {
-                "issues": "https://github.com/splitline-php/ingest/issues",
-                "source": "https://github.com/splitline-php/ingest"
+                "issues": "https://github.com/splitline-os/ingest/issues",
+                "source": "https://github.com/splitline-os/ingest"
             },
-            "time": "2026-11-29T07:55:59+00:00"
+            "time": "2026-12-08T07:53:25+00:00"
         },
         {
             "name": "splitline/weather",
-            "version": "v0.2.0",
+            "version": "v0.2.1",
             "source": {
                 "type": "git",
                 "url": "https://github.com/splitline-os/weather.git",
-                "reference": "52aa37597e7af09193fea861ec4df4c47d4eaa93"
+                "reference": "f9f713ac7a6074324e65c5de87c9578d63f8ea84"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/splitline-os/weather/zipball/52aa37597e7af09193fea861ec4df4c47d4eaa93",
-                "reference": "52aa37597e7af09193fea861ec4df4c47d4eaa93",
+                "url": "https://api.github.com/repos/splitline-os/weather/zipball/f9f713ac7a6074324e65c5de87c9578d63f8ea84",
+                "reference": "f9f713ac7a6074324e65c5de87c9578d63f8ea84",
                 "shasum": ""
             },
             "require": {
@@ -3584,12 +3584,12 @@
                 "MIT"
             ],
             "description": "Route waypoint sampling, wind-vector math, and Open-Meteo weather enrichment for endurance activities.",
-            "homepage": "https://github.com/splitline-php/ingest",
+            "homepage": "https://github.com/splitline-os/ingest",
             "support": {
-                "issues": "https://github.com/splitline-php/ingest/issues",
-                "source": "https://github.com/splitline-php/ingest"
+                "issues": "https://github.com/splitline-os/ingest/issues",
+                "source": "https://github.com/splitline-os/ingest"
             },
-            "time": "2026-11-29T07:55:59+00:00"
+            "time": "2026-12-08T07:53:25+00:00"
         },
         {
             "name": "symfony/clock",
