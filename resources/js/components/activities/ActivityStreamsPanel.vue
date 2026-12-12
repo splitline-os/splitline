@@ -867,6 +867,54 @@ const effectiveXAxisMode = computed<StreamXAxisMode>(
     () => axisProjection.value.mode,
 );
 
+const lastNonElapsedXAxisMode = ref<'distance' | 'recorded'>(
+    xAxisMode.value === 'recorded' ? 'recorded' : 'distance',
+);
+
+watch(
+    effectiveXAxisMode,
+    (mode) => {
+        if (mode !== 'elapsed') {
+            lastNonElapsedXAxisMode.value = mode;
+        }
+    },
+    { immediate: true },
+);
+
+const pauseToggleReturnMode = computed<'distance' | 'recorded'>(() => {
+    if (
+        lastNonElapsedXAxisMode.value === 'distance' &&
+        streamHasDistance.value
+    ) {
+        return 'distance';
+    }
+
+    return 'recorded';
+});
+
+const pauseToggleTitle = computed<string>(() => {
+    if (effectiveXAxisMode.value === 'elapsed') {
+        const returnLabel =
+            pauseToggleReturnMode.value === 'distance'
+                ? 'Distance'
+                : 'Recorded Time';
+
+        return `Showing pauses as true-width gaps · Click to return to ${returnLabel}`;
+    }
+
+    return 'Switch to Elapsed Time to inspect pause gaps';
+});
+
+function togglePauseGapsView(): void {
+    if (effectiveXAxisMode.value === 'elapsed') {
+        xAxisMode.value = pauseToggleReturnMode.value;
+
+        return;
+    }
+
+    xAxisMode.value = 'elapsed';
+}
+
 const xAxisOptions = computed<Array<{ value: StreamXAxisMode; label: string }>>(
     () => {
         const opts: Array<{ value: StreamXAxisMode; label: string }> = [];
@@ -3952,18 +4000,15 @@ const selectionOverlays = computed<Record<string, EChartsOption | null>>(() => {
                     <button
                         v-if="pauseSummaryLabel"
                         type="button"
-                        :title="
-                            effectiveXAxisMode === 'elapsed'
-                                ? 'Showing pauses as true-width gaps'
-                                : 'Switch to Elapsed Time to inspect pause gaps'
-                        "
+                        :aria-pressed="effectiveXAxisMode === 'elapsed'"
+                        :title="pauseToggleTitle"
                         class="inline-flex cursor-pointer items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[10px] tabular-nums transition-colors"
                         :class="
                             effectiveXAxisMode === 'elapsed'
                                 ? 'border-zinc-300 bg-zinc-100 text-zinc-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200'
                                 : 'border-zinc-200/90 bg-[#f7f7f5]/80 text-zinc-500 hover:border-zinc-300 hover:text-zinc-800 dark:border-zinc-800 dark:bg-zinc-900/60 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:text-zinc-200'
                         "
-                        @click="xAxisMode = 'elapsed'"
+                        @click="togglePauseGapsView"
                     >
                         <span>⏸</span>
                         <span>{{ pauseSummaryLabel }}</span>
