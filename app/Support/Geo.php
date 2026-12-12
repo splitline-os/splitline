@@ -200,7 +200,7 @@ final class Geo
             }
         }
 
-        if (! is_finite($minLat) || ! is_finite($maxLat) || ! is_finite($minLng) || ! is_finite($maxLng)) {
+        if (! is_finite($minLat)) {
             return [0.0, 0.0, 0.0, 0.0];
         }
 

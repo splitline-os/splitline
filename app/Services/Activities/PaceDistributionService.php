@@ -230,7 +230,7 @@ class PaceDistributionService
             }
         }
 
-        if ($bestEffort === null || $best5k === null) {
+        if ($bestEffort === null) {
             return null;
         }
 

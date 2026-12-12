@@ -3350,7 +3350,7 @@ class DemoSeedCommand extends Command
             'avg_gap_speed' => $gapCount > 0 ? ($gapSum / $gapCount) : null,
             'elevation_gain' => round($gain, 1),
             'elevation_loss' => round($loss, 1),
-            'net_ele' => ($firstEle !== null && $lastEle !== null) ? ($lastEle - $firstEle) : 0.0,
+            'net_ele' => $firstEle !== null ? ($lastEle - $firstEle) : 0.0,
         ];
     }
 

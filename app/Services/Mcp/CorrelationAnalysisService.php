@@ -340,8 +340,8 @@ class CorrelationAnalysisService
             ];
         }
 
-        $efDelta = ($firstEf !== null && $latestEf !== null) ? round($latestEf - $firstEf, 3) : null;
-        $efPctDelta = ($firstEf !== null && $latestEf !== null && $firstEf > 0.0)
+        $efDelta = $firstEf !== null ? round($latestEf - $firstEf, 3) : null;
+        $efPctDelta = ($firstEf !== null && $firstEf > 0.0)
             ? round((($latestEf - $firstEf) / $firstEf) * 100.0, 1)
             : null;
 

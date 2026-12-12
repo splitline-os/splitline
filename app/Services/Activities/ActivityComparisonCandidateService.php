@@ -340,7 +340,7 @@ class ActivityComparisonCandidateService
                 }
             }
         } elseif ($prOnly) {
-            if ($boardKey !== null && $effortSports !== null && $effortSports !== []) {
+            if ($boardKey !== null && $effortSports !== []) {
                 $topThreeSub = $this->buildTopThreeEffortActivityIdsSubquery($boardKey, $effortSports);
 
                 $query->where(function (Builder $sub) use ($topThreeSub): void {
@@ -1178,7 +1178,7 @@ class ActivityComparisonCandidateService
             $matchedEffort = null;
             $rawEffSeconds = $activity->getAttribute('effort_effective_seconds');
 
-            if ($effortKey !== null && $label !== null && is_numeric($rawEffSeconds)) {
+            if ($effortKey !== null && is_numeric($rawEffSeconds)) {
                 $rawEffHr = $activity->getAttribute('effort_avg_hr');
                 $rawRank = $activity->getAttribute('effort_rank');
 

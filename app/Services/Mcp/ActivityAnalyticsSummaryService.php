@@ -1768,7 +1768,7 @@ class ActivityAnalyticsSummaryService
         };
 
         // Pass 2: single streaming pass over matched rows into <= $maxPoints accumulators.
-        if ($isList && $firstMatchIdx !== null && $lastMatchIdx !== null) {
+        if ($isList && $firstMatchIdx !== null) {
             for ($idx = $firstMatchIdx; $idx <= $lastMatchIdx; $idx++) {
                 $processRow($rawSeries[$idx]);
             }
