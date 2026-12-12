@@ -232,3 +232,81 @@ export function projectCoordinatesToSvg(
         bounds: projector.bounds,
     };
 }
+
+export function trimPolylineByMeters(
+    points: [number, number][],
+    trimMeters: number,
+): [number, number][] {
+    if (points.length < 4) {
+        return points;
+    }
+
+    const cumulative: number[] = [0];
+
+    for (let i = 1; i < points.length; i++) {
+        cumulative.push(
+            cumulative[i - 1] +
+                haversineMeters(
+                    points[i - 1][0],
+                    points[i - 1][1],
+                    points[i][0],
+                    points[i][1],
+                ),
+        );
+    }
+
+    const total = cumulative[cumulative.length - 1];
+
+    if (total <= 0) {
+        return points;
+    }
+
+    const effectiveTrim = total > trimMeters * 2.2 ? trimMeters : total * 0.2;
+    const startDist = effectiveTrim;
+    const endDist = total - effectiveTrim;
+
+    if (endDist <= startDist) {
+        return points;
+    }
+
+    const trimmed: [number, number][] = [];
+
+    for (let i = 0; i < points.length - 1; i++) {
+        const d0 = cumulative[i];
+        const d1 = cumulative[i + 1];
+        const segLen = d1 - d0;
+
+        if (d1 < startDist) {
+            continue;
+        }
+
+        if (d0 > endDist) {
+            break;
+        }
+
+        if (d0 < startDist && d1 >= startDist && segLen > 0) {
+            const t = (startDist - d0) / segLen;
+            trimmed.push([
+                points[i][0] + (points[i + 1][0] - points[i][0]) * t,
+                points[i][1] + (points[i + 1][1] - points[i][1]) * t,
+            ]);
+        } else if (d0 >= startDist && d0 <= endDist) {
+            trimmed.push(points[i]);
+        }
+
+        if (d0 <= endDist && d1 > endDist && segLen > 0) {
+            const t = (endDist - d0) / segLen;
+            trimmed.push([
+                points[i][0] + (points[i + 1][0] - points[i][0]) * t,
+                points[i][1] + (points[i + 1][1] - points[i][1]) * t,
+            ]);
+            break;
+        }
+    }
+
+    if (cumulative[points.length - 1] <= endDist) {
+        trimmed.push(points[points.length - 1]);
+    }
+
+    return trimmed.length >= 2 ? trimmed : points;
+}
