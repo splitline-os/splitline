@@ -3,6 +3,8 @@ import type { ActivityEventItem, StreamPoint } from '@/types/activity';
 
 export type StreamXAxisMode = 'distance' | 'recorded' | 'elapsed';
 
+export type NonElapsedStreamXAxisMode = Exclude<StreamXAxisMode, 'elapsed'>;
+
 export interface StreamPauseGap {
     /** Index of the last recorded sample before the pause. */
     beforeIndex: number;
@@ -33,6 +35,8 @@ export interface StreamPauseAnalysis {
 
 export interface StreamAxisProjection {
     mode: StreamXAxisMode;
+    /** Whether the series contains any finite positive distance values. */
+    hasDistance: boolean;
     /** Monotonic numeric X-coordinate for every sample index in `series`. */
     xValues: number[];
     /** Cumulative recorded (active) seconds for every sample index in `series`. */
@@ -793,6 +797,7 @@ export function buildStreamAxisProjection(params: {
 
     return {
         mode: effectiveMode,
+        hasDistance,
         xValues,
         recordedTimes,
         elapsedTimes,

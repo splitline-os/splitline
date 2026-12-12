@@ -72,7 +72,14 @@ it('computes cumulative distances, bounding boxes, resampled waypoints, and down
         [-36.7, 174.6],
         [-36.8, 174.9],
     ]))->toBe([-36.9, -36.7, 174.6, 174.9])
-        ->and(Geo::computeBoundingBox([]))->toBe([0.0, 0.0, 0.0, 0.0]);
+        ->and(Geo::computeBoundingBox([]))->toBe([0.0, 0.0, 0.0, 0.0])
+        ->and(Geo::computeBoundingBox([[NAN, 1.0], [2.0, INF]]))->toBe([0.0, 0.0, 0.0, 0.0])
+        ->and(Geo::computeBoundingBox([
+            [NAN, 1.0],
+            [-36.9, 174.8],
+            [2.0, INF],
+            [-36.7, 174.6],
+        ]))->toBe([-36.9, -36.7, 174.6, 174.8]);
 
     $dense = [
         [0.0, 0.0],

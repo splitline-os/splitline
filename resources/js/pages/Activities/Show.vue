@@ -76,6 +76,7 @@ import {
 import { useSports } from '@/lib/sports';
 import {
     analyzeStreamPauses,
+    type NonElapsedStreamXAxisMode,
     type StreamPauseGap,
     type StreamXAxisMode,
 } from '@/lib/streamAxis';
@@ -175,6 +176,8 @@ const headerActionsRef = ref<InstanceType<typeof ActivityHeaderActions> | null>(
     null,
 );
 const STREAM_X_AXIS_STORAGE_KEY = 'splitline:streams:x-axis-mode';
+const STREAM_LAST_NON_ELAPSED_X_AXIS_STORAGE_KEY =
+    'splitline:streams:last-non-elapsed-x-axis-mode';
 
 function loadSavedStreamXAxisMode(): StreamXAxisMode {
     if (typeof window === 'undefined') {
@@ -194,19 +197,71 @@ function loadSavedStreamXAxisMode(): StreamXAxisMode {
     return 'distance';
 }
 
+function loadSavedLastNonElapsedStreamXAxisMode(
+    initialMode: StreamXAxisMode,
+): NonElapsedStreamXAxisMode {
+    if (initialMode !== 'elapsed') {
+        return initialMode;
+    }
+
+    if (typeof window === 'undefined') {
+        return 'distance';
+    }
+
+    try {
+        const raw = window.localStorage.getItem(
+            STREAM_LAST_NON_ELAPSED_X_AXIS_STORAGE_KEY,
+        );
+
+        if (raw === 'distance' || raw === 'recorded') {
+            return raw;
+        }
+    } catch {
+        // Ignore storage read failures in restricted contexts.
+    }
+
+    return 'distance';
+}
+
 const activeTab = ref<DetailTab>('streams');
 const activeStreamIndex = ref<number | null>(null);
 const hoveredPause = ref<StreamPauseGap | null>(null);
 const streamXAxisMode = ref<StreamXAxisMode>(loadSavedStreamXAxisMode());
+const lastNonElapsedStreamXAxisMode = ref<NonElapsedStreamXAxisMode>(
+    loadSavedLastNonElapsedStreamXAxisMode(streamXAxisMode.value),
+);
 const mapColorMode = ref<MapColorMode>('solid');
 
 watch(streamXAxisMode, (mode) => {
+    if (mode !== 'elapsed') {
+        lastNonElapsedStreamXAxisMode.value = mode;
+    }
+
     if (typeof window === 'undefined') {
         return;
     }
 
     try {
         window.localStorage.setItem(STREAM_X_AXIS_STORAGE_KEY, mode);
+        window.localStorage.setItem(
+            STREAM_LAST_NON_ELAPSED_X_AXIS_STORAGE_KEY,
+            lastNonElapsedStreamXAxisMode.value,
+        );
+    } catch {
+        // Ignore storage write failures in restricted contexts.
+    }
+});
+
+watch(lastNonElapsedStreamXAxisMode, (mode) => {
+    if (typeof window === 'undefined') {
+        return;
+    }
+
+    try {
+        window.localStorage.setItem(
+            STREAM_LAST_NON_ELAPSED_X_AXIS_STORAGE_KEY,
+            mode,
+        );
     } catch {
         // Ignore storage write failures in restricted contexts.
     }
@@ -2265,6 +2320,9 @@ watch(tabs, (availableTabs) => {
         <div v-if="activeTab === 'streams'" class="space-y-6">
             <ActivityStreamsPanel
                 v-model:x-axis-mode="streamXAxisMode"
+                v-model:last-non-elapsed-x-axis-mode="
+                    lastNonElapsedStreamXAxisMode
+                "
                 v-model:vertical-metric-mode="verticalMetricMode"
                 v-model:power-unit-mode="powerUnitMode"
                 :activity="activity"

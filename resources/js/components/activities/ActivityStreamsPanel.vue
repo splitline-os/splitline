@@ -222,6 +222,7 @@ import {
     buildStreamAxisProjection,
     extractEChartsXValue,
     extractEChartsYValue,
+    type NonElapsedStreamXAxisMode,
     type StreamAxisProjection,
     type StreamPauseAnalysis,
     type StreamPauseGap,
@@ -310,6 +311,10 @@ const {
 const xAxisMode = defineModel<StreamXAxisMode>('xAxisMode', {
     default: 'distance',
 });
+const lastNonElapsedXAxisMode = defineModel<NonElapsedStreamXAxisMode>(
+    'lastNonElapsedXAxisMode',
+    { default: 'distance' },
+);
 const verticalMetricMode = defineModel<'ratio' | 'oscillation'>(
     'verticalMetricMode',
     { default: 'ratio' },
@@ -843,10 +848,6 @@ const availableStreams = computed<AvailableStreams>(() =>
     detectAvailableStreams(props.series),
 );
 
-const streamHasDistance = computed<boolean>(() =>
-    props.series.some((p) => p.distance !== null && p.distance > 0),
-);
-
 const pauseAnalysis = computed<StreamPauseAnalysis>(
     () =>
         props.pauseAnalysis ?? analyzeStreamPauses(props.series, props.events),
@@ -863,16 +864,16 @@ const axisProjection = computed<StreamAxisProjection>(() =>
     }),
 );
 
+const streamHasDistance = computed<boolean>(
+    () => axisProjection.value.hasDistance,
+);
+
 const effectiveXAxisMode = computed<StreamXAxisMode>(
     () => axisProjection.value.mode,
 );
 
-const lastNonElapsedXAxisMode = ref<'distance' | 'recorded'>(
-    xAxisMode.value === 'recorded' ? 'recorded' : 'distance',
-);
-
 watch(
-    effectiveXAxisMode,
+    xAxisMode,
     (mode) => {
         if (mode !== 'elapsed') {
             lastNonElapsedXAxisMode.value = mode;
@@ -881,7 +882,13 @@ watch(
     { immediate: true },
 );
 
-const pauseToggleReturnMode = computed<'distance' | 'recorded'>(() => {
+watch(effectiveXAxisMode, (mode) => {
+    if (mode !== 'elapsed') {
+        setHoveredPause(null);
+    }
+});
+
+const pauseToggleReturnMode = computed<NonElapsedStreamXAxisMode>(() => {
     if (
         lastNonElapsedXAxisMode.value === 'distance' &&
         streamHasDistance.value
@@ -897,12 +904,20 @@ const pauseToggleTitle = computed<string>(() => {
         const returnLabel =
             pauseToggleReturnMode.value === 'distance'
                 ? 'Distance'
-                : 'Recorded Time';
+                : 'Recorded';
 
         return `Showing pauses as true-width gaps · Click to return to ${returnLabel}`;
     }
 
-    return 'Switch to Elapsed Time to inspect pause gaps';
+    return 'Switch to Elapsed to inspect pause gaps';
+});
+
+const pauseToggleAriaLabel = computed<string>(() => {
+    if (!pauseSummaryLabel.value) {
+        return pauseToggleTitle.value;
+    }
+
+    return `${pauseSummaryLabel.value} — ${pauseToggleTitle.value}`;
 });
 
 function togglePauseGapsView(): void {
@@ -4001,16 +4016,17 @@ const selectionOverlays = computed<Record<string, EChartsOption | null>>(() => {
                         v-if="pauseSummaryLabel"
                         type="button"
                         :aria-pressed="effectiveXAxisMode === 'elapsed'"
+                        :aria-label="pauseToggleAriaLabel"
                         :title="pauseToggleTitle"
                         class="inline-flex cursor-pointer items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[10px] tabular-nums transition-colors"
                         :class="
                             effectiveXAxisMode === 'elapsed'
-                                ? 'border-zinc-300 bg-zinc-100 text-zinc-700 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200'
+                                ? 'border-zinc-300 bg-zinc-100 text-zinc-700 hover:border-zinc-400 hover:text-zinc-900 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:border-zinc-600 dark:hover:text-zinc-100'
                                 : 'border-zinc-200/90 bg-[#f7f7f5]/80 text-zinc-500 hover:border-zinc-300 hover:text-zinc-800 dark:border-zinc-800 dark:bg-zinc-900/60 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:text-zinc-200'
                         "
                         @click="togglePauseGapsView"
                     >
-                        <span>⏸</span>
+                        <span aria-hidden="true">⏸</span>
                         <span>{{ pauseSummaryLabel }}</span>
                     </button>
                 </div>
