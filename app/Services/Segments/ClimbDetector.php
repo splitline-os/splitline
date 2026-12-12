@@ -523,7 +523,7 @@ class ClimbDetector
                 continue;
             }
 
-            if ($prevLat !== null && $prevLng !== null) {
+            if ($prevLat !== null) {
                 $cumulativeFallback += Geo::haversineMeters($prevLat, $prevLng, $lat, $lng);
             }
 

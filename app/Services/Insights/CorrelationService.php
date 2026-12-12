@@ -505,7 +505,7 @@ class CorrelationService
             ];
         }
 
-        if ($parsedRows === [] || $minDate === null || $maxDate === null) {
+        if ($parsedRows === [] || $minDate === null) {
             return $this->emptyPayload(
                 sport: $normalizedSport,
                 window: $window,
@@ -1763,6 +1763,9 @@ class CorrelationService
         return $values;
     }
 
+    /**
+     * @return 'lt_10'|'10_to_15'|'15_to_20'|'20_to_25'|'gte_25'
+     */
     private function classifyTemperature(float $tempC): string
     {
         if ($tempC < 10.0) {
@@ -1787,6 +1790,8 @@ class CorrelationService
     /**
      * Classify wind exposure into Tailwind Dominant, Balanced / Crosswind, or Headwind Dominant.
      * Splitline stores positive `avg_effective_wind_kmh` for tailwind and negative for headwind.
+     *
+     * @return 'tailwind'|'balanced'|'headwind'|null
      */
     private function classifyWindExposure(
         ?float $avgEffectiveWindKmh,
