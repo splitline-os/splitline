@@ -45,6 +45,7 @@ it('returns a clean empty state when no activities or health records exist', fun
             'distance_pct' => null,
             'duration_pct' => null,
             'elevation_pct' => null,
+            'calories_pct' => null,
             'activities_pct' => null,
         ])
         ->and($payload['sport_breakdown'])->toBe([])
@@ -54,6 +55,8 @@ it('returns a clean empty state when no activities or health records exist', fun
             'longest_activity' => null,
             'longest_duration_activity' => null,
             'biggest_climb_activity' => null,
+            'highest_altitude_activity' => null,
+            'most_calories_activity' => null,
         ])
         ->and($payload['consistency'])->toBe([
             'longest_daily_streak' => ['days' => 0, 'start_date' => null, 'end_date' => null],
@@ -72,6 +75,7 @@ it('returns a clean empty state when no activities or health records exist', fun
         ])
         ->and($payload['weather'])->toBe([
             'sample_count' => 0,
+            'precipitation_sample_count' => 0,
             'rainy_sessions_count' => 0,
             'coldest_activity' => null,
             'hottest_activity' => null,
@@ -92,6 +96,62 @@ it('returns a clean empty state when no activities or health records exist', fun
             'peak_vo2_max_date' => null,
         ])
         ->and($payload['monthly'])->toHaveCount(12)
+        ->and($payload['monthly'][1]['days_in_month'])->toBe(28)
+        ->and($payload['weekly'])->toHaveCount(53)
+        ->and($payload['weekly'][0]['week_index'])->toBe(1)
+        ->and($payload['weekly'][0]['week_start'])->toBe('2026-01-01')
+        ->and($payload['weekly'][0]['week_end'])->toBe('2026-01-04')
+        ->and($payload['weekly'][0]['is_future'])->toBeFalse()
+        ->and($payload['weekly'][52]['week_index'])->toBe(53)
+        ->and($payload['weekly'][52]['is_future'])->toBeTrue()
+        ->and($payload['chapters'])->toHaveCount(4)
+        ->and($payload['chapters'][0])->toBe([
+            'quarter' => 1,
+            'label' => 'Q1',
+            'months_label' => 'Jan-Mar',
+            'activities' => 0,
+            'distance_meters' => 0.0,
+            'duration_seconds' => 0.0,
+            'top_sport_label' => null,
+            'top_sport_accent' => null,
+            'top_sport_share_pct' => 0.0,
+        ])
+        ->and($payload['persona'])->toBeNull()
+        ->and($payload['rhythm']['hourly'])->toHaveCount(24)
+        ->and($payload['rhythm']['weekdays'])->toHaveCount(7)
+        ->and($payload['rhythm']['duration_buckets'])->toHaveCount(5)
+        ->and($payload['rhythm']['median_duration_seconds'])->toBeNull()
+        ->and($payload['rhythm']['avg_duration_seconds'])->toBeNull()
+        ->and($payload['rhythm']['outdoor_pct'])->toBe(0.0)
+        ->and($payload['places'])->toBe([
+            'total_places' => 0,
+            'top_places' => [],
+        ])
+        ->and($payload['lifetime'])->toBe([
+            'years_active' => 0,
+            'first_year' => null,
+            'activities' => 0,
+            'distance_meters' => 0.0,
+            'duration_seconds' => 0.0,
+            'sports_count' => 0,
+        ])
+        ->and($payload['insights'])->toBe([
+            'days_in_motion' => 0.0,
+            'everests_climbed' => 0.0,
+            'marathons_covered' => 0.0,
+            'total_heartbeats' => 0,
+            'cycling_kwh' => 0.0,
+            'weeks_elapsed' => 23.71,
+            'days_in_scope' => 166,
+            'active_day_pct' => 0.0,
+        ])
+        ->and($payload['recovery']['has_data'])->toBeFalse()
+        ->and($payload['recovery']['monthly_sleep'])->toHaveCount(12)
+        ->and($payload['recovery']['usual_bedtime'])->toBeNull()
+        ->and($payload['recovery']['usual_wake_time'])->toBeNull()
+        ->and($payload['recovery']['body_battery']['sample_days'])->toBe(0)
+        ->and($payload['recovery']['steps']['goal_hit_pct'])->toBeNull()
+        ->and($payload['recovery']['sleep_after_late_workout_diff_minutes'])->toBeNull()
         ->and($payload['annual_summary']['years'])->toBe([])
         ->and($payload['annual_summary']['daily'])->toBe([]);
 });
@@ -171,6 +231,7 @@ it('computes headline totals and apples-to-apples YTD YoY deltas for the current
             'distance_pct' => 50.0,
             'duration_pct' => 50.0,
             'elevation_pct' => 50.0,
+            'calories_pct' => 100.0,
             'activities_pct' => 100.0,
         ]);
 
@@ -187,6 +248,7 @@ it('computes headline totals and apples-to-apples YTD YoY deltas for the current
             'distance_pct' => 100.0,
             'duration_pct' => 100.0,
             'elevation_pct' => 100.0,
+            'calories_pct' => 106.7,
             'activities_pct' => 100.0,
         ]);
 });
@@ -389,8 +451,12 @@ it('identifies best efforts, all-time PRs, matched routes, and segment PRs for t
         ->and($milestones['best_efforts'][0]['distance_key'])->toBe('5k')
         ->and($milestones['best_efforts'][0]['is_all_time_pr'])->toBeTrue()
         ->and($milestones['best_efforts'][0]['elapsed_seconds'])->toBe(1180.0)
+        ->and($milestones['best_efforts'][0]['previous_best_seconds'])->toBe(1250.0)
+        ->and($milestones['best_efforts'][0]['improvement_seconds'])->toBe(70.0)
         ->and($milestones['best_efforts'][1]['distance_key'])->toBe('10k')
         ->and($milestones['best_efforts'][1]['is_all_time_pr'])->toBeFalse()
+        ->and($milestones['best_efforts'][1]['previous_best_seconds'])->toBe(2400.0)
+        ->and($milestones['best_efforts'][1]['improvement_seconds'])->toBeNull()
         ->and($milestones['matched_routes_completed'])->toBe(1)
         ->and($milestones['most_repeated_route']['id'])->toBe($cluster->id)
         ->and($milestones['most_repeated_route']['visits_in_year'])->toBe(2)
@@ -733,4 +799,410 @@ it('scopes annual health highlights strictly through HealthSourceRegistry primar
         'peak_vo2_max_sport' => 'running',
         'peak_vo2_max_date' => '2026-04-10',
     ]);
+});
+
+it('computes sport YTD YoY deltas, altitude peaks including sea-level, monthly active days, and ISO-aligned weekly progression', function () {
+    Activity::factory()->create([
+        'name' => 'Jan Opening Run',
+        'sport_category' => 'running',
+        'started_at_local' => CarbonImmutable::parse('2026-01-03 07:00:00'),
+        'distance_meters' => 12000.0,
+        'duration_seconds' => 3600.0,
+        'elevation_gain' => 100.0,
+        'max_elevation' => 240.0,
+        'tss' => null,
+        'training_load' => 80.0,
+    ]);
+    Activity::factory()->create([
+        'name' => 'Jan Evening Shakeout',
+        'sport_category' => 'running',
+        'started_at_local' => CarbonImmutable::parse('2026-01-03 18:00:00'),
+        'distance_meters' => 8000.0,
+        'duration_seconds' => 2400.0,
+        'elevation_gain' => 50.0,
+        'max_elevation' => 180.0,
+        'tss' => null,
+        'training_load' => 40.0,
+    ]);
+    $alpineHike = Activity::factory()->hiking()->create([
+        'name' => 'Alpine Pass',
+        'started_at_local' => CarbonImmutable::parse('2026-02-15 09:00:00'),
+        'distance_meters' => 15000.0,
+        'duration_seconds' => 14400.0,
+        'elevation_gain' => 1100.0,
+        'max_elevation' => 2145.6,
+        'calories' => 2450,
+        'tss' => null,
+        'training_load' => 160.0,
+    ]);
+
+    Activity::factory()->create([
+        'sport_category' => 'running',
+        'started_at_local' => CarbonImmutable::parse('2025-01-04 07:00:00'),
+        'distance_meters' => 10000.0,
+        'duration_seconds' => 3000.0,
+        'elevation_gain' => 80.0,
+        'calories' => 700,
+        'tss' => null,
+        'training_load' => 65.0,
+    ]);
+
+    // After 2025 YTD cutoff: excluded from 2026 sport YoY, included in full-year weekly overlay
+    Activity::factory()->create([
+        'sport_category' => 'running',
+        'started_at_local' => CarbonImmutable::parse('2025-12-28 08:00:00'),
+        'distance_meters' => 25000.0,
+        'duration_seconds' => 7500.0,
+        'elevation_gain' => 320.0,
+        'tss' => null,
+        'training_load' => 150.0,
+    ]);
+
+    // Leap year 2024 activity with below-sea-level max_elevation
+    $basinRun = Activity::factory()->create([
+        'started_at_local' => CarbonImmutable::parse('2024-02-29 07:30:00'),
+        'distance_meters' => 5000.0,
+        'duration_seconds' => 1500.0,
+        'max_elevation' => -45.5,
+    ]);
+
+    $service = app(AnnualRecapService::class);
+    $recap2026 = $service->build(2026);
+
+    $byKey = collect($recap2026['sport_breakdown'])->keyBy('key');
+    expect($byKey['running']['avg_duration_seconds'])->toBe(3000.0)
+        ->and($byKey['running']['yoy_distance_pct'])->toBe(100.0)
+        ->and($byKey['running']['yoy_duration_pct'])->toBe(100.0)
+        ->and($byKey['hiking']['avg_duration_seconds'])->toBe(14400.0)
+        ->and($byKey['hiking']['yoy_distance_pct'])->toBeNull()
+        ->and($byKey['hiking']['yoy_duration_pct'])->toBeNull()
+        ->and($recap2026['peaks']['highest_altitude_activity']['id'])->toBe($alpineHike->id)
+        ->and($recap2026['peaks']['highest_altitude_activity']['max_elevation'])->toBe(2145.6)
+        ->and($recap2026['peaks']['most_calories_activity']['id'])->toBe($alpineHike->id)
+        ->and($recap2026['peaks']['most_calories_activity']['calories'])->toBe(2450)
+        ->and($recap2026['monthly'][0])->toMatchArray([
+            'month' => 1,
+            'activities' => 2,
+            'active_days' => 1,
+            'days_in_month' => 31,
+            'distance_meters' => 20000.0,
+        ])
+        ->and($recap2026['monthly'][1]['days_in_month'])->toBe(28)
+        ->and($recap2026['weekly'][0])->toMatchArray([
+            'week_index' => 1,
+            'week_start' => '2026-01-01',
+            'week_end' => '2026-01-04',
+            'activities' => 2,
+            'distance_meters' => 20000.0,
+            'prev_distance_meters' => 10000.0,
+            'is_future' => false,
+        ])
+        ->and($recap2026['peaks']['biggest_week']['week_start'])->toBe('2026-01-01')
+        ->and($recap2026['peaks']['biggest_week']['distance_meters'])->toBe(20000.0)
+        ->and($recap2026['weekly'][51]['prev_distance_meters'])->toBe(25000.0)
+        ->and($recap2026['weekly'][52]['is_future'])->toBeTrue();
+
+    $recap2024 = $service->build(2024);
+    expect($recap2024['monthly'][1]['days_in_month'])->toBe(29)
+        ->and($recap2024['weekly'][count($recap2024['weekly']) - 1]['is_future'])->toBeFalse()
+        ->and($recap2024['peaks']['highest_altitude_activity']['id'])->toBe($basinRun->id)
+        ->and($recap2024['peaks']['highest_altitude_activity']['max_elevation'])->toBe(-45.5);
+});
+
+it('builds quarterly chapters, rhythm distributions, places with numeric names, capped lifetime totals, and cycling-only kWh', function () {
+    Activity::factory()->roadBiking()->create([
+        'started_at_local' => CarbonImmutable::parse('2025-08-10 08:00:00'),
+        'distance_meters' => 50000.0,
+        'duration_seconds' => 7200.0,
+        'elevation_gain' => 600.0,
+        'location_name' => 'Old Year Town',
+    ]);
+
+    // Excluded and future-dated activities must be ignored by lifetime totals
+    Activity::factory()->excluded()->create([
+        'started_at_local' => CarbonImmutable::parse('2023-05-01 07:00:00'),
+        'distance_meters' => 99999.0,
+        'duration_seconds' => 9999.0,
+    ]);
+    Activity::factory()->create([
+        'started_at_local' => CarbonImmutable::parse('2026-09-01 07:00:00'),
+        'distance_meters' => 77777.0,
+        'duration_seconds' => 7777.0,
+    ]);
+
+    Activity::factory()->create([
+        'sport_category' => 'running',
+        'is_indoor' => false,
+        'started_at_local' => CarbonImmutable::parse('2026-01-12 06:15:00'),
+        'distance_meters' => 10000.0,
+        'duration_seconds' => 1200.0,
+        'elevation_gain' => 100.0,
+        'avg_hr' => 150,
+        'total_work' => null,
+        'location_name' => '  Queenstown  ',
+    ]);
+    Activity::factory()->roadBiking()->indoor()->create([
+        'started_at_local' => CarbonImmutable::parse('2026-02-14 19:30:00'),
+        'distance_meters' => 32195.0,
+        'duration_seconds' => 3600.0,
+        'elevation_gain' => 300.0,
+        'avg_hr' => 160,
+        'total_work' => 3600000.0,
+        'location_name' => 'queenstown',
+    ]);
+
+    // Non-cycling total_work must NOT count toward cycling_kwh; numeric location stays string
+    Activity::factory()->hiking()->create([
+        'is_indoor' => false,
+        'started_at_local' => CarbonImmutable::parse('2026-04-06 08:00:00'),
+        'distance_meters' => 20000.0,
+        'duration_seconds' => 6000.0,
+        'elevation_gain' => 8448.86,
+        'avg_hr' => null,
+        'total_work' => 1800.0,
+        'location_name' => '123',
+    ]);
+    Activity::factory()->create([
+        'sport_category' => 'running',
+        'is_indoor' => false,
+        'started_at_local' => CarbonImmutable::parse('2026-05-09 01:30:00'),
+        'distance_meters' => 22195.0,
+        'duration_seconds' => 2400.0,
+        'elevation_gain' => 0.0,
+        'avg_hr' => 140,
+        'total_work' => null,
+        'location_name' => '   ',
+    ]);
+
+    $payload = app(AnnualRecapService::class)->build(2026);
+
+    expect($payload['chapters'])->toHaveCount(4)
+        ->and($payload['chapters'][0])->toMatchArray([
+            'quarter' => 1,
+            'label' => 'Q1',
+            'activities' => 2,
+            'top_sport_label' => 'Cycling',
+            'top_sport_share_pct' => 75.0,
+        ])
+        ->and($payload['chapters'][1]['top_sport_label'])->toBe('Hiking')
+        ->and($payload['chapters'][2]['activities'])->toBe(0)
+        ->and($payload['chapters'][2]['top_sport_label'])->toBeNull();
+
+    // 01:30 run must not count as early_sessions_count (04:00-07:00)
+    $rhythm = $payload['rhythm'];
+    expect($rhythm['hourly'][6]['count'])->toBe(1)
+        ->and($rhythm['hourly'][19]['count'])->toBe(1)
+        ->and($rhythm['weekdays'][0]['count'])->toBe(2)
+        ->and($rhythm['weekdays'][5]['count'])->toBe(2)
+        ->and(collect($rhythm['duration_buckets'])->pluck('count', 'key')->all())->toBe([
+            'under_30m' => 1,
+            '30_45m' => 1,
+            '45_60m' => 0,
+            '60_90m' => 1,
+            '90m_plus' => 1,
+        ])
+        ->and($rhythm['median_duration_seconds'])->toBe(3000.0)
+        ->and($rhythm['avg_duration_seconds'])->toBe(3300.0)
+        ->and($rhythm['early_sessions_count'])->toBe(1)
+        ->and($rhythm['evening_sessions_count'])->toBe(1)
+        ->and($rhythm['outdoor_count'])->toBe(3)
+        ->and($rhythm['indoor_count'])->toBe(1)
+        ->and($rhythm['outdoor_pct'])->toBe(75.0);
+
+    expect($payload['places']['total_places'])->toBe(2)
+        ->and($payload['places']['top_places'][0])->toMatchArray([
+            'name' => 'Queenstown',
+            'count' => 2,
+            'distance_meters' => 42195.0,
+            'first_month' => 'Jan',
+            'last_month' => 'Feb',
+            'months_count' => 2,
+        ])
+        ->and($payload['places']['top_places'][1]['name'])->toBe('123');
+
+    expect($payload['lifetime'])->toBe([
+        'years_active' => 2,
+        'first_year' => 2025,
+        'activities' => 5,
+        'distance_meters' => 134390.0,
+        'duration_seconds' => 20400.0,
+        'sports_count' => 3,
+    ]);
+
+    expect($payload['insights'])->toBe([
+        'days_in_motion' => 0.2,
+        'everests_climbed' => 1.0,
+        'marathons_covered' => 2.0,
+        'total_heartbeats' => 18200,
+        'cycling_kwh' => 1.0,
+        'weeks_elapsed' => 23.71,
+        'days_in_scope' => 166,
+        'active_day_pct' => 2.4,
+    ]);
+});
+
+it('assigns deterministic personas and excludes post-midnight starts from dawn_chaser', function () {
+    for ($i = 1; $i <= 5; $i++) {
+        Activity::factory()->create([
+            'sport_category' => 'running',
+            'started_at_local' => CarbonImmutable::parse(sprintf('2026-01-%02d 01:00:00', $i * 2)),
+            'distance_meters' => 8000.0,
+            'duration_seconds' => 2400.0,
+            'elevation_gain' => 40.0,
+        ]);
+    }
+
+    $midnightPayload = app(AnnualRecapService::class)->build(2026);
+    expect($midnightPayload['persona']['key'])->toBe('dedicated');
+
+    Activity::query()->delete();
+
+    for ($i = 1; $i <= 5; $i++) {
+        Activity::factory()->create([
+            'sport_category' => 'running',
+            'started_at_local' => CarbonImmutable::parse(sprintf('2026-01-%02d 06:00:00', $i * 2)),
+            'distance_meters' => 8000.0,
+            'duration_seconds' => 2400.0,
+            'elevation_gain' => 40.0,
+        ]);
+    }
+
+    $dawnPayload = app(AnnualRecapService::class)->build(2026);
+    expect($dawnPayload['persona']['key'])->toBe('dawn_chaser')
+        ->and($dawnPayload['persona']['stat_value'])->toBe('100%');
+
+    Activity::factory()->hiking()->create([
+        'started_at_local' => CarbonImmutable::parse('2026-03-01 09:00:00'),
+        'distance_meters' => 20000.0,
+        'duration_seconds' => 10000.0,
+        'elevation_gain' => 26000.0,
+    ]);
+
+    $ascenderPayload = app(AnnualRecapService::class)->build(2026);
+    expect($ascenderPayload['persona']['key'])->toBe('ascender')
+        ->and($ascenderPayload['persona']['stat_label'])->toBe('Everests climbed');
+});
+
+it('computes recovery insights scoped by HealthSourceRegistry including Dec 31 lookback, zero values, and stage coverage', function () {
+    app(HealthSourceRegistry::class)->saveConfig([
+        'sleep' => 'garmin_personal',
+        'daily_metrics' => 'garmin_personal',
+        'hrv' => 'garmin_personal',
+        'vo2_max' => 'garmin_personal',
+    ]);
+
+    // Dec 31 late workout classifies Jan 1 sleep as a late-workout training night
+    Activity::factory()->create(['started_at_local' => CarbonImmutable::parse('2025-12-31 20:00:00')]);
+    foreach (['2026-03-01 20:00:00', '2026-03-03 19:30:00'] as $dt) {
+        Activity::factory()->create(['started_at_local' => CarbonImmutable::parse($dt)]);
+    }
+    Activity::factory()->create(['started_at_local' => CarbonImmutable::parse('2026-03-07 08:00:00')]);
+
+    $sleepRows = [
+        ['2026-01-01', 21600, null, null, null, 70, '2025-12-31 23:30:00', '2026-01-01 06:30:00'],
+        ['2026-03-02', 21600, 3600, 14400, 3600, 72, '2026-03-02 00:30:00', '2026-03-02 07:30:00'],
+        ['2026-03-04', 21600, 3600, 14400, 3600, 74, '2026-03-03 23:30:00', '2026-03-04 06:30:00'],
+        ['2026-03-08', 28800, 7200, 14400, 7200, 88, '2026-03-08 00:30:00', '2026-03-08 07:30:00'],
+        ['2026-03-10', 28800, 7200, 14400, 7200, 90, '2026-03-09 23:30:00', '2026-03-10 06:30:00'],
+        ['2026-03-12', 36000, 7200, 21600, 7200, 94, '2026-03-12 00:30:00', '2026-03-12 07:30:00'],
+    ];
+
+    foreach ($sleepRows as [$date, $secs, $deep, $light, $rem, $score, $start, $end]) {
+        SleepRecord::factory()->create([
+            'provider' => 'garmin_personal',
+            'calendar_date' => $date,
+            'sleep_seconds' => $secs,
+            'deep_seconds' => $deep,
+            'light_seconds' => $light,
+            'rem_seconds' => $rem,
+            'sleep_score' => $score,
+            'sleep_start_local' => CarbonImmutable::parse($start),
+            'sleep_end_local' => CarbonImmutable::parse($end),
+        ]);
+    }
+
+    // Secondary provider sleep record must be excluded
+    SleepRecord::factory()->create([
+        'provider' => 'apple_health',
+        'calendar_date' => '2026-03-15',
+        'sleep_seconds' => 50000,
+        'sleep_score' => 99,
+    ]);
+
+    // Includes a valid 0-step day (missed goal), 0 stress, and negative body_battery_sleep
+    $dailyRows = [
+        ['2026-03-01', 0, 10000, 0, 90, 20, 60, -10],
+        ['2026-03-02', 9000, 10000, 30, 80, 10, 70, 40],
+        ['2026-03-03', 12000, 10000, 20, 85, 15, 65, 30],
+        ['2026-03-04', 18000, 10000, 30, 95, 25, 55, 60],
+    ];
+
+    foreach ($dailyRows as [$date, $steps, $goal, $stress, $bbHigh, $bbLow, $bbDrain, $bbSleep]) {
+        DailyMetric::factory()->create([
+            'provider' => 'garmin_personal',
+            'calendar_date' => $date,
+            'steps' => $steps,
+            'step_goal' => $goal,
+            'avg_stress' => $stress,
+            'body_battery_high' => $bbHigh,
+            'body_battery_low' => $bbLow,
+            'body_battery_drained' => $bbDrain,
+            'body_battery_sleep' => $bbSleep,
+        ]);
+    }
+
+    DailyMetric::factory()->create([
+        'provider' => 'apple_health',
+        'calendar_date' => '2026-03-05',
+        'steps' => 99999,
+        'step_goal' => 10000,
+        'avg_stress' => 99,
+        'body_battery_high' => 100,
+    ]);
+
+    $recovery = app(AnnualRecapService::class)->build(2026)['recovery'];
+
+    expect($recovery['has_data'])->toBeTrue()
+        ->and($recovery['usual_bedtime'])->toBe('00:00')
+        ->and($recovery['usual_wake_time'])->toBe('07:00')
+        ->and($recovery['longest_sleep_hours'])->toBe(10.0)
+        ->and($recovery['longest_sleep_date'])->toBe('2026-03-12')
+        ->and($recovery['nights_over_7h_pct'])->toBe(50.0)
+        ->and($recovery['monthly_sleep'][0])->toMatchArray([
+            'month' => 1,
+            'nights' => 1,
+            'stage_nights' => 0,
+            'avg_hours' => 6.0,
+            'deep_hours' => null,
+        ])
+        ->and($recovery['monthly_sleep'][2])->toMatchArray([
+            'month' => 3,
+            'nights' => 5,
+            'stage_nights' => 5,
+            'avg_hours' => 7.6,
+            'deep_hours' => 1.6,
+            'light_hours' => 4.4,
+            'rem_hours' => 1.6,
+        ])
+        ->and($recovery['body_battery'])->toBe([
+            'avg_peak' => 87.5,
+            'avg_low' => 17.5,
+            'avg_drain' => 62.5,
+            'avg_sleep_charge' => 30.0,
+            'sample_days' => 4,
+        ])
+        ->and($recovery['avg_stress'])->toBe(20.0)
+        ->and($recovery['steps'])->toBe([
+            'goal_tracked_days' => 4,
+            'goal_hit_pct' => 50.0,
+            'biggest_day_steps' => 18000,
+            'biggest_day_date' => '2026-03-04',
+            'tier_under_8k_pct' => 25.0,
+            'tier_8k_10k_pct' => 25.0,
+            'tier_10k_15k_pct' => 25.0,
+            'tier_15k_plus_pct' => 25.0,
+        ])
+        ->and($recovery['sleep_after_late_workout_diff_minutes'])->toBe(-160)
+        ->and($recovery['training_day_avg_sleep_hours'])->toBe(6.5)
+        ->and($recovery['rest_day_avg_sleep_hours'])->toBe(9.0);
 });

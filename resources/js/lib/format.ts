@@ -122,6 +122,24 @@ export function formatDurationHuman(
     return `${minutes}m`;
 }
 
+export function formatHoursCompact(seconds: number | null | undefined): string {
+    if (!isFiniteNumber(seconds) || seconds <= 0) {
+        return '0h';
+    }
+
+    const hours = seconds / 3600;
+
+    if (hours >= 10) {
+        return `${formatNumber(Math.round(hours), 0)}h`;
+    }
+
+    if (hours >= 1) {
+        return `${formatNumber(hours, 1)}h`;
+    }
+
+    return `${Math.max(1, Math.round(seconds / 60))}m`;
+}
+
 export function formatDuration(seconds: number | null | undefined): string {
     return formatDurationClock(seconds);
 }

@@ -458,6 +458,18 @@ class Activity extends Model
     }
 
     /**
+     * Normalize stored work to kilojoules (legacy FIT records may store joules >= 10,000).
+     */
+    public static function normalizeWorkKj(?float $rawWork): ?float
+    {
+        if ($rawWork === null || $rawWork <= 0.0) {
+            return null;
+        }
+
+        return $rawWork >= 10000.0 ? ($rawWork / 1000.0) : $rawWork;
+    }
+
+    /**
      * Resolve route bindings including excluded activities so users can inspect and restore them.
      *
      * @param  mixed  $value

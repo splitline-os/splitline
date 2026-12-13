@@ -19,8 +19,17 @@ import {
 import { toast } from 'vue-sonner';
 import { useBodyScrollLock } from '@/composables/useBodyScrollLock';
 import { formatDurationClock, formatNumber } from '@/lib/format';
-import { haversineMeters, projectCoordinatesToSvg } from '@/lib/geo';
+import {
+    haversineMeters,
+    projectCoordinatesToSvg,
+    trimPolylineByMeters,
+} from '@/lib/geo';
 import { useSports } from '@/lib/sports';
+import {
+    downloadBlob,
+    rasterizeSvgToPngBlob,
+    serializeSvgElement,
+} from '@/lib/svgExport';
 import { useUnits } from '@/lib/units';
 
 export interface ShareCardActivity {
@@ -407,84 +416,6 @@ const statTiles = computed<StatTile[]>(() => {
     return tiles.slice(0, 4);
 });
 
-function trimPolylineByMeters(
-    points: [number, number][],
-    trimMeters: number,
-): [number, number][] {
-    if (points.length < 4) {
-        return points;
-    }
-
-    const cumulative: number[] = [0];
-
-    for (let i = 1; i < points.length; i++) {
-        cumulative.push(
-            cumulative[i - 1] +
-                haversineMeters(
-                    points[i - 1][0],
-                    points[i - 1][1],
-                    points[i][0],
-                    points[i][1],
-                ),
-        );
-    }
-
-    const total = cumulative[cumulative.length - 1];
-
-    if (total <= 0) {
-        return points;
-    }
-
-    const effectiveTrim = total > trimMeters * 2.2 ? trimMeters : total * 0.2;
-    const startDist = effectiveTrim;
-    const endDist = total - effectiveTrim;
-
-    if (endDist <= startDist) {
-        return points;
-    }
-
-    const trimmed: [number, number][] = [];
-
-    for (let i = 0; i < points.length - 1; i++) {
-        const d0 = cumulative[i];
-        const d1 = cumulative[i + 1];
-        const segLen = d1 - d0;
-
-        if (d1 < startDist) {
-            continue;
-        }
-
-        if (d0 > endDist) {
-            break;
-        }
-
-        if (d0 < startDist && d1 >= startDist && segLen > 0) {
-            const t = (startDist - d0) / segLen;
-            trimmed.push([
-                points[i][0] + (points[i + 1][0] - points[i][0]) * t,
-                points[i][1] + (points[i + 1][1] - points[i][1]) * t,
-            ]);
-        } else if (d0 >= startDist && d0 <= endDist) {
-            trimmed.push(points[i]);
-        }
-
-        if (d0 <= endDist && d1 > endDist && segLen > 0) {
-            const t = (endDist - d0) / segLen;
-            trimmed.push([
-                points[i][0] + (points[i + 1][0] - points[i][0]) * t,
-                points[i][1] + (points[i + 1][1] - points[i][1]) * t,
-            ]);
-            break;
-        }
-    }
-
-    if (cumulative[points.length - 1] <= endDist) {
-        trimmed.push(points[points.length - 1]);
-    }
-
-    return trimmed.length >= 2 ? trimmed : points;
-}
-
 const rawValidPolyline = computed<[number, number][]>(() =>
     (props.polyline ?? []).filter(
         (pt): pt is [number, number] =>
@@ -770,38 +701,11 @@ const filenameSlug = computed<string>(() => {
     return `splitline-${cleanName || 'activity'}${datePart ? `-${datePart}` : ''}`;
 });
 
-function serializeCardSvg(): string | null {
-    const el = svgRef.value;
-
-    if (!el) {
-        return null;
-    }
-
-    const clone = el.cloneNode(true) as SVGSVGElement;
-    clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-    clone.setAttribute('width', String(cardWidth.value));
-    clone.setAttribute('height', String(cardHeight.value));
-    clone.removeAttribute('class');
-
-    const serializer = new XMLSerializer();
-
-    return `<?xml version="1.0" encoding="UTF-8"?>\n${serializer.serializeToString(clone)}`;
-}
-
-function triggerBlobDownload(blob: Blob, filename: string): void {
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = filename;
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    // Revoke after the click has been dispatched so the download can start.
-    setTimeout(() => URL.revokeObjectURL(url), 0);
-}
-
 function downloadSvg(): void {
-    const markup = serializeCardSvg();
+    const width = cardWidth.value;
+    const height = cardHeight.value;
+    const filename = `${filenameSlug.value}.svg`;
+    const markup = serializeSvgElement(svgRef.value, width, height);
 
     if (!markup) {
         toast.error('Could not serialize SVG card.');
@@ -812,7 +716,7 @@ function downloadSvg(): void {
     const blob = new Blob([markup], {
         type: 'image/svg+xml;charset=utf-8',
     });
-    triggerBlobDownload(blob, `${filenameSlug.value}.svg`);
+    downloadBlob(blob, filename);
     toast.success('Downloaded SVG activity card');
 }
 
@@ -821,7 +725,10 @@ async function downloadPng(): Promise<void> {
         return;
     }
 
-    const markup = serializeCardSvg();
+    const width = cardWidth.value;
+    const height = cardHeight.value;
+    const filename = `${filenameSlug.value}.png`;
+    const markup = serializeSvgElement(svgRef.value, width, height);
 
     if (!markup) {
         toast.error('Could not serialize card for PNG export.');
@@ -832,49 +739,9 @@ async function downloadPng(): Promise<void> {
     isExportingPng.value = true;
 
     try {
-        const svgBlob = new Blob([markup], {
-            type: 'image/svg+xml;charset=utf-8',
-        });
-        const svgUrl = URL.createObjectURL(svgBlob);
-
-        try {
-            const img = await new Promise<HTMLImageElement>(
-                (resolve, reject) => {
-                    const image = new Image();
-                    image.onload = () => resolve(image);
-                    image.onerror = () =>
-                        reject(new Error('Failed to decode SVG image'));
-                    image.src = svgUrl;
-                },
-            );
-
-            const scale = 2;
-            const canvas = document.createElement('canvas');
-            canvas.width = cardWidth.value * scale;
-            canvas.height = cardHeight.value * scale;
-
-            const ctx = canvas.getContext('2d');
-
-            if (!ctx) {
-                throw new Error('Canvas 2D context unavailable');
-            }
-
-            ctx.clearRect(0, 0, canvas.width, canvas.height);
-            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-
-            const pngBlob = await new Promise<Blob | null>((resolve) => {
-                canvas.toBlob((res) => resolve(res), 'image/png');
-            });
-
-            if (!pngBlob) {
-                throw new Error('Canvas PNG export failed');
-            }
-
-            triggerBlobDownload(pngBlob, `${filenameSlug.value}.png`);
-            toast.success('Downloaded 2× PNG activity card');
-        } finally {
-            URL.revokeObjectURL(svgUrl);
-        }
+        const pngBlob = await rasterizeSvgToPngBlob(markup, width, height, 2);
+        downloadBlob(pngBlob, filename);
+        toast.success('Downloaded 2× PNG activity card');
     } catch {
         toast.error('Could not export PNG activity card.');
     } finally {
