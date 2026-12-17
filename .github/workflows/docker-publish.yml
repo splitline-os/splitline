@@ -118,6 +118,7 @@ jobs:
         with:
           context: .
           file: ./deploy/docker/Dockerfile
+          pull: true
           platforms: ${{ startsWith(github.ref, 'refs/tags/v') && 'linux/amd64,linux/arm64' || 'linux/amd64' }}
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
