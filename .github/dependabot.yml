@@ -34,3 +34,13 @@ updates:
         update-types:
           - "minor"
           - "patch"
+
+  # No cooldown so upstream PHP/Node security base-image updates open promptly.
+  - package-ecosystem: "docker"
+    directory: "/deploy/docker"
+    schedule:
+      interval: "daily"
+    groups:
+      docker:
+        patterns:
+          - "*"
