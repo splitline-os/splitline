@@ -247,7 +247,7 @@ const utcDayMonthFormatter = new Intl.DateTimeFormat('en-GB', {
 
 const utcMonthYearFormatter = new Intl.DateTimeFormat('en-GB', {
     month: 'short',
-    year: '2-digit',
+    year: 'numeric',
     timeZone: 'UTC',
 });
 
@@ -280,22 +280,160 @@ function pickPointTimestamp(
     return parseCalendarDateUtc(point.date ?? point.calendar_date ?? null);
 }
 
-function formatTimeAxisTick(value: number, spanDays: number): string {
-    const date = new Date(value);
+const UTC_MONTH_ABBR = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+] as const;
 
-    if (spanDays <= 100) {
-        return utcDayMonthFormatter.format(date);
+function buildTimeAxisTicks(
+    startMs: number,
+    endMs: number,
+): {
+    customValues: number[];
+    formatter: (value: number) => string;
+} {
+    const spanDays = Math.max(0, Math.round((endMs - startMs) / DAY_MS));
+    const values: number[] = [];
+    let mode: 'day' | 'month' | 'year' = 'day';
+
+    if (spanDays <= 7) {
+        mode = 'day';
+
+        for (let day = 0; day <= spanDays; day++) {
+            values.push(startMs + day * DAY_MS);
+        }
+    } else if (spanDays <= 145) {
+        mode = 'day';
+        const candidates = [2, 3, 4, 5, 7, 10, 14, 21, 28];
+        let stepDays = candidates[candidates.length - 1];
+
+        for (const step of candidates) {
+            if (Math.floor(spanDays / step) + 1 <= 7) {
+                stepDays = step;
+                break;
+            }
+        }
+
+        const count = Math.floor(spanDays / stepDays) + 1;
+        const usedSpan = (count - 1) * stepDays;
+        const leftPadDays = Math.floor((spanDays - usedSpan) / 2);
+
+        for (let idx = 0; idx < count; idx++) {
+            values.push(startMs + (leftPadDays + idx * stepDays) * DAY_MS);
+        }
+    } else if (spanDays <= 1200) {
+        mode = 'month';
+        const startDate = new Date(startMs);
+        const endDate = new Date(endMs);
+        const totalMonths =
+            (endDate.getUTCFullYear() - startDate.getUTCFullYear()) * 12 +
+            (endDate.getUTCMonth() - startDate.getUTCMonth());
+        const monthSteps = [1, 2, 3, 6];
+        let monthStep = 6;
+
+        for (const step of monthSteps) {
+            if (Math.ceil((totalMonths + 1) / step) <= 9) {
+                monthStep = step;
+                break;
+            }
+        }
+
+        const startYear = startDate.getUTCFullYear();
+        let monthOffset =
+            Math.floor(startDate.getUTCMonth() / monthStep) * monthStep;
+        let ts = Date.UTC(startYear, monthOffset, 1);
+
+        while (ts < startMs) {
+            monthOffset += monthStep;
+            ts = Date.UTC(startYear, monthOffset, 1);
+        }
+
+        while (ts <= endMs) {
+            values.push(ts);
+            monthOffset += monthStep;
+            ts = Date.UTC(startYear, monthOffset, 1);
+        }
+    } else {
+        mode = 'year';
+        const startYear = new Date(startMs).getUTCFullYear();
+        const endYear = new Date(endMs).getUTCFullYear();
+        const totalYears = endYear - startYear;
+        const yearSteps = [1, 2, 5, 10];
+        let yearStep = 10;
+
+        for (const step of yearSteps) {
+            if (Math.ceil((totalYears + 1) / step) <= 8) {
+                yearStep = step;
+                break;
+            }
+        }
+
+        let year = Math.ceil(startYear / yearStep) * yearStep;
+
+        while (Date.UTC(year, 0, 1) < startMs) {
+            year += yearStep;
+        }
+
+        while (Date.UTC(year, 0, 1) <= endMs) {
+            values.push(Date.UTC(year, 0, 1));
+            year += yearStep;
+        }
     }
 
-    if (spanDays <= 400) {
-        return utcMonthYearFormatter.format(date);
+    if (values.length === 0) {
+        values.push(startMs);
     }
 
-    if (date.getUTCMonth() === 0 && date.getUTCDate() === 1) {
-        return String(date.getUTCFullYear());
+    const labelByTimestamp = new Map<number, string>();
+    const years = new Set(values.map((ts) => new Date(ts).getUTCFullYear()));
+    const multiYear = years.size > 1;
+    let previousYear: number | null = null;
+
+    for (const ts of values) {
+        const date = new Date(ts);
+        const day = date.getUTCDate();
+        const month = UTC_MONTH_ABBR[date.getUTCMonth()];
+        const year = date.getUTCFullYear();
+        const yearChanged = previousYear !== null && year !== previousYear;
+        previousYear = year;
+
+        if (mode === 'year') {
+            labelByTimestamp.set(ts, String(year));
+        } else if (mode === 'month') {
+            if (date.getUTCMonth() === 0 && (multiYear || spanDays > 300)) {
+                labelByTimestamp.set(
+                    ts,
+                    spanDays > 460 ? String(year) : `${month} ${year}`,
+                );
+            } else if (yearChanged) {
+                labelByTimestamp.set(ts, `${month} ${year}`);
+            } else {
+                labelByTimestamp.set(ts, month);
+            }
+        } else {
+            labelByTimestamp.set(
+                ts,
+                yearChanged && spanDays > 7
+                    ? `${day} ${month} ${year}`
+                    : `${day} ${month}`,
+            );
+        }
     }
 
-    return utcMonthYearFormatter.format(date);
+    return {
+        customValues: values,
+        formatter: (value: number) => labelByTimestamp.get(value) ?? '',
+    };
 }
 
 function formatUtcDateWindow(startMs: number, endMs: number): string {
@@ -807,6 +945,10 @@ const chartOption = computed<EChartsOption>(() => {
           )
         : 28;
 
+    const timeAxisTicks = timeWindow
+        ? buildTimeAxisTicks(timeWindow.startMs, timeWindow.endMs)
+        : null;
+
     const baseXAxis = {
         type: 'time' as const,
         ...(timeWindow
@@ -816,13 +958,19 @@ const chartOption = computed<EChartsOption>(() => {
               }
             : {}),
         minInterval: DAY_MS,
-        splitNumber: spanDays <= 7 ? 7 : 6,
         axisLine: { lineStyle: { color: theme.gridLineColor.value } },
         axisTick: { show: false },
         axisLabel: {
             ...axisLabelStyle,
             hideOverlap: true,
-            formatter: (value: number) => formatTimeAxisTick(value, spanDays),
+            ...(timeAxisTicks
+                ? {
+                      customValues: timeAxisTicks.customValues,
+                      formatter: timeAxisTicks.formatter,
+                  }
+                : {
+                      formatter: '{d} {MMM}',
+                  }),
         },
     };
 
@@ -1948,13 +2096,26 @@ const chartOption = computed<EChartsOption>(() => {
                 }
 
                 const multiYear = years.size > 1;
+                let previousYear: number | null = null;
                 const categories = pts.map((p, idx) => {
                     const ts = timestamps[idx];
 
                     if (ts !== null) {
-                        return multiYear
-                            ? utcMonthYearFormatter.format(new Date(ts))
-                            : utcDayMonthFormatter.format(new Date(ts));
+                        const date = new Date(ts);
+                        const year = date.getUTCFullYear();
+                        const isNewYear =
+                            multiYear &&
+                            previousYear !== null &&
+                            year !== previousYear;
+                        previousYear = year;
+
+                        if (pts.length > 60) {
+                            return utcMonthYearFormatter.format(date);
+                        }
+
+                        return isNewYear
+                            ? utcFullDateFormatter.format(date)
+                            : utcDayMonthFormatter.format(date);
                     }
 
                     return String(p.date ?? '');
