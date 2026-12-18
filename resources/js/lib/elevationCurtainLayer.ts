@@ -589,7 +589,6 @@ export class ElevationCurtainLayer implements CustomLayerInterface {
     public readonly renderingMode = '3d' as const;
 
     private map: MapLibreMap | null = null;
-    private gl: WebGL2RenderingContext | null = null;
 
     private curtainProgram: WebGLProgram | null = null;
     private ribbonProgram: WebGLProgram | null = null;
@@ -786,7 +785,6 @@ export class ElevationCurtainLayer implements CustomLayerInterface {
 
     public onAdd(map: MapLibreMap, gl: WebGL2RenderingContext): void {
         this.map = map;
-        this.gl = gl;
 
         this.curtainProgram = createProgram(
             gl,
@@ -1291,7 +1289,6 @@ export class ElevationCurtainLayer implements CustomLayerInterface {
             this.arrowProgram = null;
         }
 
-        this.gl = null;
         this.map = null;
         this.lastTranslatedMatrix = null;
     }
