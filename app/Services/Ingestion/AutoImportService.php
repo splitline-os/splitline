@@ -746,6 +746,22 @@ class AutoImportService
             }
         }
 
+        if ($recentImports !== []) {
+            $existingIds = array_fill_keys(
+                Activity::withExcluded()
+                    ->whereIn('id', array_column($recentImports, 'activity_id'))
+                    ->pluck('id')
+                    ->map(intval(...))
+                    ->all(),
+                true,
+            );
+
+            $recentImports = array_values(array_filter(
+                $recentImports,
+                static fn (array $item): bool => isset($existingIds[$item['activity_id']]),
+            ));
+        }
+
         return [
             'ran_at' => $raw['ran_at'],
             'directory' => $raw['directory'],

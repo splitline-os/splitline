@@ -1,6 +1,13 @@
 <script setup lang="ts">
 import { router } from '@inertiajs/vue3';
-import { CloudSun, Ellipsis, EyeOff, RefreshCw, RotateCcw } from '@lucide/vue';
+import {
+    CloudSun,
+    Ellipsis,
+    EyeOff,
+    RefreshCw,
+    RotateCcw,
+    Trash2,
+} from '@lucide/vue';
 import { onBeforeUnmount, ref, watch } from 'vue';
 import {
     syncStreams as syncStreamsAction,
@@ -22,12 +29,14 @@ const props = withDefaults(
         hasWeather?: boolean;
         syncingWeather?: boolean;
         updatingExclusion?: boolean;
+        deleting?: boolean;
     }>(),
     {
         canSyncWeather: false,
         hasWeather: false,
         syncingWeather: false,
         updatingExclusion: false,
+        deleting: false,
     },
 );
 
@@ -35,6 +44,7 @@ const emit = defineEmits<{
     syncWeather: [];
     exclude: [];
     restore: [];
+    delete: [];
 }>();
 
 const isSyncingStreams = defineModel<boolean>('syncingStreams', {
@@ -322,20 +332,21 @@ defineExpose({
                 </button>
             </div>
 
-            <!-- Exclusion Action -->
+            <!-- Exclusion & Deletion Actions -->
             <div
-                :class="
+                :class="[
+                    'space-y-1',
                     ((disciplineOptions?.length ?? 0) > 0 ||
                         !activity.is_excluded ||
                         canSyncWeather) &&
-                    'border-t border-zinc-200/80 pt-2.5 dark:border-zinc-800/80'
-                "
+                        'border-t border-zinc-200/80 pt-2.5 dark:border-zinc-800/80',
+                ]"
             >
                 <button
                     v-if="!activity.is_excluded"
                     type="button"
-                    :disabled="updatingExclusion"
-                    class="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-mono text-xs font-medium text-rose-600 transition-colors hover:bg-rose-50 hover:text-rose-700 disabled:cursor-not-allowed disabled:opacity-60 dark:text-rose-400 dark:hover:bg-rose-500/10 dark:hover:text-rose-300"
+                    :disabled="updatingExclusion || deleting"
+                    class="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-mono text-xs font-medium text-amber-700 transition-colors hover:bg-amber-50 hover:text-amber-800 disabled:cursor-not-allowed disabled:opacity-60 dark:text-amber-400 dark:hover:bg-amber-500/10 dark:hover:text-amber-300"
                     @click="
                         closeMenu();
                         emit('exclude');
@@ -348,7 +359,7 @@ defineExpose({
                 <button
                     v-else
                     type="button"
-                    :disabled="updatingExclusion"
+                    :disabled="updatingExclusion || deleting"
                     class="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-mono text-xs font-medium text-emerald-700 transition-colors hover:bg-emerald-50 hover:text-emerald-800 disabled:cursor-not-allowed disabled:opacity-60 dark:text-emerald-400 dark:hover:bg-emerald-500/10 dark:hover:text-emerald-300"
                     @click="
                         closeMenu();
@@ -362,6 +373,21 @@ defineExpose({
                                 ? 'Restoring...'
                                 : 'Restore to stats'
                         }}
+                    </span>
+                </button>
+
+                <button
+                    type="button"
+                    :disabled="deleting || updatingExclusion"
+                    class="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 text-left font-mono text-xs font-medium text-rose-600 transition-colors hover:bg-rose-50 hover:text-rose-700 disabled:cursor-not-allowed disabled:opacity-60 dark:text-rose-400 dark:hover:bg-rose-500/10 dark:hover:text-rose-300"
+                    @click="
+                        closeMenu();
+                        emit('delete');
+                    "
+                >
+                    <Trash2 class="size-3.5" />
+                    <span>
+                        {{ deleting ? 'Deleting...' : 'Delete activity' }}
                     </span>
                 </button>
             </div>
