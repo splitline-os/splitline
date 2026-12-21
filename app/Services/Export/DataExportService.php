@@ -443,6 +443,14 @@ class DataExportService
     }
 
     /**
+     * Clear cached local archive count/size metrics after cached FIT/ZIP archives are added or removed.
+     */
+    public function forgetArchiveStatsCache(): void
+    {
+        Cache::forget(self::ARCHIVE_STATS_CACHE_KEY);
+    }
+
+    /**
      * Neutralize spreadsheet formula injection payloads while preserving pure negative numbers.
      */
     public function sanitizeCsvCell(mixed $value): string

@@ -42,6 +42,7 @@ Route::get('/activities/compare/candidates', [ActivityComparisonController::clas
     ])
     ->name('activities.compare.candidates');
 Route::get('/activities/{activity}', [ActivityController::class, 'show'])->name('activities.show');
+Route::delete('/activities/{activity}', [ActivityController::class, 'destroy'])->name('activities.destroy');
 Route::get('/activities/{activity}/export/gpx', [ExportController::class, 'activityGpx'])->name('activities.export.gpx');
 Route::get('/activities/{activity}/export/original', [ExportController::class, 'activityOriginal'])->name('activities.export.original');
 Route::patch('/activities/{activity}/discipline', [ActivityController::class, 'updateDiscipline'])->name('activities.discipline.update');

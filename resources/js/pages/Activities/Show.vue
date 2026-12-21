@@ -26,9 +26,11 @@ import {
     ref,
     watch,
 } from 'vue';
+import { toast } from 'vue-sonner';
 import InfoPopover from '@/components/InfoPopover.vue';
 import type { MetricGlossaryTopic } from '@/lib/metricGlossary';
 import {
+    destroy as destroyActivityAction,
     exclude as excludeActivityAction,
     restore as restoreActivityAction,
     syncWeather,
@@ -60,6 +62,7 @@ import ActivityStreamsPanel, {
 import ActivityWeatherCard from '@/components/activities/ActivityWeatherCard.vue';
 import ActivityWorkoutExecutionCard from '@/components/activities/ActivityWorkoutExecutionCard.vue';
 import ActivityZonesAndPower from '@/components/activities/ActivityZonesAndPower.vue';
+import DeleteActivityModal from '@/components/activities/DeleteActivityModal.vue';
 import ActivityMap from '@/components/maps/ActivityMap.vue';
 import { useBodyScrollLock } from '@/composables/useBodyScrollLock';
 import {
@@ -276,7 +279,9 @@ const isSyncingStreams = ref<boolean>(false);
 const isSyncingWeather = ref<boolean>(false);
 const isTogglingFavorite = ref<boolean>(false);
 const isUpdatingExclusion = ref<boolean>(false);
+const isDeletingActivity = ref<boolean>(false);
 const excludeModalOpen = ref<boolean>(false);
+const deleteModalOpen = ref<boolean>(false);
 const excludeModalPanelRef = ref<HTMLElement | null>(null);
 const excludeModalCloseRef = ref<HTMLButtonElement | null>(null);
 let excludeModalPreviousFocus: HTMLElement | null = null;
@@ -379,6 +384,7 @@ watch(
         splitsTab.value =
             (props.stream?.km_splits?.length ?? 0) > 0 ? 'splits' : 'laps';
         excludeModalOpen.value = false;
+        deleteModalOpen.value = false;
         shareModalOpen.value = false;
     },
 );
@@ -596,6 +602,24 @@ function restoreActivity(): void {
             },
         },
     );
+}
+
+function confirmDeleteActivity(): void {
+    if (isDeletingActivity.value) {
+        return;
+    }
+
+    router.delete(destroyActivityAction.url(props.activity.id), {
+        onStart: () => {
+            isDeletingActivity.value = true;
+        },
+        onError: () => {
+            toast.error('Failed to delete activity.');
+        },
+        onFinish: () => {
+            isDeletingActivity.value = false;
+        },
+    });
 }
 
 function formatPrimaryPaceOrSpeed(speedMps: number | null): string {
@@ -1851,9 +1875,11 @@ watch(tabs, (availableTabs) => {
                     :has-weather="weather !== null"
                     :syncing-weather="isSyncingWeather"
                     :updating-exclusion="isUpdatingExclusion"
+                    :deleting="isDeletingActivity"
                     @sync-weather="syncActivityWeather"
                     @exclude="excludeModalOpen = true"
                     @restore="restoreActivity"
+                    @delete="deleteModalOpen = true"
                 />
             </div>
         </header>
@@ -2613,5 +2639,16 @@ watch(tabs, (availableTabs) => {
                 </div>
             </div>
         </Teleport>
+
+        <!-- Permanent Delete Confirmation Modal -->
+        <DeleteActivityModal
+            :open="deleteModalOpen"
+            :activity-name="activity.name"
+            :is-excluded="activity.is_excluded"
+            :deleting="isDeletingActivity"
+            :on-restore-focus="() => headerActionsRef?.focusTrigger()"
+            @close="deleteModalOpen = false"
+            @confirm="confirmDeleteActivity"
+        />
     </div>
 </template>

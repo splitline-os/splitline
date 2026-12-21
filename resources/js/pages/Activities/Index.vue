@@ -15,11 +15,17 @@ import {
     Search,
     Star,
     Table,
+    Trash2,
     Trophy,
     X,
 } from '@lucide/vue';
 import { computed, ref, watch } from 'vue';
-import { restore as restoreActivityAction } from '@/actions/App/Http/Controllers/ActivityController';
+import { toast } from 'vue-sonner';
+import {
+    destroy as destroyActivityAction,
+    restore as restoreActivityAction,
+} from '@/actions/App/Http/Controllers/ActivityController';
+import DeleteActivityModal from '@/components/activities/DeleteActivityModal.vue';
 import DateRangeControl, {
     type DateRangePreset,
     type DateWindowMeta,
@@ -232,6 +238,12 @@ const {
 const selectedCompareIds = ref<number[]>([]);
 const selectedCompareNames = ref<Record<number, string>>({});
 const restoringActivityId = ref<number | null>(null);
+const pendingDeleteActivity = ref<{
+    id: number;
+    name: string;
+    isExcluded: boolean;
+} | null>(null);
+const isDeletingActivity = ref<boolean>(false);
 
 watch(
     () => props.activities.data,
@@ -554,7 +566,7 @@ function toggleExcluded(): void {
 }
 
 function restoreActivity(activityId: number): void {
-    if (restoringActivityId.value !== null) {
+    if (restoringActivityId.value !== null || isDeletingActivity.value) {
         return;
     }
 
@@ -571,6 +583,42 @@ function restoreActivity(activityId: number): void {
             },
         },
     );
+}
+
+function requestDeleteActivity(activity: ActivityListItem): void {
+    if (isDeletingActivity.value) {
+        return;
+    }
+
+    pendingDeleteActivity.value = {
+        id: activity.id,
+        name: activity.name,
+        isExcluded: Boolean(activity.is_excluded),
+    };
+}
+
+function confirmDeleteActivity(): void {
+    const target = pendingDeleteActivity.value;
+
+    if (!target || isDeletingActivity.value) {
+        return;
+    }
+
+    router.delete(destroyActivityAction.url(target.id), {
+        preserveScroll: true,
+        onStart: () => {
+            isDeletingActivity.value = true;
+        },
+        onSuccess: () => {
+            pendingDeleteActivity.value = null;
+        },
+        onError: () => {
+            toast.error('Failed to delete activity.');
+        },
+        onFinish: () => {
+            isDeletingActivity.value = false;
+        },
+    });
 }
 
 function setView(view: 'table' | 'calendar'): void {
@@ -1296,7 +1344,9 @@ const summaryKpis = computed<
                                                 v-if="activity.is_excluded"
                                                 type="button"
                                                 :disabled="
-                                                    restoringActivityId !== null
+                                                    restoringActivityId !==
+                                                        null ||
+                                                    isDeletingActivity
                                                 "
                                                 class="inline-flex cursor-pointer items-center gap-1 rounded border border-emerald-500/40 bg-emerald-500/10 px-1.5 py-0.5 font-mono text-[10px] leading-none font-medium text-emerald-700 transition-colors hover:bg-emerald-500/20 disabled:cursor-not-allowed disabled:opacity-60 dark:text-emerald-300"
                                                 @click="
@@ -1312,6 +1362,24 @@ const summaryKpis = computed<
                                                             : 'Restore'
                                                     }}
                                                 </span>
+                                            </button>
+                                            <button
+                                                v-if="activity.is_excluded"
+                                                type="button"
+                                                :disabled="
+                                                    restoringActivityId !==
+                                                        null ||
+                                                    isDeletingActivity
+                                                "
+                                                class="inline-flex cursor-pointer items-center gap-1 rounded border border-rose-500/40 bg-rose-500/10 px-1.5 py-0.5 font-mono text-[10px] leading-none font-medium text-rose-700 transition-colors hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-60 dark:text-rose-300"
+                                                @click="
+                                                    requestDeleteActivity(
+                                                        activity,
+                                                    )
+                                                "
+                                            >
+                                                <Trash2 class="size-2.5" />
+                                                <span>Delete</span>
                                             </button>
                                             <span
                                                 v-if="activity.is_indoor"
@@ -1758,5 +1826,15 @@ const summaryKpis = computed<
                 Clear
             </button>
         </div>
+
+        <!-- Permanent Delete Confirmation Modal -->
+        <DeleteActivityModal
+            :open="pendingDeleteActivity !== null"
+            :activity-name="pendingDeleteActivity?.name ?? ''"
+            :is-excluded="pendingDeleteActivity?.isExcluded ?? false"
+            :deleting="isDeletingActivity"
+            @close="pendingDeleteActivity = null"
+            @confirm="confirmDeleteActivity"
+        />
     </div>
 </template>

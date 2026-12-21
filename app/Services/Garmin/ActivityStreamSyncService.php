@@ -69,6 +69,54 @@ class ActivityStreamSyncService
     }
 
     /**
+     * Delete any locally cached FIT or ZIP archive belonging to the activity.
+     */
+    public function deleteLocalArchive(Activity $activity): bool
+    {
+        $disk = Storage::disk('local');
+        $deleted = false;
+
+        foreach ($this->candidateArchivePaths($activity) as $path) {
+            if ($disk->exists($path) && $disk->delete($path)) {
+                $deleted = true;
+            }
+        }
+
+        return $deleted;
+    }
+
+    /**
+     * Resolve all possible local-disk archive paths that could hold this activity's raw FIT/ZIP payload.
+     *
+     * @return list<string>
+     */
+    private function candidateArchivePaths(Activity $activity): array
+    {
+        $provider = $this->resolveProvider($activity);
+
+        if ($provider === GarminPersonalProvider::ID) {
+            $identifier = $activity->garmin_activity_id ?? $activity->external_id;
+
+            if ($identifier === null || (string) $identifier === '') {
+                return [];
+            }
+
+            return [self::ARCHIVE_DIRECTORY."/{$identifier}.zip"];
+        }
+
+        $identifier = $activity->external_id;
+
+        if ($identifier === null || $identifier === '') {
+            $identifier = (string) $activity->id;
+        }
+
+        return [
+            "{$provider}/fits/{$identifier}.zip",
+            "{$provider}/fits/{$identifier}.fit",
+        ];
+    }
+
+    /**
      * Download (or load cached), parse, and persist an activity's FIT telemetry stream and Best Efforts.
      *
      * @param  (callable(float, string): void)|null  $onRateLimitWait

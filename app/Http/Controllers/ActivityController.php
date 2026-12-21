@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Http\Requests\UpdateActivityDisciplineRequest;
 use App\Models\Activity;
+use App\Services\Activities\ActivityDeletionService;
 use App\Services\Activities\ActivityExclusionService;
 use App\Services\Activities\ActivityQueryService;
 use App\Services\Garmin\ActivityStreamSyncService;
@@ -160,5 +161,33 @@ class ActivityController extends Controller
         $this->flashToast('success', $message);
 
         return back()->with('status', $message);
+    }
+
+    public function destroy(Request $request, Activity $activity, ActivityDeletionService $deletions): RedirectResponse
+    {
+        $name = $activity->name;
+        $wasExcluded = $activity->isExcluded();
+
+        $deletions->delete($activity);
+
+        $message = "Activity \"{$name}\" deleted.";
+        $this->flashToast('success', $message);
+
+        $previousUrl = url()->previous();
+        $previousHost = parse_url($previousUrl, PHP_URL_HOST);
+        $previousPath = parse_url($previousUrl, PHP_URL_PATH);
+
+        if (
+            $previousPath === '/activities'
+            && ($previousHost === null || $previousHost === $request->getHost())
+        ) {
+            return back()->with('status', $message);
+        }
+
+        $routeParameters = $wasExcluded && Activity::onlyExcluded()->exists()
+            ? ['excluded' => 1]
+            : [];
+
+        return to_route('activities.index', $routeParameters)->with('status', $message);
     }
 }
