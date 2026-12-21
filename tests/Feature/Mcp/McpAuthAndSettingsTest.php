@@ -90,6 +90,22 @@ it('accepts a valid MCP_TOKEN env token on POST /mcp without CSRF token', functi
         ]);
 });
 
+it('advertises that excluded activities are omitted by default and best-effort tools accept include_excluded', function () {
+    config([
+        'splitline_mcp.enabled' => true,
+        'splitline_mcp.web_enabled' => true,
+        'splitline_mcp.token' => 'env-secret-token-1234',
+    ]);
+
+    $response = $this->withToken('env-secret-token-1234')
+        ->postJson('/mcp', mcpInitializePayload())
+        ->assertOk();
+
+    expect($response->json('result.instructions'))
+        ->toContain('Excluded activities are omitted by default')
+        ->toContain('include_excluded');
+});
+
 it('returns 405 Allow: POST for authenticated GET and DELETE on /mcp while unauthenticated requests get 401 with WWW-Authenticate', function () {
     config([
         'splitline_mcp.enabled' => true,
