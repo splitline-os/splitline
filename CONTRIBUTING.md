@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- **PHP 8.5+** with `pdo_sqlite`, `zip`, `curl`, `openssl`, `mbstring`, and `pcntl`
+- **PHP 8.6+** with `pdo_sqlite`, `zip`, `curl`, `openssl`, `mbstring`, and `pcntl`
 - **Composer 2**
 - **Node.js 26+** and **npm**
 - **SQLite 3**

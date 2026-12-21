@@ -4,7 +4,7 @@
 # Stage 1: Install production PHP dependencies & generate Wayfinder routes
 # Runs natively on $BUILDPLATFORM (zero QEMU overhead for multi-arch builds).
 # ------------------------------------------------------------------------------
-FROM --platform=$BUILDPLATFORM serversideup/php:8.5.14-cli AS wayfinder
+FROM --platform=$BUILDPLATFORM serversideup/php:8.6.1-cli AS wayfinder
 
 USER root
 ENV COMPOSER_ALLOW_SUPERUSER=1
@@ -64,7 +64,7 @@ RUN SKIP_WAYFINDER=true npm run build
 # ------------------------------------------------------------------------------
 # Stage 3: Final production runtime (Nginx + PHP-FPM + s6 queue & scheduler)
 # ------------------------------------------------------------------------------
-FROM serversideup/php:8.5.14-fpm-nginx-alpine AS runtime
+FROM serversideup/php:8.6.1-fpm-nginx-alpine AS runtime
 
 LABEL org.opencontainers.image.title="Splitline" \
       org.opencontainers.image.description="Local-first, self-hosted personal endurance and health telemetry platform." \
