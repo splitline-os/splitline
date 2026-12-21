@@ -12,6 +12,6 @@ Route::patch('/settings/segments', [SettingsController::class, 'updateSegments']
 Route::patch('/settings/mcp', [SettingsController::class, 'updateMcp'])->name('settings.mcp.update');
 Route::post('/settings/mcp/token', [SettingsController::class, 'rotateMcpToken'])->name('settings.mcp.token.rotate');
 Route::delete('/settings/mcp/token', [SettingsController::class, 'revokeMcpToken'])->name('settings.mcp.token.revoke');
-Route::post('/settings/auto-import/scan', [AutoImportController::class, 'scan'])->name('settings.auto-import.scan');
+Route::post('/settings/auto-import/scan', [AutoImportController::class, 'scan'])->middleware('throttle:web-sync')->name('settings.auto-import.scan');
 
 Route::redirect('/settings/appearance', '/settings')->name('appearance.edit');

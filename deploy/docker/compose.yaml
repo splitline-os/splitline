@@ -15,15 +15,14 @@ services:
         image: ghcr.io/splitline-os/splitline:latest
         container_name: splitline
         restart: unless-stopped
-        # Quick-start host binding (local/private network only).
-        # Behind a reverse proxy with forward-auth, isolate port 8080 so clients
-        # cannot bypass proxy authentication by connecting to the host directly:
-        #   - Host-local proxy (Caddy/Nginx on host): bind loopback only:
-        #       - '127.0.0.1:8080:8080'
-        #   - Containerized proxy on a shared internal Docker network: remove
-        #     `ports:` entirely and proxy to `http://splitline:8080`.
+        # Defaults to loopback only, so a reverse proxy on the same host
+        # (Caddy/Nginx) is the only way in and clients cannot bypass proxy
+        # authentication by connecting to the host directly. For direct LAN
+        # access without a proxy, change this to '8080:8080'. For a
+        # containerized proxy on a shared internal Docker network, remove
+        # `ports:` entirely and proxy to `http://splitline:8080`.
         ports:
-            - '8080:8080'
+            - '127.0.0.1:8080:8080'
         environment:
             # Core application settings
             APP_URL: ${APP_URL:-http://localhost:8080}

@@ -21,7 +21,6 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\RateLimiter as HttpRateLimiter;
 use Illuminate\Support\ServiceProvider;
-use Illuminate\Validation\Rules\Password;
 use Splitline\Core\Analytics\ActivityClassifier;
 use Splitline\Core\Contracts\CacheStore;
 use Splitline\Core\Contracts\HttpTransport;
@@ -147,6 +146,10 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinute($limit)->by((string) $request->ip());
         });
 
+        HttpRateLimiter::for('web-sync', static function (Request $request): Limit {
+            return Limit::perMinute(10)->by((string) $request->ip());
+        });
+
         $connection = (string) config('queue.default', 'database');
         $primaryQueue = trim((string) config("queue.connections.{$connection}.queue", 'default'));
         $queues = implode(',', array_values(array_unique([
@@ -156,7 +159,7 @@ class AppServiceProvider extends ServiceProvider
             GeocodeRouteClusterJob::QUEUE,
         ])));
 
-        DevCommands::artisan("queue:listen --queue={$queues} --tries=1 --timeout=0", 'queue');
+        DevCommands::artisan("queue:listen --queue={$queues} --tries=3 --timeout=0", 'queue');
     }
 
     /**
@@ -170,14 +173,5 @@ class AppServiceProvider extends ServiceProvider
             app()->isProduction(),
         );
 
-        Password::defaults(fn (): ?Password => app()->isProduction()
-            ? Password::min(12)
-                ->mixedCase()
-                ->letters()
-                ->numbers()
-                ->symbols()
-                ->uncompromised()
-            : null,
-        );
     }
 }

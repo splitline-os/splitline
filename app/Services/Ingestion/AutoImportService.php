@@ -94,6 +94,8 @@ class AutoImportService
 
     private const int MAX_RECENT_IMPORTS = 5;
 
+    public const int MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024;
+
     private const string GENERIC_IMPORT_ERROR = 'Unexpected error while importing this file. Check the application log for details.';
 
     /**
@@ -373,6 +375,17 @@ class AutoImportService
             $size = @filesize($file);
 
             if ($mtime === false || $size === false) {
+                continue;
+            }
+
+            if ($size > self::MAX_FILE_SIZE_BYTES) {
+                $errorMessage = 'File exceeds the 50 MB maximum size.';
+
+                $failed++;
+                $lastError = "{$filename}: {$errorMessage}";
+                $entries[] = ['filename' => $filename, 'status' => 'failed', 'message' => $errorMessage];
+                $this->recordOutcome($nextFileIndex, $canArchive, $directory, $file, $relativePath, 'failed', $mtime, $size, error: $errorMessage);
+
                 continue;
             }
 

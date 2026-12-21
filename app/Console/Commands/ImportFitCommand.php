@@ -16,6 +16,8 @@ use Throwable;
 
 class ImportFitCommand extends Command
 {
+    public const int MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024;
+
     /**
      * The name and signature of the console command.
      *
@@ -78,6 +80,15 @@ class ImportFitCommand extends Command
 
         foreach ($files as $file) {
             try {
+                $fileSize = @filesize($file);
+
+                if ($fileSize !== false && $fileSize > self::MAX_FILE_SIZE_BYTES) {
+                    $failed++;
+                    $this->components->error(basename($file).': File exceeds the 50 MB maximum size.');
+
+                    continue;
+                }
+
                 $bytes = file_get_contents($file);
 
                 if ($bytes === false || $bytes === '') {
