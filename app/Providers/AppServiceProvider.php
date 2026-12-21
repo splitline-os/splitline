@@ -20,6 +20,7 @@ use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\RateLimiter as HttpRateLimiter;
+use Illuminate\Support\Facades\URL;
 use Illuminate\Support\ServiceProvider;
 use Inertia\Inertia;
 use Splitline\Core\Analytics\ActivityClassifier;
@@ -185,6 +186,16 @@ class AppServiceProvider extends ServiceProvider
     protected function configureDefaults(): void
     {
         Date::use(CarbonImmutable::class);
+
+        // Behind a TLS-terminating proxy (e.g. Cloudflare Tunnel) with
+        // TRUSTED_PROXIES unset, requests arrive as plain HTTP, so generated
+        // URLs, redirects, and preload headers would use http:// and be
+        // blocked as mixed content. An https:// APP_URL is the operator's
+        // declaration of the public scheme, so force it for URL generation.
+        // Read from config (not env) so this survives `config:cache`.
+        if (str_starts_with(strtolower((string) config('app.url', '')), 'https://')) {
+            URL::forceScheme('https');
+        }
 
         DB::prohibitDestructiveCommands(
             app()->isProduction(),
