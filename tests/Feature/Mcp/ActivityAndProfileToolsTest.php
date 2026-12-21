@@ -1037,6 +1037,103 @@ it('computes derived metrics on the fly with zero writes, isolates null-discipli
         ->assertStructuredContentPath('breakthrough_count', 0);
 });
 
+it('includes manually excluded best-effort rows only when include_excluded is true while keeping excluded activities hidden', function () {
+    $visibleRun = Activity::factory()->create([
+        'name' => 'Visible 5K Run',
+        'sport_category' => 'running',
+        'started_at_local' => '2026-06-01 08:00:00',
+        'started_at_utc' => '2026-06-01 08:00:00',
+    ]);
+    $visibleFlaggedRun = Activity::factory()->create([
+        'name' => 'Visible Run With Excluded Effort',
+        'sport_category' => 'running',
+        'started_at_local' => '2026-06-10 08:00:00',
+        'started_at_utc' => '2026-06-10 08:00:00',
+    ]);
+    $excludedActivity = Activity::factory()->create([
+        'name' => 'Excluded Activity Run',
+        'sport_category' => 'running',
+        'started_at_local' => '2026-06-15 08:00:00',
+        'started_at_utc' => '2026-06-15 08:00:00',
+        'excluded_at' => now(),
+    ]);
+
+    BestEffort::factory()->create([
+        'activity_id' => $visibleRun->id,
+        'sport' => 'running',
+        'distance_key' => '5k',
+        'distance_meters' => 5000.0,
+        'elapsed_seconds' => 1200.0,
+        'achieved_at' => '2026-06-01 08:20:00',
+        'is_excluded' => false,
+    ]);
+    BestEffort::factory()->create([
+        'activity_id' => $visibleFlaggedRun->id,
+        'sport' => 'running',
+        'distance_key' => '5k',
+        'distance_meters' => 5000.0,
+        'elapsed_seconds' => 1100.0,
+        'achieved_at' => '2026-06-10 08:18:20',
+        'is_excluded' => true,
+    ]);
+    BestEffort::factory()->create([
+        'activity_id' => $excludedActivity->id,
+        'sport' => 'running',
+        'distance_key' => '5k',
+        'distance_meters' => 5000.0,
+        'elapsed_seconds' => 900.0,
+        'achieved_at' => '2026-06-15 08:15:00',
+        'is_excluded' => false,
+    ]);
+
+    // Default (include_excluded omitted/false): only the non-excluded effort on the visible activity appears
+    SplitlineServer::tool(ListBestEffortsTool::class, ['sport' => 'running', 'distance_key' => '5k'])
+        ->assertOk()
+        ->assertStructuredContent(fn (AssertableJson $json) => $json
+            ->where('count', 1)
+            ->where('boards.running.count', 1)
+            ->where('boards.running.total', 1)
+            ->where('boards.running.efforts.0.activity_id', $visibleRun->id)
+            ->where('boards.running.efforts.0.is_excluded', false)
+            ->etc());
+
+    SplitlineServer::tool(GetBestEffortHistoryTool::class, ['sport' => 'running', 'distance_key' => '5k'])
+        ->assertOk()
+        ->assertStructuredContent(fn (AssertableJson $json) => $json
+            ->where('breakthrough_count', 1)
+            ->where('progression.0.activity_id', $visibleRun->id)
+            ->etc());
+
+    // include_excluded=true: admits the is_excluded effort on the visible activity, while excluded activities stay hidden
+    SplitlineServer::tool(ListBestEffortsTool::class, [
+        'sport' => 'running',
+        'distance_key' => '5k',
+        'include_excluded' => true,
+    ])
+        ->assertOk()
+        ->assertStructuredContent(fn (AssertableJson $json) => $json
+            ->where('count', 2)
+            ->where('boards.running.count', 2)
+            ->where('boards.running.total', 2)
+            ->where('boards.running.efforts.0.activity_id', $visibleFlaggedRun->id)
+            ->where('boards.running.efforts.0.is_excluded', true)
+            ->where('boards.running.efforts.1.activity_id', $visibleRun->id)
+            ->where('boards.running.efforts.1.is_excluded', false)
+            ->etc());
+
+    SplitlineServer::tool(GetBestEffortHistoryTool::class, [
+        'sport' => 'running',
+        'distance_key' => '5k',
+        'include_excluded' => true,
+    ])
+        ->assertOk()
+        ->assertStructuredContent(fn (AssertableJson $json) => $json
+            ->where('breakthrough_count', 2)
+            ->where('progression.0.activity_id', $visibleRun->id)
+            ->where('progression.1.activity_id', $visibleFlaggedRun->id)
+            ->etc());
+});
+
 it('observes fresh DB settings across consecutive MCP calls in console/stdio mode via flushMemo()', function () {
     SplitlineServer::resource(SplitlineOverviewResource::class)
         ->assertOk()

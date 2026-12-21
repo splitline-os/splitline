@@ -50,11 +50,6 @@ class McpSettings
         return $this->envToken() !== '';
     }
 
-    public function isTokenWeak(): bool
-    {
-        return $this->isEnvTokenWeak($this->envToken());
-    }
-
     public function hasToken(): bool
     {
         if ($this->isTokenManagedByEnv()) {
@@ -75,17 +70,6 @@ class McpSettings
         }
 
         return $this->resolveTokenPreview('', $this->dbSettings([self::KEY_TOKEN_HASH, self::KEY_TOKEN_LAST4]));
-    }
-
-    public function tokenCreatedAt(): ?string
-    {
-        $envToken = $this->envToken();
-
-        if ($envToken !== '') {
-            return null;
-        }
-
-        return $this->resolveTokenCreatedAt('', $this->dbSettings([self::KEY_TOKEN_CREATED_AT]));
     }
 
     public function generateToken(): string

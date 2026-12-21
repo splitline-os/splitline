@@ -39,7 +39,7 @@ use Laravel\Mcp\Server\ServerContext;
 Splitline is a read-only personal endurance and health telemetry MCP server.
 
 - All tools and resources are read-only and query local Splitline telemetry only (no mutations and no external network calls).
-- Excluded activities are automatically omitted from metrics, baselines, and personal records.
+- Excluded activities are always omitted from metrics, baselines, and personal records. Separately, best-effort rows manually marked as excluded are omitted by default; `list-best-efforts` and `get-best-effort-history` accept an optional `include_excluded: true` flag to include those rows while keeping excluded activities hidden.
 - Telemetry payloads use canonical metric/SI units (km, m, kg, °C, km/h, sec/km, ml); convert when presenting answers using the athlete's preferred unit system when needed.
 - External context not stored in Splitline (such as blood test panels, fasting protocols/dates, target race dates, or injuries) should be taken from the user's conversation.
 MARKDOWN)]

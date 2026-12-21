@@ -47,7 +47,7 @@ return [
     |
     */
 
-    'encrypt' => env('SESSION_ENCRYPT', false),
+    'encrypt' => env('SESSION_ENCRYPT', true),
 
     /*
     |--------------------------------------------------------------------------
@@ -169,7 +169,15 @@ return [
     |
     */
 
-    'secure' => env('SESSION_SECURE_COOKIE'),
+    'secure' => (static function (): ?bool {
+        $raw = env('SESSION_SECURE_COOKIE');
+
+        if ($raw === null || $raw === '') {
+            return str_starts_with(strtolower((string) env('APP_URL', '')), 'https://') ? true : null;
+        }
+
+        return filter_var($raw, FILTER_VALIDATE_BOOL, FILTER_NULL_ON_FAILURE);
+    })(),
 
     /*
     |--------------------------------------------------------------------------

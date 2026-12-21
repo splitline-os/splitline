@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Models\Activity;
+use App\Services\Ingestion\AutoImportService;
 use App\Services\Ingestion\TelemetryPersistenceService;
 use App\Support\AppSettings;
 use FilesystemIterator;
@@ -16,6 +17,8 @@ use Throwable;
 
 class ImportFitCommand extends Command
 {
+    public const int MAX_FILE_SIZE_BYTES = AutoImportService::MAX_FILE_SIZE_BYTES;
+
     /**
      * The name and signature of the console command.
      *
@@ -78,6 +81,15 @@ class ImportFitCommand extends Command
 
         foreach ($files as $file) {
             try {
+                $fileSize = @filesize($file);
+
+                if ($fileSize !== false && $fileSize > self::MAX_FILE_SIZE_BYTES) {
+                    $failed++;
+                    $this->components->error(basename($file).': '.AutoImportService::maxFileSizeExceededMessage());
+
+                    continue;
+                }
+
                 $bytes = file_get_contents($file);
 
                 if ($bytes === false || $bytes === '') {

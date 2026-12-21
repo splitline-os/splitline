@@ -90,6 +90,8 @@ return [
 
     'trusted_proxies' => env('TRUSTED_PROXIES'),
 
+    'security_frame_options' => env('SECURITY_FRAME_OPTIONS', 'SAMEORIGIN'),
+
     /*
     |--------------------------------------------------------------------------
     | Application Locale Configuration

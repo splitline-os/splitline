@@ -21,7 +21,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\RateLimiter as HttpRateLimiter;
 use Illuminate\Support\ServiceProvider;
-use Illuminate\Validation\Rules\Password;
+use Inertia\Inertia;
 use Splitline\Core\Analytics\ActivityClassifier;
 use Splitline\Core\Contracts\CacheStore;
 use Splitline\Core\Contracts\HttpTransport;
@@ -39,6 +39,7 @@ use Splitline\Weather\OpenMeteoClient;
 use Splitline\Weather\OpenMeteoConfig;
 use Splitline\Weather\WeatherEnricher;
 use Splitline\Weather\WindVectorMath;
+use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -147,6 +148,25 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinute($limit)->by((string) $request->ip());
         });
 
+        HttpRateLimiter::for('web-sync', static function (Request $request): Limit {
+            return Limit::perMinute(10)
+                ->by((string) $request->ip())
+                ->response(static function (Request $request, array $headers): SymfonyResponse {
+                    $message = 'Too many sync or scan requests. Please wait a moment and try again.';
+
+                    if ($request->expectsJson() && ! $request->header('X-Inertia')) {
+                        return response()->json(['message' => $message], 429, $headers);
+                    }
+
+                    Inertia::flash('toast', [
+                        'type' => 'warning',
+                        'message' => $message,
+                    ]);
+
+                    return back()->with('status', $message)->withHeaders($headers);
+                });
+        });
+
         $connection = (string) config('queue.default', 'database');
         $primaryQueue = trim((string) config("queue.connections.{$connection}.queue", 'default'));
         $queues = implode(',', array_values(array_unique([
@@ -156,7 +176,7 @@ class AppServiceProvider extends ServiceProvider
             GeocodeRouteClusterJob::QUEUE,
         ])));
 
-        DevCommands::artisan("queue:listen --queue={$queues} --tries=1 --timeout=0", 'queue');
+        DevCommands::artisan("queue:listen --queue={$queues} --tries=3 --timeout=0", 'queue');
     }
 
     /**
@@ -168,16 +188,6 @@ class AppServiceProvider extends ServiceProvider
 
         DB::prohibitDestructiveCommands(
             app()->isProduction(),
-        );
-
-        Password::defaults(fn (): ?Password => app()->isProduction()
-            ? Password::min(12)
-                ->mixedCase()
-                ->letters()
-                ->numbers()
-                ->symbols()
-                ->uncompromised()
-            : null,
         );
     }
 }

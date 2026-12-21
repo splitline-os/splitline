@@ -42,7 +42,7 @@ Set `TIMEZONE`, `APP_URL`, and `GARMIN_KEY` (or `AUTO_IMPORT_DIR` for local FIT 
 docker compose up -d
 ```
 
-Open `http://localhost:8080`. On startup, Splitline creates `/data/database.sqlite`, runs migrations, and starts background workers and scheduled jobs.
+Open `http://localhost:8080`. By default, `compose.yaml` binds to loopback only (`127.0.0.1:8080:8080`); for direct LAN access without a reverse proxy, change `ports` to `'8080:8080'`. On startup, Splitline creates `/data/database.sqlite`, runs migrations, and starts background workers and scheduled jobs.
 
 > **Security**: Splitline serves plain HTTP on port `8080` with no built-in authentication or TLS. Restrict access and terminate HTTPS upstream; do not expose port `8080` directly to the internet. See [SECURITY.md](SECURITY.md).
 
@@ -132,9 +132,9 @@ Copy-pasteable client JSON snippets and one-time Bearer token generation are ava
 
 Splitline's web UI has no built-in login, so `/settings` is only as protected as your reverse proxy or private network. The MCP Bearer token lets `/mcp` bypass interactive forward-auth login flows (Authelia, Authentik, Cloudflare Access, etc.) that MCP clients cannot complete, while keeping `/mcp` authenticated independently over HTTPS.
 
-> **Warning — Isolate Port `8080` in Docker Compose:** Forward-auth does **not** protect `/settings` if Docker still publishes `8080:8080` on all host interfaces (`0.0.0.0`), because any client reaching the host on port `8080` directly bypasses your reverse proxy. Adjust `deploy/docker/compose.yaml` before exposing Splitline behind a proxy:
+> **Warning — Keep Port `8080` Isolated in Docker Compose:** Forward-auth does **not** protect `/settings` if Docker publishes `8080:8080` on all host interfaces (`0.0.0.0`), because any client reaching the host on port `8080` directly bypasses your reverse proxy. `deploy/docker/compose.yaml` defaults to loopback-only binding:
 >
-> - **Host-local proxy (Caddy/Nginx running on the host):** bind loopback only:
+> - **Host-local proxy (Caddy/Nginx running on the host):** keep the default loopback binding:
 >     ```yaml
 >     ports:
 >         - '127.0.0.1:8080:8080'
@@ -242,7 +242,8 @@ All variables are optional unless you want to override defaults. Set `GARMIN_KEY
 | `GARMIN_KEY`                       | _(empty)_                             | Garmin Connect Personal API key.                                                                                   |
 | `GARMIN_AUTO_SYNC_STREAMS`         | `true`                                | Auto-queue FIT stream downloads for newly synced activities (caches archives in `splitline_fits`).                 |
 | `TRUSTED_PROXIES`                  | _(empty)_                             | Reverse proxy IP/CIDR list for forwarded headers (only use `*` when port `8080` is network-isolated).              |
-| `SESSION_SECURE_COOKIE`            | `false`                               | Set to `true` when serving over HTTPS.                                                                             |
+| `SESSION_SECURE_COOKIE`            | _(auto: `true` on HTTPS)_             | Auto-enabled when `APP_URL` starts with `https://` or on HTTPS requests; set `true` or `false` to override.        |
+| `SECURITY_FRAME_OPTIONS`           | `SAMEORIGIN`                          | `X-Frame-Options` response header (`SAMEORIGIN`, `DENY`, or `none` to allow dashboard iframe embedding).           |
 | `LOG_CHANNEL`                      | `stderr` _(Docker)_ / `stack` _(dev)_ | Log destination (`stderr` for `docker logs`).                                                                      |
 | `DB_DATABASE`                      | `/data/database.sqlite` _(Docker)_    | SQLite database file path.                                                                                         |
 | `DB_SQLITE_JOURNAL_MODE`           | `WAL` _(Docker)_                      | SQLite journal mode.                                                                                               |

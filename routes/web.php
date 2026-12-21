@@ -47,8 +47,8 @@ Route::get('/activities/{activity}/export/gpx', [ExportController::class, 'activ
 Route::get('/activities/{activity}/export/original', [ExportController::class, 'activityOriginal'])->name('activities.export.original');
 Route::patch('/activities/{activity}/discipline', [ActivityController::class, 'updateDiscipline'])->name('activities.discipline.update');
 Route::post('/activities/{activity}/favorite', [ActivityController::class, 'toggleFavorite'])->name('activities.favorite.toggle');
-Route::post('/activities/{activity}/sync-streams', [ActivityController::class, 'syncStreams'])->name('activities.streams.sync');
-Route::post('/activities/{activity}/sync-weather', [ActivityController::class, 'syncWeather'])->name('activities.weather.sync');
+Route::post('/activities/{activity}/sync-streams', [ActivityController::class, 'syncStreams'])->middleware('throttle:web-sync')->name('activities.streams.sync');
+Route::post('/activities/{activity}/sync-weather', [ActivityController::class, 'syncWeather'])->middleware('throttle:web-sync')->name('activities.weather.sync');
 Route::post('/activities/{activity}/exclude', [ActivityController::class, 'exclude'])->name('activities.exclude');
 Route::post('/activities/{activity}/restore', [ActivityController::class, 'restore'])->name('activities.restore');
 
@@ -69,24 +69,24 @@ Route::get('/heatmap/explorer', [HeatmapController::class, 'explorer'])
         HandleInertiaRequests::class,
     ])
     ->name('heatmap.explorer');
-Route::post('/heatmap/sync-streams', [HeatmapController::class, 'syncStreams'])->name('heatmap.streams.sync');
+Route::post('/heatmap/sync-streams', [HeatmapController::class, 'syncStreams'])->middleware('throttle:web-sync')->name('heatmap.streams.sync');
 
 Route::get('/routes', [RouteController::class, 'index'])->name('routes.index');
-Route::post('/routes/scan', [RouteController::class, 'scan'])->name('routes.scan');
+Route::post('/routes/scan', [RouteController::class, 'scan'])->middleware('throttle:web-sync')->name('routes.scan');
 Route::get('/routes/{routeCluster}', [RouteController::class, 'show'])->name('routes.show');
 Route::patch('/routes/{routeCluster}', [RouteController::class, 'update'])->name('routes.update');
 Route::delete('/routes/{routeCluster}/activities/{activity}', [RouteController::class, 'unlinkActivity'])->name('routes.activities.unlink');
 
 Route::get('/segments', [SegmentController::class, 'index'])->name('segments.index');
 Route::post('/segments', [SegmentController::class, 'store'])->name('segments.store');
-Route::post('/segments/scan', [SegmentController::class, 'scan'])->name('segments.scan');
+Route::post('/segments/scan', [SegmentController::class, 'scan'])->middleware('throttle:web-sync')->name('segments.scan');
 Route::get('/segments/{segment}', [SegmentController::class, 'show'])->name('segments.show');
 Route::patch('/segments/{segment}', [SegmentController::class, 'update'])->name('segments.update');
 Route::delete('/segments/{segment}', [SegmentController::class, 'destroy'])->name('segments.destroy');
 
-Route::post('/sync', [SyncController::class, 'store'])->name('sync.store');
-Route::post('/sync/backfill', [SyncController::class, 'backfill'])->name('sync.backfill');
-Route::post('/sync/enrichments', [SyncController::class, 'queueEnrichments'])->name('sync.enrichments');
+Route::post('/sync', [SyncController::class, 'store'])->middleware('throttle:web-sync')->name('sync.store');
+Route::post('/sync/backfill', [SyncController::class, 'backfill'])->middleware('throttle:web-sync')->name('sync.backfill');
+Route::post('/sync/enrichments', [SyncController::class, 'queueEnrichments'])->middleware('throttle:web-sync')->name('sync.enrichments');
 Route::get('/sync/status', [SyncController::class, 'status'])
     ->withoutMiddleware([
         StartSession::class,
