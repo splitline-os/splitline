@@ -29,14 +29,14 @@
         "@vitejs/plugin-vue": "^6.0.0",
         "concurrently": "^10.0.3",
         "typescript": "^6.0.3",
-        "vite": "npm:@voidzero-dev/vite-plus-core@8.4.4000",
-        "vite-plus": "1.11.0",
+        "vite": "npm:@voidzero-dev/vite-plus-core@8.4.4001",
+        "vite-plus": "1.11.1",
         "vue-tsc": "^3.4.1"
     },
     "optionalDependencies": {
         "@laravel/multiplex": "^0.4.1"
     },
     "overrides": {
-        "vite": "npm:@voidzero-dev/vite-plus-core@8.4.4000"
+        "vite": "npm:@voidzero-dev/vite-plus-core@8.4.4001"
     }
 }
