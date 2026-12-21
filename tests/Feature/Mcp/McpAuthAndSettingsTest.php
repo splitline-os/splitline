@@ -90,7 +90,7 @@ it('accepts a valid MCP_TOKEN env token on POST /mcp without CSRF token', functi
         ]);
 });
 
-it('advertises that excluded activities are omitted by default and best-effort tools accept include_excluded', function () {
+it('advertises that excluded activities are always omitted and best-effort tools accept include_excluded', function () {
     config([
         'splitline_mcp.enabled' => true,
         'splitline_mcp.web_enabled' => true,
@@ -102,8 +102,8 @@ it('advertises that excluded activities are omitted by default and best-effort t
         ->assertOk();
 
     expect($response->json('result.instructions'))
-        ->toContain('Excluded activities are omitted by default')
-        ->toContain('include_excluded');
+        ->toContain('Excluded activities are always omitted')
+        ->toContain('include_excluded: true');
 });
 
 it('returns 405 Allow: POST for authenticated GET and DELETE on /mcp while unauthenticated requests get 401 with WWW-Authenticate', function () {

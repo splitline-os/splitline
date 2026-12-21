@@ -9,7 +9,7 @@ use Symfony\Component\HttpFoundation\Response;
 class SecurityHeaders
 {
     /**
-     * Baseline security headers for web responses.
+     * Baseline security headers for HTTP responses.
      *
      * Deliberately no HSTS or CSP: deployments run behind user-managed
      * domains, TLS, and reverse proxies.
@@ -21,17 +21,51 @@ class SecurityHeaders
         $response = $next($request);
 
         $headers = [
-            'X-Frame-Options' => 'SAMEORIGIN',
             'X-Content-Type-Options' => 'nosniff',
             'Referrer-Policy' => 'strict-origin-when-cross-origin',
         ];
 
+        $frameOptions = $this->resolveFrameOptions();
+
+        if ($frameOptions !== null) {
+            $headers['X-Frame-Options'] = $frameOptions;
+        }
+
         foreach ($headers as $name => $value) {
             if (! $response->headers->has($name)) {
-                $response->headers->set($name, $value, false);
+                $response->headers->set($name, $value);
             }
         }
 
         return $response;
+    }
+
+    private function resolveFrameOptions(): ?string
+    {
+        $configured = config('app.security_frame_options', 'SAMEORIGIN');
+
+        if ($configured === false) {
+            return null;
+        }
+
+        if (! is_string($configured)) {
+            return 'SAMEORIGIN';
+        }
+
+        $normalized = strtoupper(trim($configured));
+
+        if ($normalized === '') {
+            return 'SAMEORIGIN';
+        }
+
+        if (in_array($normalized, ['NONE', 'OFF', 'FALSE'], true)) {
+            return null;
+        }
+
+        if (in_array($normalized, ['SAMEORIGIN', 'DENY'], true)) {
+            return $normalized;
+        }
+
+        return 'SAMEORIGIN';
     }
 }

@@ -77,6 +77,7 @@ All Splitline MCP tools and resources return **canonical metric/SI units** regar
 
 ## Data Exclusions & Scope
 - **Excluded Activities:** Activities soft-excluded by the user (`excluded_at IS NOT NULL`) are automatically omitted by `NotExcludedScope` from all MCP tools, baselines, aggregations, and PRs.
+- **Excluded Best-Effort Rows:** Individual best-effort rows manually marked `is_excluded = true` are omitted by default from `list-best-efforts` and `get-best-effort-history`, and can be included via `include_excluded: true` (excluded activities still remain hidden).
 - **Metrics NOT Recorded by Splitline:**
   - Sleep onset latency (time to fall asleep)
   - Blood / clinical laboratory panels and biomarkers

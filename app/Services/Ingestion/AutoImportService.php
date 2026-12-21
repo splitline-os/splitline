@@ -96,6 +96,13 @@ class AutoImportService
 
     public const int MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024;
 
+    public static function maxFileSizeExceededMessage(): string
+    {
+        $maxMegabytes = (int) round(self::MAX_FILE_SIZE_BYTES / (1024 * 1024));
+
+        return "File exceeds the {$maxMegabytes} MB maximum size.";
+    }
+
     private const string GENERIC_IMPORT_ERROR = 'Unexpected error while importing this file. Check the application log for details.';
 
     /**
@@ -378,17 +385,6 @@ class AutoImportService
                 continue;
             }
 
-            if ($size > self::MAX_FILE_SIZE_BYTES) {
-                $errorMessage = 'File exceeds the 50 MB maximum size.';
-
-                $failed++;
-                $lastError = "{$filename}: {$errorMessage}";
-                $entries[] = ['filename' => $filename, 'status' => 'failed', 'message' => $errorMessage];
-                $this->recordOutcome($nextFileIndex, $canArchive, $directory, $file, $relativePath, 'failed', $mtime, $size, error: $errorMessage);
-
-                continue;
-            }
-
             $indexed = $fileIndex[$relativePath] ?? null;
             $unchangedSinceLastScan = $indexed !== null && $indexed['mtime'] === $mtime && $indexed['size'] === $size;
 
@@ -424,6 +420,17 @@ class AutoImportService
                     'status' => 'deferred',
                     'message' => $isTooRecent ? 'deferred (recently modified)' : 'deferred (waiting for file to settle)',
                 ];
+
+                continue;
+            }
+
+            if ($size > self::MAX_FILE_SIZE_BYTES) {
+                $errorMessage = self::maxFileSizeExceededMessage();
+
+                $failed++;
+                $lastError = "{$filename}: {$errorMessage}";
+                $entries[] = ['filename' => $filename, 'status' => 'failed', 'message' => $errorMessage];
+                $this->recordOutcome($nextFileIndex, $canArchive, $directory, $file, $relativePath, 'failed', $mtime, $size, error: $errorMessage);
 
                 continue;
             }

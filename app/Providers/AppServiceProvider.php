@@ -21,6 +21,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\RateLimiter as HttpRateLimiter;
 use Illuminate\Support\ServiceProvider;
+use Inertia\Inertia;
 use Splitline\Core\Analytics\ActivityClassifier;
 use Splitline\Core\Contracts\CacheStore;
 use Splitline\Core\Contracts\HttpTransport;
@@ -38,6 +39,7 @@ use Splitline\Weather\OpenMeteoClient;
 use Splitline\Weather\OpenMeteoConfig;
 use Splitline\Weather\WeatherEnricher;
 use Splitline\Weather\WindVectorMath;
+use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -147,7 +149,22 @@ class AppServiceProvider extends ServiceProvider
         });
 
         HttpRateLimiter::for('web-sync', static function (Request $request): Limit {
-            return Limit::perMinute(10)->by((string) $request->ip());
+            return Limit::perMinute(10)
+                ->by((string) $request->ip())
+                ->response(static function (Request $request, array $headers): SymfonyResponse {
+                    $message = 'Too many sync or scan requests. Please wait a moment and try again.';
+
+                    if ($request->expectsJson() && ! $request->header('X-Inertia')) {
+                        return response()->json(['message' => $message], 429, $headers);
+                    }
+
+                    Inertia::flash('toast', [
+                        'type' => 'warning',
+                        'message' => $message,
+                    ]);
+
+                    return back()->with('status', $message)->withHeaders($headers);
+                });
         });
 
         $connection = (string) config('queue.default', 'database');
@@ -172,6 +189,5 @@ class AppServiceProvider extends ServiceProvider
         DB::prohibitDestructiveCommands(
             app()->isProduction(),
         );
-
     }
 }

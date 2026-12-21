@@ -81,7 +81,10 @@ services:
             # Nginx, Tailscale Serve, or Cloudflare Tunnels).
             # Prefer your proxy IP/CIDR; only use TRUSTED_PROXIES=* when port 8080 is network-isolated.
             TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
-            SESSION_SECURE_COOKIE: ${SESSION_SECURE_COOKIE:-false}
+            # Auto-enabled when APP_URL starts with https:// or on HTTPS requests; set true/false to override.
+            SESSION_SECURE_COOKIE: ${SESSION_SECURE_COOKIE:-}
+            # X-Frame-Options header: SAMEORIGIN (default), DENY, or none (to allow dashboard iframe embedding).
+            SECURITY_FRAME_OPTIONS: ${SECURITY_FRAME_OPTIONS:-SAMEORIGIN}
 
             # Logging & SQLite concurrency
             LOG_CHANNEL: ${LOG_CHANNEL:-stderr}

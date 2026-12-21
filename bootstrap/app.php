@@ -20,10 +20,11 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->replace(BaseTrustProxies::class, TrustProxies::class);
 
+        $middleware->append(SecurityHeaders::class);
+
         $middleware->encryptCookies(except: ['appearance']);
 
         $middleware->web(append: [
-            SecurityHeaders::class,
             HandleAppearance::class,
             HandleInertiaRequests::class,
             AddLinkHeadersForPreloadedAssets::class,
