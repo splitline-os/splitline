@@ -19,6 +19,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Date;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter as HttpRateLimiter;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\ServiceProvider;
@@ -84,6 +85,22 @@ class AppServiceProvider extends ServiceProvider
                 sleeper: $app->make(Sleeper::class),
                 config: $app->make(GarminPersonalConfig::class),
             );
+        });
+
+        $this->app->bind(GarminPersonalMapper::class, static function (): GarminPersonalMapper {
+            $mapper = new GarminPersonalMapper;
+
+            // Only present in provider-garmin-personal >= v0.2.2; guard so the
+            // app keeps working against the older package until it is updated.
+            if (method_exists($mapper, 'setSkippedWeightLogger')) {
+                $mapper->setSkippedWeightLogger(static function (int $skippedCount): void {
+                    Log::warning('Skipped weight measurement entries with invalid weight or no usable samplePk/timestampGMT.', [
+                        'skipped_count' => $skippedCount,
+                    ]);
+                });
+            }
+
+            return $mapper;
         });
 
         $this->app->bind(GarminPersonalProvider::class, static function (Application $app): GarminPersonalProvider {

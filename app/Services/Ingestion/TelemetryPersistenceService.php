@@ -728,24 +728,94 @@ class TelemetryPersistenceService
             ? (int) $dto->externalId
             : null;
 
-        WeightMeasurement::query()->updateOrCreate(
-            [
-                'provider' => $dto->provider,
-                'external_id' => $dto->externalId,
-            ],
-            [
-                'garmin_sample_pk' => $garminSamplePk,
-                'calendar_date' => $dto->calendarDate,
-                'measured_at' => $dto->measuredAt,
-                'weight_grams' => $dto->weightGrams,
-                'bmi' => $dto->bmi,
-                'body_fat_pct' => $dto->bodyFatPct,
-                'body_water_pct' => $dto->bodyWaterPct,
-                'bone_mass_grams' => $dto->boneMassGrams,
-                'muscle_mass_grams' => $dto->muscleMassGrams,
-                'source_type' => $dto->sourceType,
-            ],
-        );
+        // The Personal API now omits samplePk, so the mapper falls back to a
+        // synthetic external_id derived from timestampGMT. A weigh-in already
+        // stored under its real samplePk (or vice versa) shares the same
+        // measured_at, so reconcile on that instant instead of inserting a
+        // duplicate keyed by the other identity. weight_measurements has no
+        // user/account column (single-user app), so provider is the only scope.
+        $measuredAt = $dto->measuredAt?->startOfSecond();
+
+        $byExternalId = WeightMeasurement::query()
+            ->where('provider', $dto->provider)
+            ->where('external_id', $dto->externalId)
+            ->first();
+
+        $byMeasuredAt = $measuredAt !== null
+            ? WeightMeasurement::query()
+                ->where('provider', $dto->provider)
+                ->where('measured_at', $measuredAt)
+                ->first()
+            : null;
+
+        // Reconcile only when exactly one side is synthetic. Two real
+        // samplePks (or two synthetic ids) sharing a measured_at second are
+        // distinct weigh-ins and must never be merged.
+        $reconcileTarget = null;
+        $externalId = $dto->externalId;
+        $resolvedSamplePk = $garminSamplePk;
+
+        if ($byExternalId !== null && $garminSamplePk === null && $byMeasuredAt !== null
+            && $byMeasuredAt->id !== $byExternalId->id && $byMeasuredAt->garmin_sample_pk !== null) {
+            // Both a synthetic row and the real samplePk row already exist:
+            // update the real row rather than the synthetic duplicate.
+            $reconcileTarget = $byMeasuredAt;
+            $externalId = $byMeasuredAt->external_id;
+            $resolvedSamplePk = $byMeasuredAt->garmin_sample_pk;
+        } elseif ($byExternalId === null && $byMeasuredAt !== null && $byMeasuredAt->external_id !== $dto->externalId) {
+            $incomingIsReal = $garminSamplePk !== null;
+            $existingIsReal = $byMeasuredAt->garmin_sample_pk !== null;
+
+            if ($incomingIsReal !== $existingIsReal) {
+                $reconcileTarget = $byMeasuredAt;
+
+                if ($incomingIsReal) {
+                    // A real samplePk arrived for a row previously stored
+                    // under the synthetic identity: upgrade its identity.
+                    $externalId = $dto->externalId;
+                    $resolvedSamplePk = $garminSamplePk;
+                } else {
+                    // Keep the stored real identity rather than replacing it
+                    // with the synthetic one.
+                    $externalId = $byMeasuredAt->external_id;
+                    $resolvedSamplePk = $byMeasuredAt->garmin_sample_pk;
+                }
+            }
+        }
+
+        $target = $reconcileTarget ?? $byExternalId;
+
+        $attributes = [
+            'garmin_sample_pk' => $resolvedSamplePk,
+            'calendar_date' => $dto->calendarDate,
+            'measured_at' => $measuredAt ?? $target?->measured_at,
+            'weight_grams' => $dto->weightGrams,
+            'bmi' => $dto->bmi,
+            'body_fat_pct' => $dto->bodyFatPct,
+            'body_water_pct' => $dto->bodyWaterPct,
+            'bone_mass_grams' => $dto->boneMassGrams,
+            'muscle_mass_grams' => $dto->muscleMassGrams,
+            'source_type' => $dto->sourceType ?? $target?->source_type,
+        ];
+
+        if ($target !== null) {
+            // Update the matched row in place: an identity upgrade (synthetic
+            // -> real samplePk) would otherwise miss on updateOrCreate's key,
+            // and upgrading onto an already-existing external_id would hit
+            // the unique constraint (that case is handled by $byExternalId).
+            $target->forceFill([
+                'external_id' => $externalId,
+                ...$attributes,
+            ])->save();
+        } else {
+            WeightMeasurement::query()->updateOrCreate(
+                [
+                    'provider' => $dto->provider,
+                    'external_id' => $externalId,
+                ],
+                $attributes,
+            );
+        }
 
         return true;
     }
