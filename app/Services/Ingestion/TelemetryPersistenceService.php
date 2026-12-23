@@ -728,24 +728,78 @@ class TelemetryPersistenceService
             ? (int) $dto->externalId
             : null;
 
-        WeightMeasurement::query()->updateOrCreate(
-            [
-                'provider' => $dto->provider,
-                'external_id' => $dto->externalId,
-            ],
-            [
-                'garmin_sample_pk' => $garminSamplePk,
-                'calendar_date' => $dto->calendarDate,
-                'measured_at' => $dto->measuredAt,
-                'weight_grams' => $dto->weightGrams,
-                'bmi' => $dto->bmi,
-                'body_fat_pct' => $dto->bodyFatPct,
-                'body_water_pct' => $dto->bodyWaterPct,
-                'bone_mass_grams' => $dto->boneMassGrams,
-                'muscle_mass_grams' => $dto->muscleMassGrams,
-                'source_type' => $dto->sourceType,
-            ],
-        );
+        // The Personal API now omits samplePk, so the mapper falls back to a
+        // synthetic external_id derived from timestampGMT. Reconcile on
+        // measured_at so a weigh-in stored under one identity is not
+        // duplicated when re-fetched under the other.
+        $measuredAt = $dto->measuredAt?->startOfSecond();
+
+        $target = WeightMeasurement::query()
+            ->where('provider', $dto->provider)
+            ->where('external_id', $dto->externalId)
+            ->first();
+        $externalId = $dto->externalId;
+        $resolvedSamplePk = $garminSamplePk;
+
+        if ($measuredAt !== null) {
+            if ($garminSamplePk === null) {
+                // Synthetic identity: prefer an existing real samplePk row
+                // at the same instant, keeping its identity.
+                $counterpart = WeightMeasurement::query()
+                    ->where('provider', $dto->provider)
+                    ->where('measured_at', $measuredAt)
+                    ->whereNotNull('garmin_sample_pk')
+                    ->orderBy('id')
+                    ->first();
+
+                if ($counterpart !== null) {
+                    $target = $counterpart;
+                    $externalId = $counterpart->external_id;
+                    $resolvedSamplePk = $counterpart->garmin_sample_pk;
+                }
+            } elseif ($target === null) {
+                // Real samplePk with no external_id match: upgrade a
+                // synthetic row stored at the same instant.
+                $counterpart = WeightMeasurement::query()
+                    ->where('provider', $dto->provider)
+                    ->where('measured_at', $measuredAt)
+                    ->whereNull('garmin_sample_pk')
+                    ->orderBy('id')
+                    ->first();
+
+                if ($counterpart !== null) {
+                    $target = $counterpart;
+                }
+            }
+        }
+
+        $attributes = [
+            'garmin_sample_pk' => $resolvedSamplePk,
+            'calendar_date' => $dto->calendarDate,
+            'measured_at' => $measuredAt ?? $target?->measured_at,
+            'weight_grams' => $dto->weightGrams,
+            'bmi' => $dto->bmi,
+            'body_fat_pct' => $dto->bodyFatPct,
+            'body_water_pct' => $dto->bodyWaterPct,
+            'bone_mass_grams' => $dto->boneMassGrams,
+            'muscle_mass_grams' => $dto->muscleMassGrams,
+            'source_type' => $dto->sourceType ?? $target?->source_type,
+        ];
+
+        if ($target !== null) {
+            $target->forceFill([
+                'external_id' => $externalId,
+                ...$attributes,
+            ])->save();
+        } else {
+            WeightMeasurement::query()->updateOrCreate(
+                [
+                    'provider' => $dto->provider,
+                    'external_id' => $externalId,
+                ],
+                $attributes,
+            );
+        }
 
         return true;
     }
