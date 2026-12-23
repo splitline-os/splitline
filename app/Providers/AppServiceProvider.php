@@ -24,7 +24,6 @@ use Illuminate\Support\Facades\RateLimiter as HttpRateLimiter;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\ServiceProvider;
 use Inertia\Inertia;
-use ReflectionMethod;
 use Splitline\Core\Analytics\ActivityClassifier;
 use Splitline\Core\Contracts\CacheStore;
 use Splitline\Core\Contracts\HttpTransport;
@@ -91,18 +90,11 @@ class AppServiceProvider extends ServiceProvider
         $this->app->bind(GarminPersonalMapper::class, static function (): GarminPersonalMapper {
             $mapper = new GarminPersonalMapper;
 
-            // Only present in provider-garmin-personal >= v0.2.2; guard so the
-            // app keeps working against the older package until it is updated.
-            if (in_array('setSkippedWeightLogger', get_class_methods($mapper), true)) {
-                // Invoked via reflection: the method only exists in
-                // provider-garmin-personal >= v0.2.2, not in the installed
-                // v0.2.1, so a direct call would fail static analysis.
-                (new ReflectionMethod($mapper, 'setSkippedWeightLogger'))->invoke($mapper, static function (int $skippedCount): void {
-                    Log::warning('Skipped weight measurement entries with invalid weight or no usable samplePk/timestampGMT.', [
-                        'skipped_count' => $skippedCount,
-                    ]);
-                });
-            }
+            $mapper->setSkippedWeightLogger(static function (int $skippedCount): void {
+                Log::warning('Skipped weight measurement entries with invalid weight or no usable samplePk/timestampGMT.', [
+                    'skipped_count' => $skippedCount,
+                ]);
+            });
 
             return $mapper;
         });

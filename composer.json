@@ -24,7 +24,7 @@
         "splitline/laravel": "^0.2",
         "splitline/parsers": "^0.2",
         "splitline/provider-file-import": "^0.2",
-        "splitline/provider-garmin-personal": "^0.2",
+        "splitline/provider-garmin-personal": "^0.2.2",
         "splitline/weather": "^0.2"
     },
     "require-dev": {
