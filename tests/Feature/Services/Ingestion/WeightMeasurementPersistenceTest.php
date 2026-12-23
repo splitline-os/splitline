@@ -10,9 +10,10 @@ function weightMeasurementDto(
     ?CarbonImmutable $measuredAt,
     int $weightGrams = 75000,
     ?string $sourceType = null,
+    string $provider = 'garmin_personal',
 ): WeightMeasurementData {
     return new WeightMeasurementData(
-        provider: 'garmin_personal',
+        provider: $provider,
         externalId: $externalId,
         calendarDate: '2026-01-01',
         weightGrams: $weightGrams,
@@ -157,26 +158,31 @@ it('does not merge two real samplePk weigh-ins sharing the same measured_at seco
         ->and(WeightMeasurement::query()->where('external_id', '1767225699999')->sole()->weight_grams)->toBe(75100);
 });
 
-it('does not hit the unique constraint when both synthetic and real rows already exist', function () {
+it('does not hit the unique constraint when both synthetic and real rows already exist', function (string $first) {
     $measuredAt = CarbonImmutable::createFromTimestampMsUTC(1767225600000);
     $persistence = app(TelemetryPersistenceService::class);
 
-    WeightMeasurement::factory()->create([
-        'external_id' => 'timestampGMT:1767225600000',
-        'garmin_sample_pk' => null,
-        'calendar_date' => '2026-01-01',
-        'measured_at' => $measuredAt,
-        'weight_grams' => 74900,
-        'source_type' => null,
-    ]);
-    WeightMeasurement::factory()->create([
-        'external_id' => '1767225699000',
-        'garmin_sample_pk' => 1767225699000,
-        'calendar_date' => '2026-01-01',
-        'measured_at' => $measuredAt,
-        'weight_grams' => 74910,
-        'source_type' => 'INDEX_SCALE',
-    ]);
+    $rows = [
+        'synthetic' => [
+            'external_id' => 'timestampGMT:1767225600000',
+            'garmin_sample_pk' => null,
+            'calendar_date' => '2026-01-01',
+            'measured_at' => $measuredAt,
+            'weight_grams' => 74900,
+            'source_type' => null,
+        ],
+        'real' => [
+            'external_id' => '1767225699000',
+            'garmin_sample_pk' => 1767225699000,
+            'calendar_date' => '2026-01-01',
+            'measured_at' => $measuredAt,
+            'weight_grams' => 74910,
+            'source_type' => 'INDEX_SCALE',
+        ],
+    ];
+
+    WeightMeasurement::factory()->create($rows[$first]);
+    WeightMeasurement::factory()->create($rows[$first === 'synthetic' ? 'real' : 'synthetic']);
 
     // Real samplePk re-sync: must update the real row, not upgrade the synthetic one.
     $persistence->upsertWeightMeasurement(
@@ -195,6 +201,25 @@ it('does not hit the unique constraint when both synthetic and real rows already
     expect(WeightMeasurement::query()->count())->toBe(2)
         ->and(WeightMeasurement::query()->where('external_id', '1767225699000')->sole()->weight_grams)->toBe(75050)
         ->and(WeightMeasurement::query()->where('external_id', '1767225699000')->sole()->source_type)->toBe('INDEX_SCALE');
+})->with([['synthetic'], ['real']]);
+
+it('does not reconcile a numeric external ID from another provider at the same instant', function () {
+    $measuredAt = CarbonImmutable::createFromTimestampMsUTC(1767225600000);
+    $persistence = app(TelemetryPersistenceService::class);
+
+    $persistence->upsertWeightMeasurement(
+        weightMeasurementDto('1767225699000', $measuredAt, weightGrams: 74900, sourceType: 'INDEX_SCALE'),
+    );
+
+    $persistence->upsertWeightMeasurement(
+        weightMeasurementDto('1767225699000', $measuredAt, weightGrams: 75100, provider: 'fit_file_import'),
+    );
+
+    expect(WeightMeasurement::query()->count())->toBe(2)
+        ->and(WeightMeasurement::query()->where('provider', 'garmin_personal')->sole()->weight_grams)->toBe(74900)
+        ->and(WeightMeasurement::query()->where('provider', 'garmin_personal')->sole()->garmin_sample_pk)->toBe(1767225699000)
+        ->and(WeightMeasurement::query()->where('provider', 'fit_file_import')->sole()->weight_grams)->toBe(75100)
+        ->and(WeightMeasurement::query()->where('provider', 'fit_file_import')->sole()->garmin_sample_pk)->toBeNull();
 });
 
 it('rejects a weight measurement with an invalid weight', function () {

@@ -729,61 +729,49 @@ class TelemetryPersistenceService
             : null;
 
         // The Personal API now omits samplePk, so the mapper falls back to a
-        // synthetic external_id derived from timestampGMT. A weigh-in already
-        // stored under its real samplePk (or vice versa) shares the same
-        // measured_at, so reconcile on that instant instead of inserting a
-        // duplicate keyed by the other identity. weight_measurements has no
-        // user/account column (single-user app), so provider is the only scope.
+        // synthetic external_id derived from timestampGMT. Reconcile on
+        // measured_at so a weigh-in stored under one identity is not
+        // duplicated when re-fetched under the other.
         $measuredAt = $dto->measuredAt?->startOfSecond();
 
-        $byExternalId = WeightMeasurement::query()
+        $target = WeightMeasurement::query()
             ->where('provider', $dto->provider)
             ->where('external_id', $dto->externalId)
             ->first();
-
-        $byMeasuredAt = $measuredAt !== null
-            ? WeightMeasurement::query()
-                ->where('provider', $dto->provider)
-                ->where('measured_at', $measuredAt)
-                ->first()
-            : null;
-
-        // Reconcile only when exactly one side is synthetic. Two real
-        // samplePks (or two synthetic ids) sharing a measured_at second are
-        // distinct weigh-ins and must never be merged.
-        $reconcileTarget = null;
         $externalId = $dto->externalId;
         $resolvedSamplePk = $garminSamplePk;
 
-        if ($byExternalId !== null && $garminSamplePk === null && $byMeasuredAt !== null
-            && $byMeasuredAt->id !== $byExternalId->id && $byMeasuredAt->garmin_sample_pk !== null) {
-            // Both a synthetic row and the real samplePk row already exist:
-            // update the real row rather than the synthetic duplicate.
-            $reconcileTarget = $byMeasuredAt;
-            $externalId = $byMeasuredAt->external_id;
-            $resolvedSamplePk = $byMeasuredAt->garmin_sample_pk;
-        } elseif ($byExternalId === null && $byMeasuredAt !== null && $byMeasuredAt->external_id !== $dto->externalId) {
-            $incomingIsReal = $garminSamplePk !== null;
-            $existingIsReal = $byMeasuredAt->garmin_sample_pk !== null;
+        if ($measuredAt !== null) {
+            if ($garminSamplePk === null) {
+                // Synthetic identity: prefer an existing real samplePk row
+                // at the same instant, keeping its identity.
+                $counterpart = WeightMeasurement::query()
+                    ->where('provider', $dto->provider)
+                    ->where('measured_at', $measuredAt)
+                    ->whereNotNull('garmin_sample_pk')
+                    ->orderBy('id')
+                    ->first();
 
-            if ($incomingIsReal !== $existingIsReal) {
-                $reconcileTarget = $byMeasuredAt;
+                if ($counterpart !== null) {
+                    $target = $counterpart;
+                    $externalId = $counterpart->external_id;
+                    $resolvedSamplePk = $counterpart->garmin_sample_pk;
+                }
+            } elseif ($target === null) {
+                // Real samplePk with no external_id match: upgrade a
+                // synthetic row stored at the same instant.
+                $counterpart = WeightMeasurement::query()
+                    ->where('provider', $dto->provider)
+                    ->where('measured_at', $measuredAt)
+                    ->whereNull('garmin_sample_pk')
+                    ->orderBy('id')
+                    ->first();
 
-                if ($incomingIsReal) {
-                    // A real samplePk arrived for a row previously stored
-                    // under the synthetic identity: upgrade its identity.
-                    $externalId = $dto->externalId;
-                    $resolvedSamplePk = $garminSamplePk;
-                } else {
-                    // Keep the stored real identity rather than replacing it
-                    // with the synthetic one.
-                    $externalId = $byMeasuredAt->external_id;
-                    $resolvedSamplePk = $byMeasuredAt->garmin_sample_pk;
+                if ($counterpart !== null) {
+                    $target = $counterpart;
                 }
             }
         }
-
-        $target = $reconcileTarget ?? $byExternalId;
 
         $attributes = [
             'garmin_sample_pk' => $resolvedSamplePk,
@@ -799,10 +787,6 @@ class TelemetryPersistenceService
         ];
 
         if ($target !== null) {
-            // Update the matched row in place: an identity upgrade (synthetic
-            // -> real samplePk) would otherwise miss on updateOrCreate's key,
-            // and upgrading onto an already-existing external_id would hit
-            // the unique constraint (that case is handled by $byExternalId).
             $target->forceFill([
                 'external_id' => $externalId,
                 ...$attributes,
