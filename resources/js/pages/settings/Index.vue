@@ -2624,9 +2624,9 @@ function submitSegmentsSettings(): void {
                                 Confirm full backfill for
                                 <strong class="font-medium">{{
                                     selectedBackfillOption.label
-                                }}</strong
-                                >. This checks every metric daily (including
-                                detailed sleep, weight, and Fitness Age{{
+                                }}</strong>. This checks every metric daily
+                                (including detailed sleep, weight, and Fitness
+                                Age{{
                                     includeIntradayHr
                                         ? ', plus intraday HR curves'
                                         : ''
@@ -3007,8 +3007,7 @@ function submitSegmentsSettings(): void {
                                 start coordinates via
                                 <span
                                     class="font-mono text-[11px] text-zinc-700 dark:text-zinc-300"
-                                    >{{ geocoding.host }}</span
-                                >.
+                                    >{{ geocoding.host }}</span>.
                             </p>
                         </div>
                         <span
@@ -3063,8 +3062,7 @@ function submitSegmentsSettings(): void {
                                     via
                                     <span
                                         class="font-mono text-[11px] text-zinc-700 dark:text-zinc-300"
-                                        >{{ weather.host }}</span
-                                    >.
+                                        >{{ weather.host }}</span>.
                                 </template>
                                 <template v-else>
                                     Weather lookups are disabled (<span
@@ -3145,8 +3143,7 @@ function submitSegmentsSettings(): void {
                                             class="font-mono text-[11px] text-zinc-700 dark:text-zinc-300"
                                             >{{
                                                 maps_config.terrain_host
-                                            }}</span
-                                        >.
+                                            }}</span>.
                                     </template>
                                     <template v-else>
                                         3D terrain &amp; hillshade disabled.
