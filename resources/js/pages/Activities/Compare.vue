@@ -366,6 +366,33 @@ function formatSignedElevation(meters: number | null): string {
     return `${sign}${formatNumber(Math.abs(rounded), 0)} ${elevationUnit.value}`;
 }
 
+function formatSignedPaceDelta(
+    rawDiffSeconds: number,
+    unitSuffix: string,
+): { text: string; tone: 'better' | 'worse' | 'neutral' } {
+    const roundedTenth = Math.round(rawDiffSeconds * 10) / 10;
+
+    if (roundedTenth === 0) {
+        return { text: `0s${unitSuffix}`, tone: 'neutral' };
+    }
+
+    const sign = roundedTenth > 0 ? '+' : '-';
+    const absTenth = Math.abs(roundedTenth);
+    const tone = roundedTenth < 0 ? 'better' : 'worse';
+
+    if (absTenth < 10) {
+        return {
+            text: `${sign}${absTenth.toFixed(1)}s${unitSuffix}`,
+            tone,
+        };
+    }
+
+    return {
+        text: `${sign}${Math.round(Math.abs(rawDiffSeconds))}s${unitSuffix}`,
+        tone,
+    };
+}
+
 function formatPaceOrSpeedDelta(
     currentMps: number | null,
     baselineMps: number | null,
@@ -387,33 +414,14 @@ function formatPaceOrSpeedDelta(
             return { text: '—', tone: 'neutral' };
         }
 
-        const diff = Math.round(currPace - basePace);
-
-        if (diff === 0) {
-            return { text: `0s${paceUnit.value}`, tone: 'neutral' };
-        }
-
-        const sign = diff > 0 ? '+' : '-';
-
-        return {
-            text: `${sign}${Math.abs(diff)}s${paceUnit.value}`,
-            tone: diff < 0 ? 'better' : 'worse',
-        };
+        return formatSignedPaceDelta(currPace - basePace, paceUnit.value);
     }
 
     if (baselineMetricMode.value === 'pace_100m') {
-        const diff = Math.round(100 / currentMps - 100 / baselineMps);
-
-        if (diff === 0) {
-            return { text: '0s/100m', tone: 'neutral' };
-        }
-
-        const sign = diff > 0 ? '+' : '-';
-
-        return {
-            text: `${sign}${Math.abs(diff)}s/100m`,
-            tone: diff < 0 ? 'better' : 'worse',
-        };
+        return formatSignedPaceDelta(
+            100 / currentMps - 100 / baselineMps,
+            '/100m',
+        );
     }
 
     const diffSpeed = speedFromMps(currentMps) - speedFromMps(baselineMps);
