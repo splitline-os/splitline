@@ -309,7 +309,7 @@ class DashboardService
             ),
             'weeklyActivity' => $this->buildWeeklyActivity($selectedDate, $today),
             'training7d' => $this->buildTraining7d($selectedDate),
-            'atAGlance' => $this->buildAtAGlance($dailyMetric, $hrvRecord, $selectedDate, $todayStr, $timezone),
+            'atAGlance' => $this->buildAtAGlance($dailyMetric, $sleepRecord, $hrvRecord, $selectedDate, $todayStr, $timezone),
             'annualActivitySummary' => $this->annualActivitySummaryService->forQuery(Activity::query(), $today),
         ];
     }
@@ -959,6 +959,7 @@ class DashboardService
      */
     private function buildAtAGlance(
         ?DailyMetric $dailyMetric,
+        ?SleepRecord $sleepRecord,
         ?HrvRecord $hrvRecord,
         CarbonImmutable $selectedDate,
         string $todayStr,
@@ -1009,7 +1010,7 @@ class DashboardService
             'intensityMinutes' => $this->buildIntensityMinutes($dailyMetric, $selectedDate),
             'weight' => $this->buildWeight($selectedDate, $timezone),
             'vo2Fitness' => $this->buildVo2Fitness($selectedDateStr),
-            'healthStatus' => $this->healthStatusService->forDate($selectedDate, $dailyMetric, $hrvRecord),
+            'healthStatus' => $this->healthStatusService->forDate($selectedDate, $dailyMetric, $hrvRecord, $sleepRecord),
             'calories' => [
                 'total' => $normalizedCalories['total'] ?? null,
                 'active' => $normalizedCalories['active'] ?? null,

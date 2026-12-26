@@ -106,14 +106,11 @@ class SleepRecord extends Model
     public function qualityQualifier(): ?string
     {
         $payload = $this->raw_payload;
+        $dto = $this->payloadDto();
 
-        if (! is_array($payload)) {
+        if (! is_array($payload) || $dto === null) {
             return null;
         }
-
-        $dto = isset($payload['dailySleepDTO']) && is_array($payload['dailySleepDTO'])
-            ? $payload['dailySleepDTO']
-            : $payload;
 
         $sleepScores = $dto['sleepScores'] ?? $payload['sleepScores'] ?? null;
 
@@ -134,5 +131,67 @@ class SleepRecord extends Model
         }
 
         return strtoupper(trim($qualifier));
+    }
+
+    /**
+     * Extract overnight average heart rate (bpm) from the raw sleep payload.
+     */
+    public function avgHeartRate(): ?float
+    {
+        return $this->extractPositivePayloadFloat(['avgHeartRate']);
+    }
+
+    /**
+     * Extract overnight average respiration rate (brpm) from the raw sleep payload.
+     */
+    public function avgRespiration(): ?float
+    {
+        return $this->extractPositivePayloadFloat(['averageRespirationValue', 'avgSleepRespirationValue']);
+    }
+
+    /**
+     * Extract overnight average blood oxygen saturation (%) from the raw sleep payload.
+     */
+    public function avgSpo2(): ?float
+    {
+        return $this->extractPositivePayloadFloat(['averageSpO2Value']);
+    }
+
+    /**
+     * @return array<int|string, mixed>|null
+     */
+    private function payloadDto(): ?array
+    {
+        $payload = $this->raw_payload;
+
+        if (! is_array($payload)) {
+            return null;
+        }
+
+        return isset($payload['dailySleepDTO']) && is_array($payload['dailySleepDTO'])
+            ? $payload['dailySleepDTO']
+            : $payload;
+    }
+
+    /**
+     * @param  list<string>  $keys
+     */
+    private function extractPositivePayloadFloat(array $keys): ?float
+    {
+        $dto = $this->payloadDto();
+
+        if ($dto === null) {
+            return null;
+        }
+
+        foreach ($keys as $key) {
+            $raw = $dto[$key] ?? null;
+
+            if (is_numeric($raw) && (float) $raw > 0.0) {
+                return (float) $raw;
+            }
+        }
+
+        return null;
     }
 }
