@@ -2738,13 +2738,21 @@ const hrSparklineOption = computed<EChartsOption>(() => {
                                 :key="item.key"
                                 :title="`${item.label}: ${item.detail}`"
                                 class="inline-flex items-center gap-1"
+                                :class="
+                                    item.inRange
+                                        ? ''
+                                        : 'text-zinc-700 dark:text-zinc-300'
+                                "
                             >
                                 <span
                                     class="size-1.5 rounded-full"
                                     :class="
                                         item.inRange
                                             ? 'bg-emerald-500'
-                                            : 'bg-amber-500'
+                                            : atAGlance.healthStatus.tone ===
+                                                'negative'
+                                              ? 'bg-rose-500'
+                                              : 'bg-amber-500'
                                     "
                                 />
                                 <span>{{ item.label }}</span>

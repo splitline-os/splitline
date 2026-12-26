@@ -640,18 +640,18 @@ export const METRIC_GLOSSARY = {
     health_status: {
         title: 'Health Status (Baseline Check)',
         summary:
-            'Compares today’s core overnight and resting physiological markers against your personal rolling 28-day baselines.',
+            'Compares last night’s core overnight physiological markers against your personal rolling 28-day baselines.',
         details: [
             {
                 label: 'Checked markers',
-                text: 'HRV status/baseline, Resting HR, Respiration Rate, and Blood Oxygen (SpO2).',
+                text: 'Last-night HRV, Sleep Heart Rate, Sleep Respiration, and Blood Oxygen (SpO2), falling back to daily resting metrics when sleep vitals are unavailable.',
             },
             {
                 label: 'Status levels',
                 text: 'In Range (all markers normal), Attention (1 marker outside baseline), Out of Range (2+ markers outside baseline).',
             },
         ],
-        note: 'Evaluated locally from your synced history. Out-of-range shifts can reflect heavy training fatigue, poor sleep, travel, or early illness.',
+        note: 'Evaluated locally from your synced history (skin temperature is not currently synced). Out-of-range shifts can reflect heavy training fatigue, poor sleep, travel, or early illness.',
     },
     body_battery: {
         title: 'Body Battery',
