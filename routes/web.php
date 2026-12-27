@@ -9,6 +9,7 @@ use App\Http\Controllers\FitnessController;
 use App\Http\Controllers\HealthMetricController;
 use App\Http\Controllers\HeatmapController;
 use App\Http\Controllers\InsightsController;
+use App\Http\Controllers\PersonalBestsController;
 use App\Http\Controllers\RecapController;
 use App\Http\Controllers\RouteController;
 use App\Http\Controllers\SegmentController;
@@ -26,6 +27,7 @@ Route::redirect('/dashboard', '/');
 Route::get('/health/{metric}', [HealthMetricController::class, 'show'])->name('health.show');
 Route::get('/fitness', [FitnessController::class, 'index'])->name('fitness.index');
 Route::get('/insights', [InsightsController::class, 'index'])->name('insights.index');
+Route::get('/records', [PersonalBestsController::class, 'index'])->name('records.index');
 Route::get('/recap', [RecapController::class, 'index'])->name('recap.index');
 
 Route::get('/exports/backup', [ExportController::class, 'backup'])->middleware('throttle:6,1')->name('exports.backup');
