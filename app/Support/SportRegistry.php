@@ -450,22 +450,67 @@ class SportRegistry
     }
 
     /**
-     * Return all sport keys that should appear in activity filter pills (enabled sports + any with recorded activities).
+     * Return all sport keys that should appear in activity filter pills (enabled sports + any unrepresented
+     * sports with recorded activities, without duplicating child buckets already covered by a unified parent
+     * family or a discipline rollup).
      *
      * @return list<array{key: string, label: string, short_label: string, accent_hex: string}>
      */
     public function filterableSports(): array
     {
+        $config = $this->resolvedConfig();
+        $catalog = $this->catalog();
         $keys = $this->activeSportKeys();
         $counts = $this->activityCountsByBucket();
 
         foreach ($counts as $bucketKey => $count) {
-            if ($count > 0 && ! in_array($bucketKey, $keys, true)) {
-                $keys[] = $bucketKey;
+            if ($count <= 0 || in_array($bucketKey, $keys, true)) {
+                continue;
             }
+
+            $entry = $catalog[$bucketKey] ?? null;
+
+            if ($entry === null) {
+                continue;
+            }
+
+            if ($bucketKey === 'ebike_cycling' && $config['rollups']['ebike_cycling'] === 'exclude') {
+                continue;
+            }
+
+            $parent = $entry['parent'];
+
+            if ($parent !== null) {
+                $familyMode = $config['families'][$parent]['mode'] ?? 'off';
+
+                if ($familyMode === 'unified' && in_array($parent, $keys, true)) {
+                    continue;
+                }
+
+                if ($familyMode === 'off') {
+                    if (! in_array($parent, $keys, true)) {
+                        $keys[] = $parent;
+                    }
+
+                    continue;
+                }
+
+                $rolledTarget = match ($bucketKey) {
+                    'indoor_cycling' => $config['rollups']['indoor_cycling'] === 'road_cycling'
+                        ? 'road_cycling'
+                        : 'indoor_cycling',
+                    'treadmill_running' => 'road_running',
+                    default => $this->rollUpSportKey($bucketKey),
+                };
+
+                if (in_array($rolledTarget, $keys, true)) {
+                    continue;
+                }
+            }
+
+            $keys[] = $bucketKey;
         }
 
-        $catalog = $this->catalog();
         $result = [];
         $seen = [];
 

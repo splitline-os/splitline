@@ -255,3 +255,53 @@ it('surfaces discovery hints in settingsPayload for disabled disciplines and sec
         ->and($hintsByKey->get('swimming')['count'])->toBe(2)
         ->and($hintsByKey->has('hiking'))->toBeFalse();
 });
+
+it('does not duplicate child discipline or indoor buckets in filterableSports when parent families are unified or rolled up', function () {
+    Activity::factory()->create(['sport_category' => 'running', 'sport_discipline' => 'road', 'is_indoor' => false]);
+    Activity::factory()->indoor()->create(['sport_category' => 'running', 'sport_discipline' => 'road']);
+    Activity::factory()->create(['sport_category' => 'running', 'sport_discipline' => 'track', 'is_indoor' => false]);
+    Activity::factory()->roadBiking()->create(['is_indoor' => false]);
+    Activity::factory()->roadBiking()->indoor()->create();
+    Activity::factory()->create([
+        'activity_type_key' => 'e_bike_mountain',
+        'sport_category' => 'biking',
+        'sport_discipline' => 'ebike',
+    ]);
+    Activity::factory()->hiking()->create();
+
+    $registry = app(SportRegistry::class);
+
+    // Unified families should NOT append road_running, treadmill_running, road_cycling, or indoor_cycling
+    $registry->saveConfig([
+        'mode' => 'custom',
+        'families' => [
+            'running' => ['mode' => 'unified', 'disciplines' => ['road_running']],
+            'cycling' => ['mode' => 'unified', 'disciplines' => ['road_cycling']],
+        ],
+        'secondary' => [],
+        'rollups' => [
+            'ebike_cycling' => 'exclude',
+        ],
+    ]);
+
+    expect(array_column($registry->filterableSports(), 'key'))
+        ->toBe(['running', 'cycling', 'hiking']);
+
+    // Split families should respect rollups and omit treadmill/indoor/track when rolled into road
+    $registry->saveConfig([
+        'mode' => 'custom',
+        'families' => [
+            'running' => ['mode' => 'split', 'disciplines' => ['road_running', 'trail_running']],
+            'cycling' => ['mode' => 'split', 'disciplines' => ['road_cycling', 'mtb_cycling']],
+        ],
+        'secondary' => ['hiking'],
+        'rollups' => [
+            'track_running' => 'road_running',
+            'indoor_cycling' => 'road_cycling',
+            'ebike_cycling' => 'exclude',
+        ],
+    ]);
+
+    expect(array_column($registry->filterableSports(), 'key'))
+        ->toBe(['road_running', 'trail_running', 'road_cycling', 'mtb_cycling', 'hiking']);
+});
