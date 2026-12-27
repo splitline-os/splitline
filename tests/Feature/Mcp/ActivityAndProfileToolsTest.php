@@ -14,9 +14,13 @@ use App\Mcp\Tools\GetActivityWindowTool;
 use App\Mcp\Tools\GetAthleteStateTool;
 use App\Mcp\Tools\GetBestEffortHistoryTool;
 use App\Mcp\Tools\GetHealthTrendsTool;
+use App\Mcp\Tools\GetRouteHistoryTool;
+use App\Mcp\Tools\GetSegmentHistoryTool;
 use App\Mcp\Tools\GetTrainingLoadTool;
 use App\Mcp\Tools\ListActivitiesTool;
 use App\Mcp\Tools\ListBestEffortsTool;
+use App\Mcp\Tools\ListMatchedRoutesTool;
+use App\Mcp\Tools\ListSegmentsTool;
 use App\Models\Activity;
 use App\Models\ActivityDerivedMetric;
 use App\Models\ActivityRouteFingerprint;
@@ -28,6 +32,8 @@ use App\Models\FitnessAgeRecord;
 use App\Models\HeartRateZone;
 use App\Models\HrvRecord;
 use App\Models\RouteCluster;
+use App\Models\Segment;
+use App\Models\SegmentEffort;
 use App\Models\SleepRecord;
 use App\Models\Vo2MaxRecord;
 use App\Models\WeightGoal;
@@ -56,7 +62,7 @@ afterEach(function () {
     CarbonImmutable::setTestNow();
 });
 
-it('registers all 12 read tools and 4 data resources when enabled and hides all of them when MCP_ENABLED=false', function () {
+it('registers all 16 read tools and 4 data resources when enabled and hides all of them when MCP_ENABLED=false', function () {
     $allTools = [
         GetAthleteStateTool::class,
         ComparePeriodsTool::class,
@@ -70,6 +76,10 @@ it('registers all 12 read tools and 4 data resources when enabled and hides all 
         AnalyzeCorrelationsTool::class,
         ListBestEffortsTool::class,
         GetBestEffortHistoryTool::class,
+        ListMatchedRoutesTool::class,
+        GetRouteHistoryTool::class,
+        ListSegmentsTool::class,
+        GetSegmentHistoryTool::class,
     ];
 
     $staticResources = [
@@ -1935,5 +1945,223 @@ it('enforces sport mismatch, geometry fallback, visible cluster selection, and r
             ->where('match_method', 'route_cluster')
             ->where('route.route_cluster_id', $clusterMulti->id)
             ->where('attempt_count', 2)
+            ->etc());
+});
+
+it('exposes weekly KPI coaching fields on list-activities and extended FIT stream telemetry on get-activity-analysis', function () {
+    $run = Activity::factory()->create([
+        'name' => 'Cruise Intervals 3x7m',
+        'sport_category' => 'running',
+        'sport_discipline' => 'road',
+        'started_at_local' => '2026-06-14 07:30:00',
+        'started_at_utc' => '2026-06-14 07:30:00',
+        'distance_meters' => 8500.0,
+        'duration_seconds' => 2600.0,
+        'avg_speed' => 3.269,
+        'avg_hr' => 152,
+        'avg_cadence' => 164.5,
+        'execution_score' => 94,
+        'workout_feel' => 75,
+        'workout_rpe' => 60,
+        'hr_zone_1_seconds' => 300.0,
+        'hr_zone_2_seconds' => 1700.0,
+        'hr_zone_3_seconds' => 400.0,
+        'hr_zone_4_seconds' => 200.0,
+        'hr_zone_5_seconds' => 0.0,
+        'unpaved_pct' => 5.0,
+    ]);
+
+    ActivityDerivedMetric::factory()->create([
+        'activity_id' => $run->id,
+        'efficiency_factor' => 1.32,
+        'decoupling_pct' => 2.4,
+        'decoupling_metric' => 'pa_hr',
+        'pacing_strategy' => 'negative_split',
+        'split_ratio' => 0.96,
+        'pace_cv_pct' => 3.1,
+    ]);
+
+    ActivityStream::factory()->create([
+        'activity_id' => $run->id,
+        'laps' => [
+            [
+                'start_time_seconds' => 0.0,
+                'distance_meters' => 1000.0,
+                'duration_seconds' => 300.0,
+                'avg_speed' => 3.333,
+                'avg_hr' => 166,
+                'avg_cadence' => 168.0,
+                'intensity' => 'active',
+                'wkt_step_index' => 2,
+                'execution_score' => 96,
+                'avg_ground_contact_time' => 242.5,
+                'avg_vertical_ratio' => 8.15,
+            ],
+        ],
+        'workout_intervals' => [
+            [
+                'type' => 'active',
+                'distance_meters' => 1400.0,
+                'duration_seconds' => 420.0,
+                'avg_speed' => 3.333,
+                'avg_hr' => 167,
+                'avg_cadence' => 169.0,
+            ],
+        ],
+        'surface_segments' => [
+            ['surface' => 'paved', 'distance_meters' => 8075.0],
+            ['surface' => 'unpaved', 'distance_meters' => 425.0],
+        ],
+        'events' => [
+            ['type' => 'recovery_hr', 'time' => 2720.0, 'value' => 112],
+            ['type' => 'performance_condition', 'time' => 360.0, 'value' => 3],
+        ],
+        'devices' => [
+            ['device_type' => 'heart_rate', 'name' => 'HRM-Pro', 'manufacturer' => 'garmin', 'dropout_pct' => 0.4],
+        ],
+    ]);
+
+    SplitlineServer::tool(ListActivitiesTool::class, ['sport' => 'running'])
+        ->assertOk()
+        ->assertStructuredContent(fn (AssertableJson $json) => $json
+            ->where('activities.0.avg_cadence', 164.5)
+            ->where('activities.0.execution_score', 94)
+            ->where('activities.0.workout_feel', 75)
+            ->where('activities.0.workout_rpe', 60)
+            ->where('activities.0.low_hr_pct', 76.9)
+            ->where('activities.0.pacing_strategy', 'negative_split')
+            ->where('activities.0.split_ratio', 0.96)
+            ->etc());
+
+    SplitlineServer::tool(GetActivityAnalysisTool::class, ['activity_id' => $run->id])
+        ->assertOk()
+        ->assertStructuredContent(fn (AssertableJson $json) => $json
+            ->where('laps.rows.0.intensity', 'active')
+            ->where('laps.rows.0.execution_score', 96)
+            ->where('laps.rows.0.avg_cadence', 168)
+            ->where('workout_intervals.total_intervals', 1)
+            ->where('workout_intervals.rows.0.type', 'active')
+            ->where('surface_summary.unpaved_pct', 5)
+            ->where('fit_events.recovery_hr_events.0.hr_bpm', 112)
+            ->where('fit_events.performance_condition_events.0.value', 3)
+            ->where('connected_devices.0.name', 'HRM-Pro')
+            ->etc());
+});
+
+it('lists matched routes and returns route history without dumping map polylines', function () {
+    $r1 = Activity::factory()->create([
+        'name' => 'Hagley Park Loop',
+        'sport_category' => 'running',
+        'sport_discipline' => 'road',
+        'started_at_local' => '2026-06-01 07:00:00',
+        'started_at_utc' => '2026-06-01 07:00:00',
+        'distance_meters' => 10000.0,
+        'duration_seconds' => 3300.0,
+        'avg_speed' => 3.03,
+        'avg_hr' => 148,
+    ]);
+    $r2 = Activity::factory()->create([
+        'name' => 'Hagley Park Loop',
+        'sport_category' => 'running',
+        'sport_discipline' => 'road',
+        'started_at_local' => '2026-06-12 07:00:00',
+        'started_at_utc' => '2026-06-12 07:00:00',
+        'distance_meters' => 10000.0,
+        'duration_seconds' => 3150.0,
+        'avg_speed' => 3.175,
+        'avg_hr' => 146,
+    ]);
+
+    $cluster = RouteCluster::factory()->create([
+        'name' => 'Hagley Park 10K',
+        'sport_category' => 'running',
+        'representative_activity_id' => $r2->id,
+        'distance_meters' => 10000.0,
+        'activity_count' => 2,
+        'last_activity_at' => '2026-06-12 07:00:00',
+    ]);
+
+    ActivityRouteFingerprint::factory()->create(['activity_id' => $r1->id, 'route_cluster_id' => $cluster->id]);
+    ActivityRouteFingerprint::factory()->create(['activity_id' => $r2->id, 'route_cluster_id' => $cluster->id]);
+
+    SplitlineServer::tool(ListMatchedRoutesTool::class, ['sport' => 'running'])
+        ->assertOk()
+        ->assertStructuredContent(fn (AssertableJson $json) => $json
+            ->where('count', 1)
+            ->where('routes.0.route_id', $cluster->id)
+            ->where('routes.0.name', 'Hagley Park 10K')
+            ->where('routes.0.distance_km', 10)
+            ->missing('routes.0.encoded_polyline')
+            ->etc());
+
+    SplitlineServer::tool(GetRouteHistoryTool::class, ['route_id' => $cluster->id])
+        ->assertOk()
+        ->assertStructuredContent(fn (AssertableJson $json) => $json
+            ->where('route.route_id', $cluster->id)
+            ->where('total_attempts', 2)
+            ->where('attempts_recent_first.0.activity_id', $r2->id)
+            ->where('attempts_recent_first.0.is_pr', true)
+            ->missing('polyline')
+            ->etc());
+});
+
+it('lists personal segments and climbs and returns ranked segment history', function () {
+    $run = Activity::factory()->create([
+        'name' => 'Port Hills Climb',
+        'sport_category' => 'running',
+        'sport_discipline' => 'road',
+        'started_at_local' => '2026-06-10 08:00:00',
+        'started_at_utc' => '2026-06-10 08:00:00',
+        'distance_meters' => 14000.0,
+        'duration_seconds' => 4800.0,
+    ]);
+
+    $segment = Segment::factory()->create([
+        'name' => 'Dyers Pass Climb',
+        'kind' => Segment::KIND_CLIMB,
+        'sport_category' => 'running',
+        'source_activity_id' => $run->id,
+        'climb_category' => 'cat3',
+        'distance_meters' => 2400.0,
+        'elevation_gain' => 195.0,
+        'avg_grade_pct' => 8.1,
+        'is_climb_verified' => true,
+        'is_starred' => true,
+        'effort_count' => 2,
+        'best_elapsed_seconds' => 820.0,
+        'last_effort_at' => '2026-06-10 08:20:00',
+    ]);
+
+    $effort = SegmentEffort::factory()->create([
+        'segment_id' => $segment->id,
+        'activity_id' => $run->id,
+        'started_at_local' => '2026-06-10 08:20:00',
+        'distance_meters' => 2400.0,
+        'elapsed_seconds' => 820.0,
+        'avg_speed' => 2.927,
+        'vam' => 856.1,
+        'avg_hr' => 165,
+        'rank' => 1,
+        'is_pr' => true,
+    ]);
+
+    SplitlineServer::tool(ListSegmentsTool::class, ['kind' => 'climb', 'category' => 'cat3'])
+        ->assertOk()
+        ->assertStructuredContent(fn (AssertableJson $json) => $json
+            ->where('count', 1)
+            ->where('segments.0.segment_id', $segment->id)
+            ->where('segments.0.climb_category', 'cat3')
+            ->where('segments.0.distance_km', 2.4)
+            ->etc());
+
+    SplitlineServer::tool(GetSegmentHistoryTool::class, ['segment_id' => $segment->id])
+        ->assertOk()
+        ->assertStructuredContent(fn (AssertableJson $json) => $json
+            ->where('segment.segment_id', $segment->id)
+            ->where('total_efforts', 1)
+            ->where('efforts_ranked.0.effort_id', $effort->id)
+            ->where('efforts_ranked.0.vam', 856.1)
+            ->missing('polyline')
+            ->missing('elevation_profile')
             ->etc());
 });

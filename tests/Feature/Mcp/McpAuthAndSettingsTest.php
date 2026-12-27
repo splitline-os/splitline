@@ -520,7 +520,7 @@ it('serves tools/list, tools/call, and resources/read end-to-end over HTTP POST 
         ->assertOk()
         ->assertJsonPath('jsonrpc', '2.0')
         ->assertJsonPath('id', 2)
-        ->assertJsonCount(12, 'result.tools')
+        ->assertJsonCount(16, 'result.tools')
         ->assertJsonMissingPath('result.nextCursor');
 
     // tools/call executes a read tool over HTTP
