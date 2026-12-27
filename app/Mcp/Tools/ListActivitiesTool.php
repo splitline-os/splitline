@@ -195,16 +195,25 @@ class ListActivitiesTool extends Tool
                 'avg_speed',
                 'avg_hr',
                 'max_hr',
+                'avg_cadence',
                 'avg_power',
                 'normalized_power',
                 'tss',
                 'training_load',
                 'calories',
+                'execution_score',
+                'workout_feel',
+                'workout_rpe',
+                'hr_zone_1_seconds',
+                'hr_zone_2_seconds',
+                'hr_zone_3_seconds',
+                'hr_zone_4_seconds',
+                'hr_zone_5_seconds',
                 'is_pr',
                 'is_favorite',
                 'streams_synced_at',
             ])
-            ->with('derivedMetrics:id,activity_id,efficiency_factor,decoupling_pct,decoupling_metric')
+            ->with('derivedMetrics:id,activity_id,efficiency_factor,decoupling_pct,decoupling_metric,pacing_strategy,split_ratio,pace_cv_pct')
             ->withExists('stream')
             ->orderBy('id', $dir)
             ->offset($offset)
@@ -220,6 +229,14 @@ class ListActivitiesTool extends Tool
             $paceSecPerKm = ($activity->avg_speed !== null && $activity->avg_speed > 0.0)
                 ? round(1000.0 / $activity->avg_speed, 1)
                 : null;
+
+            $z1 = max(0.0, (float) ($activity->hr_zone_1_seconds ?? 0.0));
+            $z2 = max(0.0, (float) ($activity->hr_zone_2_seconds ?? 0.0));
+            $z3 = max(0.0, (float) ($activity->hr_zone_3_seconds ?? 0.0));
+            $z4 = max(0.0, (float) ($activity->hr_zone_4_seconds ?? 0.0));
+            $z5 = max(0.0, (float) ($activity->hr_zone_5_seconds ?? 0.0));
+            $totalHrZoneSec = $z1 + $z2 + $z3 + $z4 + $z5;
+            $lowHrPct = $totalHrZoneSec > 0.0 ? round((($z1 + $z2) / $totalHrZoneSec) * 100.0, 1) : null;
 
             $items[] = [
                 'id' => $activity->id,
@@ -238,14 +255,22 @@ class ListActivitiesTool extends Tool
                 'avg_pace_sec_per_km' => $paceSecPerKm,
                 'avg_hr' => $activity->avg_hr,
                 'max_hr' => $activity->max_hr,
+                'avg_cadence' => $activity->avg_cadence !== null ? round($activity->avg_cadence, 1) : null,
                 'avg_power_w' => $activity->avg_power !== null ? round($activity->avg_power, 1) : null,
                 'normalized_power_w' => $activity->normalized_power !== null ? round($activity->normalized_power, 1) : null,
                 'tss' => $activity->tss !== null ? round($activity->tss, 1) : null,
                 'training_load' => $activity->training_load !== null ? round($activity->training_load, 1) : null,
                 'calories' => $activity->calories,
+                'execution_score' => $activity->execution_score,
+                'workout_feel' => $activity->workout_feel,
+                'workout_rpe' => $activity->workout_rpe,
+                'low_hr_pct' => $lowHrPct,
                 'efficiency_factor' => $activity->derivedMetrics?->efficiency_factor,
                 'ef_basis' => McpTelemetryHelper::efBasis($activity->derivedMetrics?->decoupling_metric),
                 'decoupling_pct' => $activity->derivedMetrics?->decoupling_pct,
+                'pacing_strategy' => $activity->derivedMetrics?->pacing_strategy,
+                'split_ratio' => $activity->derivedMetrics?->split_ratio,
+                'pace_cv_pct' => $activity->derivedMetrics?->pace_cv_pct,
                 'is_pr' => $activity->is_pr,
                 'is_favorite' => $activity->is_favorite,
                 'has_stream' => $activity->streams_synced_at !== null || (bool) $activity->getAttribute('stream_exists'),

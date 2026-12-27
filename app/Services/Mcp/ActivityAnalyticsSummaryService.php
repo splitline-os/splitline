@@ -96,7 +96,16 @@ class ActivityAnalyticsSummaryService
         // Load only non-series stream columns first to avoid hydrating massive 1Hz JSON arrays.
         $streamMeta = ActivityStream::query()
             ->where('activity_id', $activity->id)
-            ->first(['id', 'activity_id', 'laps', 'km_splits']);
+            ->first([
+                'id',
+                'activity_id',
+                'laps',
+                'km_splits',
+                'workout_intervals',
+                'surface_segments',
+                'events',
+                'devices',
+            ]);
 
         $derived = $this->resolveDerivedMetricsReadOnly($activity, $streamMeta);
         $polarized = $this->derivedMetrics->polarizedHrSplit($activity);
@@ -105,6 +114,10 @@ class ActivityAnalyticsSummaryService
 
         $splitsResult = $this->compactKmSplits($streamMeta?->km_splits);
         $lapsResult = $this->compactLaps($streamMeta?->laps);
+        $workoutIntervals = $this->compactWorkoutIntervals($streamMeta?->workout_intervals);
+        $surfaceSummary = $this->buildSurfaceSummary($activity, $streamMeta?->surface_segments);
+        $fitEvents = $this->compactFitEvents($streamMeta?->events);
+        $connectedDevices = $this->compactDevices($streamMeta?->devices);
 
         $sameDayHealth = $this->loadSameDayHealth($activity);
         $peerComparison = $this->buildPeerComparison($activity, $derived);
@@ -195,6 +208,10 @@ class ActivityAnalyticsSummaryService
             ],
             'km_splits' => $splitsResult,
             'laps' => $lapsResult,
+            'workout_intervals' => $workoutIntervals,
+            'surface_summary' => $surfaceSummary,
+            'fit_events' => $fitEvents,
+            'connected_devices' => $connectedDevices,
             'weather' => $weather !== null ? [
                 'condition' => $weather->condition,
                 'temperature_c' => $weather->temperature_c,
@@ -886,7 +903,7 @@ class ActivityAnalyticsSummaryService
                 ? (float) $lap['avg_speed']
                 : (($distanceM !== null && $durationS !== null && $durationS > 0.0) ? ($distanceM / $durationS) : null);
 
-            $rows[] = [
+            $rows[] = array_filter([
                 'lap_index' => $index + 1,
                 'start_time_seconds' => $startTime !== null ? round($startTime, 1) : null,
                 'distance_km' => $distanceM !== null ? round($distanceM / 1000.0, 2) : null,
@@ -896,9 +913,27 @@ class ActivityAnalyticsSummaryService
                 'avg_speed_kmh' => McpTelemetryHelper::mpsToKmh($avgSpeed),
                 'avg_hr' => is_numeric($lap['avg_hr'] ?? null) ? (int) round((float) $lap['avg_hr']) : null,
                 'max_hr' => is_numeric($lap['max_hr'] ?? null) ? (int) round((float) $lap['max_hr']) : null,
+                'avg_cadence' => is_numeric($lap['avg_cadence'] ?? null) ? round((float) $lap['avg_cadence'], 1) : null,
                 'avg_power_w' => is_numeric($lap['avg_power'] ?? null) ? round((float) $lap['avg_power'], 1) : null,
                 'elevation_gain_m' => is_numeric($lap['elevation_gain'] ?? null) ? round((float) $lap['elevation_gain'], 1) : null,
-            ];
+                'intensity' => is_string($lap['intensity'] ?? null) ? $lap['intensity'] : null,
+                'wkt_step_index' => is_numeric($lap['wkt_step_index'] ?? null) ? (int) $lap['wkt_step_index'] : null,
+                'execution_score' => is_numeric($lap['execution_score'] ?? null) ? (int) round((float) $lap['execution_score']) : null,
+                'avg_gct_ms' => is_numeric($lap['avg_ground_contact_time'] ?? null) ? round((float) $lap['avg_ground_contact_time'], 1) : null,
+                'avg_vertical_ratio_pct' => is_numeric($lap['avg_vertical_ratio'] ?? null) ? round((float) $lap['avg_vertical_ratio'], 2) : null,
+            ], static fn (mixed $v, string $k): bool => $v !== null || in_array($k, [
+                'lap_index',
+                'start_time_seconds',
+                'distance_km',
+                'duration_seconds',
+                'elapsed_seconds',
+                'avg_pace_sec_per_km',
+                'avg_speed_kmh',
+                'avg_hr',
+                'max_hr',
+                'avg_power_w',
+                'elevation_gain_m',
+            ], true), ARRAY_FILTER_USE_BOTH);
         }
 
         return [
@@ -906,6 +941,176 @@ class ActivityAnalyticsSummaryService
             'truncated' => $total > self::MAX_LAPS,
             'rows' => $rows,
         ];
+    }
+
+    /**
+     * Compact FIT MSG 312 workout intervals (warmup, active, recovery, rest, cooldown).
+     *
+     * @param  array<int|string, mixed>|null  $rawIntervals
+     * @return array<string, mixed>|null
+     */
+    private function compactWorkoutIntervals(?array $rawIntervals): ?array
+    {
+        if (! is_array($rawIntervals) || $rawIntervals === []) {
+            return null;
+        }
+
+        $intervals = array_values(array_filter($rawIntervals, 'is_array'));
+        $total = count($intervals);
+
+        if ($total === 0) {
+            return null;
+        }
+
+        $rows = [];
+
+        foreach (array_slice($intervals, 0, self::MAX_LAPS) as $index => $iv) {
+            $distM = is_numeric($iv['distance_meters'] ?? null) ? (float) $iv['distance_meters'] : null;
+            $durS = is_numeric($iv['duration_seconds'] ?? null) ? (float) $iv['duration_seconds'] : null;
+            $avgSpeed = is_numeric($iv['avg_speed'] ?? null) ? (float) $iv['avg_speed'] : null;
+            $gapSpeed = is_numeric($iv['avg_gap_speed'] ?? null) ? (float) $iv['avg_gap_speed'] : null;
+
+            $rows[] = array_filter([
+                'index' => $index + 1,
+                'type' => is_string($iv['type'] ?? $iv['split_type'] ?? null) ? (string) ($iv['type'] ?? $iv['split_type']) : null,
+                'distance_km' => $distM !== null ? round($distM / 1000.0, 3) : null,
+                'duration_seconds' => $durS !== null ? round($durS, 1) : null,
+                'avg_pace_sec_per_km' => McpTelemetryHelper::mpsToSecPerKm($avgSpeed),
+                'avg_gap_pace_sec_per_km' => McpTelemetryHelper::mpsToSecPerKm($gapSpeed),
+                'avg_hr' => is_numeric($iv['avg_hr'] ?? null) ? (int) round((float) $iv['avg_hr']) : null,
+                'max_hr' => is_numeric($iv['max_hr'] ?? null) ? (int) round((float) $iv['max_hr']) : null,
+                'avg_power_w' => is_numeric($iv['avg_power'] ?? null) ? round((float) $iv['avg_power'], 1) : null,
+                'normalized_power_w' => is_numeric($iv['normalized_power'] ?? null) ? round((float) $iv['normalized_power'], 1) : null,
+                'avg_cadence' => is_numeric($iv['avg_cadence'] ?? null) ? round((float) $iv['avg_cadence'], 1) : null,
+                'avg_gct_ms' => is_numeric($iv['avg_ground_contact_time'] ?? null) ? round((float) $iv['avg_ground_contact_time'], 1) : null,
+                'avg_vertical_ratio_pct' => is_numeric($iv['avg_vertical_ratio'] ?? null) ? round((float) $iv['avg_vertical_ratio'], 2) : null,
+            ], static fn (mixed $v): bool => $v !== null);
+        }
+
+        return [
+            'total_intervals' => $total,
+            'truncated' => $total > self::MAX_LAPS,
+            'rows' => $rows,
+        ];
+    }
+
+    /**
+     * Summarize paved vs. unpaved distance from FIT surface segments.
+     *
+     * @param  array<int|string, mixed>|null  $rawSurface
+     * @return array<string, mixed>|null
+     */
+    private function buildSurfaceSummary(Activity $activity, ?array $rawSurface): ?array
+    {
+        $segments = is_array($rawSurface) ? array_values(array_filter($rawSurface, 'is_array')) : [];
+
+        if ($segments === [] && $activity->unpaved_pct === null) {
+            return null;
+        }
+
+        $pavedM = 0.0;
+        $unpavedM = 0.0;
+
+        foreach ($segments as $seg) {
+            $dist = is_numeric($seg['distance_meters'] ?? null) ? (float) $seg['distance_meters'] : 0.0;
+            $type = strtolower((string) ($seg['surface'] ?? $seg['surface_type'] ?? $seg['type'] ?? ''));
+
+            if ($type === 'unpaved') {
+                $unpavedM += $dist;
+            } elseif ($type === 'paved') {
+                $pavedM += $dist;
+            }
+        }
+
+        $totalM = $pavedM + $unpavedM;
+        $computedUnpavedPct = $totalM > 0.0 ? round(($unpavedM / $totalM) * 100.0, 1) : null;
+
+        return [
+            'segment_count' => count($segments),
+            'paved_km' => $totalM > 0.0 ? round($pavedM / 1000.0, 2) : null,
+            'unpaved_km' => $totalM > 0.0 ? round($unpavedM / 1000.0, 2) : null,
+            'unpaved_pct' => $activity->unpaved_pct !== null ? round($activity->unpaved_pct, 1) : $computedUnpavedPct,
+        ];
+    }
+
+    /**
+     * Extract coaching-relevant FIT MSG 21 events (2-min recovery HR, performance condition, pace alerts).
+     *
+     * @param  array<int|string, mixed>|null  $rawEvents
+     * @return array<string, mixed>|null
+     */
+    private function compactFitEvents(?array $rawEvents): ?array
+    {
+        if (! is_array($rawEvents) || $rawEvents === []) {
+            return null;
+        }
+
+        $recoveryHr = [];
+        $perfCondition = [];
+        $paceAlerts = 0;
+
+        foreach ($rawEvents as $ev) {
+            if (! is_array($ev)) {
+                continue;
+            }
+
+            $type = strtolower((string) ($ev['type'] ?? $ev['event'] ?? ''));
+
+            if (str_contains($type, 'recovery_hr')) {
+                $recoveryHr[] = array_filter([
+                    'time_s' => is_numeric($ev['time'] ?? $ev['elapsed_seconds'] ?? null) ? round((float) ($ev['time'] ?? $ev['elapsed_seconds']), 1) : null,
+                    'hr_bpm' => is_numeric($ev['value'] ?? $ev['hr'] ?? null) ? (int) round((float) ($ev['value'] ?? $ev['hr'])) : null,
+                ], static fn (mixed $v): bool => $v !== null);
+            } elseif (str_contains($type, 'performance_condition')) {
+                $perfCondition[] = array_filter([
+                    'time_s' => is_numeric($ev['time'] ?? $ev['elapsed_seconds'] ?? null) ? round((float) ($ev['time'] ?? $ev['elapsed_seconds']), 1) : null,
+                    'value' => is_numeric($ev['value'] ?? null) ? round((float) $ev['value'], 1) : null,
+                ], static fn (mixed $v): bool => $v !== null);
+            } elseif (str_contains($type, 'alert') || str_contains($type, 'target')) {
+                $paceAlerts++;
+            }
+        }
+
+        if ($recoveryHr === [] && $perfCondition === [] && $paceAlerts === 0) {
+            return null;
+        }
+
+        return [
+            'recovery_hr_events' => $recoveryHr,
+            'performance_condition_events' => $perfCondition,
+            'target_alert_count' => $paceAlerts,
+        ];
+    }
+
+    /**
+     * Compact connected devices & sensors (identifies chest strap vs wrist OHR, power meter, battery/ANT+ health).
+     *
+     * @param  array<int|string, mixed>|null  $rawDevices
+     * @return list<array<string, mixed>>|null
+     */
+    private function compactDevices(?array $rawDevices): ?array
+    {
+        if (! is_array($rawDevices) || $rawDevices === []) {
+            return null;
+        }
+
+        $items = [];
+
+        foreach (array_slice(array_values(array_filter($rawDevices, 'is_array')), 0, 12) as $dev) {
+            $items[] = array_filter([
+                'device_type' => is_string($dev['device_type'] ?? $dev['type'] ?? null) ? (string) ($dev['device_type'] ?? $dev['type']) : null,
+                'name' => is_string($dev['name'] ?? $dev['product_name'] ?? null) ? (string) ($dev['name'] ?? $dev['product_name']) : null,
+                'manufacturer' => is_string($dev['manufacturer'] ?? null) ? $dev['manufacturer'] : null,
+                'serial_number' => isset($dev['serial_number']) && is_scalar($dev['serial_number']) ? (string) $dev['serial_number'] : null,
+                'battery_status' => is_string($dev['battery_status'] ?? null) ? $dev['battery_status'] : null,
+                'battery_voltage' => is_numeric($dev['battery_voltage'] ?? null) ? round((float) $dev['battery_voltage'], 2) : null,
+                'dropout_pct' => is_numeric($dev['dropout_pct'] ?? null) ? round((float) $dev['dropout_pct'], 2) : null,
+            ], static fn (mixed $v): bool => $v !== null && $v !== '');
+        }
+
+        $items = array_values(array_filter($items, static fn (array $row): bool => $row !== []));
+
+        return $items !== [] ? $items : null;
     }
 
     /**
