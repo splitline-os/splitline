@@ -21,9 +21,13 @@ use App\Mcp\Tools\GetActivityWindowTool;
 use App\Mcp\Tools\GetAthleteStateTool;
 use App\Mcp\Tools\GetBestEffortHistoryTool;
 use App\Mcp\Tools\GetHealthTrendsTool;
+use App\Mcp\Tools\GetRouteHistoryTool;
+use App\Mcp\Tools\GetSegmentHistoryTool;
 use App\Mcp\Tools\GetTrainingLoadTool;
 use App\Mcp\Tools\ListActivitiesTool;
 use App\Mcp\Tools\ListBestEffortsTool;
+use App\Mcp\Tools\ListMatchedRoutesTool;
+use App\Mcp\Tools\ListSegmentsTool;
 use App\Support\AppSettings;
 use App\Support\HealthSourceRegistry;
 use App\Support\SportRegistry;
@@ -63,6 +67,10 @@ class SplitlineServer extends Server
         AnalyzeCorrelationsTool::class,
         ListBestEffortsTool::class,
         GetBestEffortHistoryTool::class,
+        ListMatchedRoutesTool::class,
+        GetRouteHistoryTool::class,
+        ListSegmentsTool::class,
+        GetSegmentHistoryTool::class,
     ];
 
     /**
