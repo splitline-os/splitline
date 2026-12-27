@@ -12,6 +12,7 @@ import {
     LayoutGrid,
     ListFilter,
     Map,
+    Medal,
     Menu,
     Moon,
     Mountain,
@@ -44,6 +45,7 @@ import { index as fitnessIndex } from '@/routes/fitness';
 import { index as heatmapIndex } from '@/routes/heatmap';
 import { index as insightsIndex } from '@/routes/insights';
 import { index as recapIndex } from '@/routes/recap';
+import { index as recordsIndex } from '@/routes/records';
 import { index as routesIndex } from '@/routes/routes';
 import { index as segmentsIndex } from '@/routes/segments';
 import { index as settingsIndex } from '@/routes/settings';
@@ -116,6 +118,12 @@ const navGroups = computed<StudioNavGroup[]>(() => {
                     label: 'Year in Sport',
                     href: recapIndex.url(),
                     icon: Trophy,
+                },
+                {
+                    key: 'records',
+                    label: 'Personal Bests',
+                    href: recordsIndex.url(),
+                    icon: Medal,
                 },
             ],
         },

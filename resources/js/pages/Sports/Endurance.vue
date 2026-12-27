@@ -4163,7 +4163,8 @@ const recentHasOffroad = computed<boolean>(() =>
                     modules.pace.bestEfforts !== null &&
                     modules.pace.bestEfforts.distances.length > 0
                 "
-                class="overflow-hidden rounded-xl border border-zinc-200/90 bg-white dark:border-zinc-800/90 dark:bg-[#141417]"
+                id="best-efforts-board"
+                class="scroll-mt-6 overflow-hidden rounded-xl border border-zinc-200/90 bg-white dark:border-zinc-800/90 dark:bg-[#141417]"
             >
                 <div
                     class="flex flex-col gap-3 border-b border-zinc-200/80 px-5 py-4 sm:flex-row sm:items-center sm:justify-between dark:border-zinc-800/80"
@@ -5133,7 +5134,8 @@ const recentHasOffroad = computed<boolean>(() =>
             <!-- Mean Maximal Power Curve -->
             <section
                 v-if="hasPowerCurve"
-                class="rounded-xl border border-zinc-200/90 bg-white p-5 dark:border-zinc-800/90 dark:bg-[#141417]"
+                id="power-curve"
+                class="scroll-mt-6 rounded-xl border border-zinc-200/90 bg-white p-5 dark:border-zinc-800/90 dark:bg-[#141417]"
             >
                 <div
                     class="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between"
@@ -5405,7 +5407,8 @@ const recentHasOffroad = computed<boolean>(() =>
                 <!-- Cycling Distance Best Efforts -->
                 <div
                     v-if="modules.power.bestEfforts !== null"
-                    class="overflow-hidden rounded-xl border border-zinc-200/90 bg-white dark:border-zinc-800/90 dark:bg-[#141417]"
+                    id="cycling-best-efforts"
+                    class="scroll-mt-6 overflow-hidden rounded-xl border border-zinc-200/90 bg-white dark:border-zinc-800/90 dark:bg-[#141417]"
                     :class="hasPowerZones ? 'lg:col-span-7' : 'lg:col-span-12'"
                 >
                     <div
