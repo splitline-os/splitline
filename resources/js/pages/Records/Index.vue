@@ -1011,12 +1011,6 @@ function headlineAccentHex(item: HeadlineRecordItem): string {
                             >
                                 Peak Power
                             </h2>
-                            <span
-                                v-if="power.weight_kg !== null"
-                                class="rounded-full bg-zinc-100 px-2 py-0.5 font-mono text-[10px] text-zinc-500 tabular-nums dark:bg-zinc-800 dark:text-zinc-400"
-                            >
-                                @ {{ formatWeight(power.weight_kg) }}
-                            </span>
                         </div>
 
                         <Link
@@ -1123,6 +1117,12 @@ function headlineAccentHex(item: HeadlineRecordItem): string {
 
                                     <td
                                         class="px-3 py-2.5 text-right font-mono text-xs whitespace-nowrap text-zinc-600 dark:text-zinc-300"
+                                        :title="
+                                            row.best?.weight_kg !== null &&
+                                            row.best?.weight_kg !== undefined
+                                                ? `At ${formatWeight(row.best.weight_kg)} on or before ${formatDateWithYear(row.best.achieved_at)}`
+                                                : undefined
+                                        "
                                     >
                                         <template
                                             v-if="

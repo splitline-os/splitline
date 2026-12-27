@@ -43,6 +43,7 @@ export interface PowerPbEntry {
     achieved_at: string;
     watts: number;
     w_per_kg: number | null;
+    weight_kg: number | null;
     is_all_time_pb: boolean;
 }
 
@@ -106,7 +107,6 @@ export interface PersonalBestsPageProps {
     power: {
         visible: boolean;
         board_href: string;
-        weight_kg: number | null;
         durations: PowerPbRow[];
     };
     headlines: HeadlineRecordItem[];

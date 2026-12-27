@@ -30,8 +30,14 @@ it('renders an empty personal bests page when no activities or efforts exist', f
 
 it('builds consolidated all-time running, cycling, power, and headline records while honoring overrides and exclusions', function () {
     WeightMeasurement::factory()->create([
-        'calendar_date' => '2026-04-01',
+        'calendar_date' => '2026-01-10',
         'weight_grams' => 70000,
+    ]);
+
+    // Later weight must NOT retroactively apply to earlier peak power records
+    WeightMeasurement::factory()->create([
+        'calendar_date' => '2026-04-01',
+        'weight_grams' => 86400,
     ]);
 
     $fastRun = Activity::factory()->create([
@@ -139,6 +145,19 @@ it('builds consolidated all-time running, cycling, power, and headline records w
         ],
     ]);
 
+    // Older ride before any weight measurement should have null w_per_kg and weight_kg
+    $olderRide = Activity::factory()->roadBiking()->create([
+        'name' => 'Early Season Tempo Ride',
+        'started_at_local' => CarbonImmutable::parse('2025-06-01 07:00:00'),
+        'distance_meters' => 45000.0,
+        'duration_seconds' => 5400.0,
+        'elevation_gain' => 450.0,
+        'is_indoor' => false,
+        'power_curve' => [
+            '300' => 350,
+        ],
+    ]);
+
     BestEffort::factory()->create([
         'activity_id' => $mountainRide->id,
         'sport' => 'road_biking',
@@ -157,9 +176,9 @@ it('builds consolidated all-time running, cycling, power, and headline records w
             ->where('has_any_records', true)
             ->where('summary.running_achieved', 2)
             ->where('summary.cycling_achieved', 1)
-            ->where('summary.power_achieved', 3)
+            ->where('summary.power_achieved', 4)
             ->where('summary.headline_count', 4)
-            ->where('power.weight_kg', 70)
+            ->missing('power.weight_kg')
             ->where('running.distances', function ($distances) use ($fastRun, $longRun): bool {
                 $byKey = collect($distances)->keyBy('key');
 
@@ -178,14 +197,20 @@ it('builds consolidated all-time running, cycling, power, and headline records w
                     && (float) $byKey['40k']['best']['effective_seconds'] === 4000.0
                     && (float) $byKey['40k']['best']['avg_speed'] === 10.0;
             })
-            ->where('power.durations', function ($durations) use ($mountainRide): bool {
+            ->where('power.durations', function ($durations) use ($mountainRide, $olderRide): bool {
                 $bySeconds = collect($durations)->keyBy('seconds');
 
                 return $bySeconds[5]['best']['activity_id'] === $mountainRide->id
                     && (float) $bySeconds[5]['best']['watts'] === 910.0
+                    && (float) $bySeconds[5]['best']['weight_kg'] === 70.0
                     && (float) $bySeconds[5]['best']['w_per_kg'] === 13.0
                     && (float) $bySeconds[1200]['best']['watts'] === 280.0
+                    && (float) $bySeconds[1200]['best']['weight_kg'] === 70.0
                     && (float) $bySeconds[1200]['best']['w_per_kg'] === 4.0
+                    && $bySeconds[300]['best']['activity_id'] === $olderRide->id
+                    && (float) $bySeconds[300]['best']['watts'] === 350.0
+                    && $bySeconds[300]['best']['weight_kg'] === null
+                    && $bySeconds[300]['best']['w_per_kg'] === null
                     && $bySeconds[3600]['best'] === null;
             })
             ->where('headlines', function ($headlines) use ($longRun, $mountainRide): bool {

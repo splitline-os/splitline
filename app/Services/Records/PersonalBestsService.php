@@ -52,6 +52,7 @@ use Illuminate\Database\Eloquent\Builder;
  *     achieved_at: string,
  *     watts: float,
  *     w_per_kg: ?float,
+ *     weight_kg: ?float,
  *     is_all_time_pb: bool
  * }
  * @phpstan-type PowerPbRow array{
@@ -106,7 +107,6 @@ use Illuminate\Database\Eloquent\Builder;
  *     power: array{
  *         visible: bool,
  *         board_href: string,
- *         weight_kg: ?float,
  *         durations: list<PowerPbRow>
  *     },
  *     headlines: list<HeadlineRecordItem>
@@ -197,10 +197,8 @@ class PersonalBestsService
             ? $this->buildCyclingDistances($cyclingScopeKey, $selectedYear)
             : [];
 
-        $weightKg = $showCycling ? $this->resolveLatestWeightKg() : null;
-
         $powerRows = $showCycling
-            ? $this->buildPowerRecords($cyclingScopeKey, $selectedYear, $weightKg)
+            ? $this->buildPowerRecords($cyclingScopeKey, $selectedYear)
             : [];
 
         $headlines = $this->buildHeadlines($selectedYear, $selectedSport);
@@ -236,7 +234,6 @@ class PersonalBestsService
             'power' => [
                 'visible' => $showCycling,
                 'board_href' => $this->resolveCyclingPowerHref($cyclingScopeKey),
-                'weight_kg' => $weightKg,
                 'durations' => $powerRows,
             ],
             'headlines' => $headlines,
@@ -558,11 +555,11 @@ class PersonalBestsService
     }
 
     /**
-     * Compute peak power records (watts and W/kg) with source activity links for cycling benchmark durations.
+     * Compute peak power records (watts and historical W/kg at the date of each ride) with source activity links.
      *
      * @return list<PowerPbRow>
      */
-    private function buildPowerRecords(string $sportScopeKey, ?int $selectedYear, ?float $weightKg): array
+    private function buildPowerRecords(string $sportScopeKey, ?int $selectedYear): array
     {
         $query = Activity::query()
             ->select(['id', 'name', 'started_at_local', 'power_curve'])
@@ -611,6 +608,8 @@ class PersonalBestsService
             }
         }
 
+        /** @var array<string, ?float> $weightByDate */
+        $weightByDate = [];
         $rows = [];
 
         foreach (self::POWER_PB_DURATIONS as $seconds => $meta) {
@@ -628,6 +627,13 @@ class PersonalBestsService
                 continue;
             }
 
+            $achievedDate = $best['activity']->started_at_local->format('Y-m-d');
+
+            if (! array_key_exists($achievedDate, $weightByDate)) {
+                $weightByDate[$achievedDate] = $this->resolveWeightKgOnOrBefore($achievedDate);
+            }
+
+            $weightKg = $weightByDate[$achievedDate];
             $watts = round($best['watts'], 1);
             $wPerKg = ($weightKg !== null && $weightKg > 0.0)
                 ? round($best['watts'] / $weightKg, 2)
@@ -641,9 +647,10 @@ class PersonalBestsService
                 'best' => [
                     'activity_id' => $best['activity']->id,
                     'activity_name' => $best['activity']->name,
-                    'achieved_at' => $best['activity']->started_at_local->format('Y-m-d'),
+                    'achieved_at' => $achievedDate,
                     'watts' => $watts,
                     'w_per_kg' => $wPerKg,
+                    'weight_kg' => $weightKg,
                     'is_all_time_pb' => $isAllTimePb,
                 ],
             ];
@@ -796,19 +803,23 @@ class PersonalBestsService
         ];
     }
 
-    private function resolveLatestWeightKg(): ?float
+    /**
+     * Resolve the athlete's latest weight in kg on or before the given local date (YYYY-MM-DD).
+     */
+    private function resolveWeightKgOnOrBefore(string $date): ?float
     {
-        $latestWeight = $this->healthSources->applyScope(WeightMeasurement::query(), 'weight')
+        $measurement = $this->healthSources->applyScope(WeightMeasurement::query(), 'weight')
+            ->where('calendar_date', '<=', $date)
             ->orderByDesc('calendar_date')
             ->orderByDesc('measured_at')
             ->orderByDesc('id')
             ->first();
 
-        if ($latestWeight === null || $latestWeight->weight_grams <= 0) {
+        if ($measurement === null || $measurement->weight_grams <= 0) {
             return null;
         }
 
-        return round($latestWeight->weight_grams / 1000.0, 2);
+        return round($measurement->weight_grams / 1000.0, 2);
     }
 
     private function resolveRunningBoardHref(string $sportScopeKey): string
